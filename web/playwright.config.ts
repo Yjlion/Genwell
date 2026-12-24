@@ -9,6 +9,7 @@ export default defineConfig({
   use: {
     actionTimeout: 8_000,
     viewport: { width: 1360, height: 860 },
+    deviceScaleFactor: process.env.SHOTS ? 2 : 1,
     launchOptions: { executablePath: process.env.CHROMIUM || undefined },
   },
 })

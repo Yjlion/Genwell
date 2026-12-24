@@ -1,0 +1,58 @@
+---
+home: true
+---
+<section class="hero">
+  <h1>Local AI images that get checked and fixed</h1>
+  <p>Genwell is a small desktop app for koboldcpp. It improves your prompt, generates the pictures, looks them over for mistakes and offers a fix, all on your own PC.</p>
+  <p class="actions"><a class="button" href="https://github.com/yjlion/genwell/releases">Download for Windows or Linux</a> <a href="{{ '/getting-started.html' | relative_url }}">Getting started</a></p>
+  <p class="soft">One file of about 9 MB. No install, account or Python.</p>
+</section>
+
+<figure class="wide">
+  <a href="{{ '/screenshots/problem.png' | relative_url }}"><img src="{{ '/screenshots/problem.png' | relative_url }}" width="2720" height="1720" alt="A picture open in Genwell: one issue found, the area outlined, and a Fix button"></a>
+  <figcaption>The pictures in these screenshots are test patterns, not the output of an image model.</figcaption>
+</figure>
+
+<section class="step">
+  <div>
+    <h2>Say it your way</h2>
+    <p>Type a rough idea. The text model rewrites it the way your image model likes it, with tags for Pony and sentences for Flux. Edit the result, or keep your own words.</p>
+  </div>
+  <a href="{{ '/screenshots/improve.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/improve.png' | relative_url }}" width="2720" height="1720" alt="An idea and its improved prompt"></a>
+</section>
+
+<section class="step">
+  <div>
+    <h2>One idea, many pictures</h2>
+    <p>Ask for variations, or for a sequence of scenes with the same characters and style. You see and edit every prompt before anything is generated.</p>
+  </div>
+  <a href="{{ '/screenshots/plan.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/plan.png' | relative_url }}" width="2720" height="1720" alt="Three planned scenes with editable prompts"></a>
+</section>
+
+<section class="step">
+  <div>
+    <h2>Fix it, don’t start again</h2>
+    <p>The vision model points out what looks wrong. Press <b>Fix</b> to redraw just that area, edit the picture, or retry with a better prompt. You can also paint over an area yourself. Earlier versions are always kept.</p>
+  </div>
+  <a href="{{ '/screenshots/before-after.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/before-after.png' | relative_url }}" width="2720" height="1720" alt="The original and the fixed version compared"></a>
+</section>
+
+<section class="step">
+  <div>
+    <h2>Settings chosen for you</h2>
+    <p>Genwell recognises the model and picks its size, steps, CFG and sampler. It knows <a href="{{ '/models.html' | relative_url }}">SD 1.5, SDXL, Flux, Chroma, Z-Image, Qwen Image and more</a>. You can change any of them.</p>
+  </div>
+  <a href="{{ '/screenshots/settings.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/settings.png' | relative_url }}" width="2720" height="1720" alt="The settings chosen for an SDXL model"></a>
+</section>
+
+<section class="need">
+  <h2>What you need</h2>
+  <ul>
+    <li>Windows or Linux, 64-bit</li>
+    <li><a href="https://github.com/LostRuins/koboldcpp">koboldcpp</a> with an image model</li>
+    <li>A text model, to improve prompts and plan sets</li>
+    <li>Vision support in that text model, to check pictures</li>
+  </ul>
+  <p>This is an early version. It has been tested against a stand-in for koboldcpp, not yet with real image models, so some settings may need tuning.</p>
+  <p class="actions"><a class="button" href="https://github.com/yjlion/genwell/releases">Download</a> <a href="{{ '/getting-started.html' | relative_url }}">Set it up</a></p>
+</section>

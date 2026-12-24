@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if page.home %}Genwell: local AI images, checked and fixed{% else %}{{ page.title }} · Genwell{% endif %}</title>
+<meta name="description" content="{{ site.description }}">
+<meta property="og:title" content="{% if page.home %}Genwell{% else %}{{ page.title }} · Genwell{% endif %}">
+<meta property="og:description" content="{{ site.description }}">
+<meta property="og:image" content="{{ '/screenshots/problem.png' | absolute_url }}">
+<link rel="icon" href="{{ '/assets/icon.svg' | relative_url }}">
+<link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/icon.svg' | relative_url }}" alt="" width="28" height="28">Genwell</a>
+  <nav aria-label="Pages">
+    {% assign names = "getting-started,using-genwell,models,building" | split: "," %}{% assign labels = "Getting started,Using Genwell,Models,Building" | split: "," %}
+    {% for n in names %}{% assign url = "/" | append: n | append: ".html" %}<a href="{{ url | relative_url }}"{% if page.url == url %} aria-current="page"{% endif %}>{{ labels[forloop.index0] }}</a>
+    {% endfor %}<a href="https://github.com/yjlion/genwell">GitHub</a>
+  </nav>
+</header>
+<main id="main" class="{% if page.home %}home{% else %}doc{% endif %}">
+{{ content }}
+</main>
+</body>
+</html>
