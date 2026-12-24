@@ -106,4 +106,12 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/genwell.exe dist/genwell-linux-x64 dist/SHA256SUMS.txt --verify-tag --title "Genwell $GITHUB_REF_NAME" --notes-file docs/release-notes.md
+        # Publishing a release on the GitHub website creates the tag, so the
+        # release may already be there, waiting for its files.
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Genwell $GITHUB_REF_NAME" --notes-file docs/release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Genwell $GITHUB_REF_NAME" --notes-file docs/release-notes.md
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/genwell.exe dist/genwell-linux-x64 dist/SHA256SUMS.txt --clobber
