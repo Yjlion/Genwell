@@ -1,0 +1,350 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/color"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/backend/horde"
+	"github.com/yjlion/genwell/internal/fakekobold"
+	"github.com/yjlion/genwell/internal/fix"
+	"github.com/yjlion/genwell/internal/library"
+)
+
+type rig struct {
+	*App
+	t    *testing.T
+	fake *fakekobold.Server
+	url  string
+}
+
+func start(t *testing.T, o fakekobold.Options, prep func(*App)) *rig {
+	t.Helper()
+	if o.StepTime == 0 {
+		o.StepTime = time.Millisecond
+	}
+	fake := fakekobold.New(o)
+	ts := httptest.NewServer(fake)
+	a, err := New(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ProbeEvery = 30 * time.Millisecond
+	a.prefs.URL = "http://127.0.0.1:1" // nothing there
+	if prep != nil {
+		prep(a)
+	}
+	a.Start()
+	t.Cleanup(func() { a.Close(); ts.Close() })
+	return &rig{a, t, fake, ts.URL}
+}
+
+func (r *rig) connect() *rig {
+	r.t.Helper()
+	if err := r.Connect(context.Background(), ConnectRequest{URL: r.url}); err != nil {
+		r.t.Fatal(err)
+	}
+	return r
+}
+
+func (r *rig) wait(what string, ok func() bool) {
+	r.t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	r.mu.Lock()
+	js, _ := json.Marshal(r.jobs)
+	r.mu.Unlock()
+	r.t.Fatalf("timed out waiting for %s; jobs %s", what, js)
+}
+
+func (r *rig) idle() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.jobs) == 0
+}
+
+func (r *rig) status() string { r.mu.Lock(); defer r.mu.Unlock(); return r.conn.Status }
+
+func (r *rig) generate(g GenerateRequest) {
+	r.t.Helper()
+	if _, err := r.Generate(g); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func one(p string) GenerateRequest {
+	return GenerateRequest{Mode: "single", Request: "a fox", Count: 1, Items: []Item{{Prompt: p}}}
+}
+
+func TestGenerateCheckFix(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{}, nil).connect()
+	r.generate(GenerateRequest{Mode: "single", Request: "a fox", Negative: "dog", Shape: "portrait", Count: 1, Items: []Item{{Prompt: "a red fox"}}})
+	r.wait("picture and check", func() bool { l := r.Lib.List(); return r.idle() && len(l) == 1 && l[0].Check != nil })
+	im := r.Lib.List()[0]
+	if im.Settings.Width != 832 || im.Settings.Height != 1216 || im.Settings.Steps != 28 || im.Settings.Sampler != "dpm++2m" || im.Settings.Scheduler != "karras" {
+		t.Errorf("settings %+v", im.Settings)
+	}
+	c := im.Check
+	if c.Status != "done" || len(c.Issues) != 1 || c.Proposal == nil || c.Proposal.Kind != fix.Area {
+		t.Fatalf("check %+v", c)
+	}
+	if err := r.Fix(im.ID, *c.Proposal); err != nil {
+		t.Fatal(err)
+	}
+	r.wait("fix", func() bool { l := r.Lib.List(); return r.idle() && len(l) == 2 && l[0].Check != nil })
+	fixed := r.Lib.List()[0]
+	if fixed.Parent != im.ID || fixed.FixKind != fix.Area || len(fixed.Check.Issues) != 0 || fixed.Settings.Width != 832 {
+		t.Errorf("fixed %+v", fixed)
+	}
+	imgs, _ := r.fake.Requests()
+	last := imgs[len(imgs)-1]
+	if last["mask"] == nil || last["init_images"] == nil || last["denoising_strength"] != 0.6 || last["prompt"] != "a relaxed left hand with five fingers" {
+		t.Errorf("inpaint request wrong: prompt %v strength %v", last["prompt"], last["denoising_strength"])
+	}
+	// Everything survives a restart.
+	again, err := library.Open(filepath.Join(r.DataDir, "images"))
+	if err != nil || len(again.List()) != 2 || again.List()[0].Check == nil {
+		t.Errorf("reopened library: %v %+v", err, again.List())
+	}
+}
+
+func TestAutoFixStops(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{Model: "flux1-kontext-dev"}, func(a *App) { a.prefs.AutoFix = true }).connect()
+	r.generate(one("a fox"))
+	r.wait("auto fix", func() bool { l := r.Lib.List(); return r.idle() && len(l) == 2 && l[0].Check != nil })
+	imgs, _ := r.fake.Requests()
+	if refs, _ := imgs[1]["extra_images"].([]any); len(refs) != 1 || !strings.HasPrefix(imgs[1]["prompt"].(string), "Give the left hand five natural fingers.") {
+		t.Errorf("an editing model should be told what to change: %v", imgs[1]["prompt"])
+	}
+	if imgs[0]["negative_prompt"] != "" || imgs[0]["distilled_guidance"] != 2.5 {
+		t.Errorf("kontext settings: %v %v", imgs[0]["negative_prompt"], imgs[0]["distilled_guidance"])
+	}
+}
+
+func TestSequenceUsesReference(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{Model: "Qwen-Image-Edit-2511", CleanChecks: true}, nil).connect()
+	pl, err := r.Plan(context.Background(), "sequence", "a keeper goes to sea", "", 3)
+	if err != nil || len(pl.Items) != 3 {
+		t.Fatal(pl, err)
+	}
+	var items []Item
+	for _, it := range pl.Items {
+		items = append(items, Item(it))
+	}
+	r.generate(GenerateRequest{Mode: "sequence", Request: "a keeper goes to sea", Items: items})
+	r.wait("sequence", func() bool { return r.idle() && len(r.Lib.List()) == 3 })
+	imgs, _ := r.fake.Requests()
+	if imgs[0]["extra_images"] != nil || imgs[1]["extra_images"] == nil || imgs[2]["extra_images"] == nil || imgs[0]["seed"] != imgs[2]["seed"] {
+		t.Error("later scenes should refer to the first and share its seed")
+	}
+}
+
+func TestPicturesBeforeChecks(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{CleanChecks: true}, nil).connect()
+	g := one("a fox")
+	g.Count = 3
+	r.generate(g)
+	r.wait("three pictures", func() bool { return len(r.Lib.List()) == 3 })
+	if _, chats := r.fake.Requests(); len(chats) != 0 {
+		t.Errorf("%d checks ran before all pictures were done", len(chats))
+	}
+	r.wait("checks", r.idle)
+}
+
+func TestCancel(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{StepTime: 50 * time.Millisecond}, nil).connect()
+	g := one("a fox")
+	g.Count = 3
+	r.generate(g)
+	r.wait("a running job", func() bool { imgs, _ := r.fake.Requests(); return len(imgs) == 1 })
+	begun := time.Now()
+	r.Cancel("", "")
+	r.wait("the server to stop", func() bool { return r.idle() && r.gate.idle() })
+	if d := time.Since(begun); d > 1200*time.Millisecond { // 28 steps would take 1.4 s
+		t.Errorf("cancel took %v, so koboldcpp was not told", d)
+	}
+	if n := len(r.Lib.List()); n != 0 {
+		t.Errorf("%d pictures after cancelling", n)
+	}
+}
+
+func TestDroppedConnectionIsRecovered(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{DropConnection: 1, CleanChecks: true}, nil).connect()
+	r.generate(one("a fox"))
+	r.wait("picture", func() bool { return len(r.Lib.List()) == 1 })
+	if imgs, _ := r.fake.Requests(); len(imgs) != 1 {
+		t.Errorf("the picture was made %d times", len(imgs))
+	}
+}
+
+func TestMissingModels(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{NoText: true}, nil).connect()
+	if _, err := r.Improve(context.Background(), "a fox"); err == nil {
+		t.Error("improve should need a text model")
+	}
+	r.generate(one("a fox"))
+	r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+	im := r.Lib.List()[0]
+	if im.Check != nil {
+		t.Error("nothing should have been checked")
+	}
+	// Words still work without a text model.
+	if err := r.Edit(im.ID, EditRequest{Words: "at night"}); err != nil {
+		t.Fatal(err)
+	}
+	r.wait("edit", func() bool { return r.idle() && len(r.Lib.List()) == 2 })
+	if e := r.Lib.List()[0]; e.Prompt != "a fox, at night" || e.Seed != im.Seed {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestPaintedArea(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{NoText: true}, nil).connect()
+	r.generate(one("a fox"))
+	r.wait("picture", func() bool { return len(r.Lib.List()) == 1 })
+	m := image.NewNRGBA(image.Rect(0, 0, 1024, 1024))
+	for y := 0; y < 1024; y++ {
+		for x := 0; x < 1024; x++ {
+			v := uint8(0)
+			if x > 700 && y > 700 && x < 900 && y < 900 {
+				v = 255
+			}
+			m.SetNRGBA(x, y, color.NRGBA{v, v, v, 255})
+		}
+	}
+	mask, _ := fix.PNG(m)
+	im := r.Lib.List()[0]
+	if err := r.Edit(im.ID, EditRequest{Words: "a lantern", Mask: mask, Alot: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.wait("edit", func() bool { return len(r.Lib.List()) == 2 })
+	before, _ := r.Lib.Bytes(im.ID)
+	after, _ := r.Lib.Bytes(r.Lib.List()[0].ID)
+	b, _ := fix.Decode(before)
+	a, _ := fix.Decode(after)
+	if a.NRGBAAt(100, 100) != b.NRGBAAt(100, 100) || bytes.Equal(a.Pix, b.Pix) {
+		t.Error("only the painted area should change")
+	}
+}
+
+func TestFailures(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{FailImages: true, BadJSON: true}, nil).connect()
+	r.generate(one("a fox"))
+	r.wait("failure", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.jobs) == 1 && r.jobs[0].Status == "failed" && strings.Contains(r.jobs[0].Error, "memory")
+	})
+	if _, err := r.Improve(context.Background(), "a fox"); err == nil {
+		t.Error("nonsense should be reported")
+	}
+	r.fake.SetOptions(func(o *fakekobold.Options) { o.FailImages = false })
+	r.mu.Lock()
+	id := r.jobs[0].ID
+	r.mu.Unlock()
+	r.Retry(id)
+	r.wait("retry", func() bool { l := r.Lib.List(); return r.idle() && len(l) == 1 && l[0].Check != nil })
+	if c := r.Lib.List()[0].Check; c.Status != "failed" {
+		t.Errorf("an unreadable check must not look clean: %+v", c)
+	}
+}
+
+func TestPassword(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{Password: "pw"}, nil)
+	if err := r.Connect(context.Background(), ConnectRequest{URL: r.url, Password: "no"}); !errors.Is(err, backend.ErrPassword) {
+		t.Fatalf("got %v", err)
+	}
+	for _, remember := range []bool{true, false} {
+		if err := r.Connect(context.Background(), ConnectRequest{URL: r.url, Password: "pw", Remember: remember}); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(r.prefsFile())
+		if strings.Contains(string(b), `"pw"`) != remember {
+			t.Errorf("remember=%v but settings.json is %s", remember, b)
+		}
+	}
+	ch, leave := r.Subscribe()
+	defer leave()
+	if strings.Contains(string(<-ch), `"pw"`) {
+		t.Error("the password reached the window")
+	}
+}
+
+func TestWaitsForServer(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{}, nil)
+	r.wait("offline", func() bool { return r.status() == "offline" })
+	if _, err := r.Generate(one("x")); err == nil {
+		t.Error("should not queue while offline")
+	}
+	other := httptest.NewServer(nil)
+	defer other.Close()
+	if err := r.Connect(context.Background(), ConnectRequest{URL: other.URL}); !errors.Is(err, backend.ErrNotKobold) {
+		t.Errorf("got %v", err)
+	}
+	r.connect()
+	if r.status() != "online" {
+		t.Error(r.status())
+	}
+}
+
+func TestHorde(t *testing.T) {
+	t.Parallel()
+	h := &fakekobold.Horde{}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	r := start(t, fakekobold.Options{}, func(a *App) {
+		a.NewHorde = func(key, model string) *horde.Client {
+			c := horde.New(key, model)
+			c.Base, c.ChatURL, c.Poll = ts.URL, ts.URL+"/v1", 5*time.Millisecond
+			return c
+		}
+	})
+	ctx := context.Background()
+	if err := r.Connect(ctx, ConnectRequest{URL: "https://lite.koboldai.net/"}); !errors.Is(err, ErrHordeConsent) {
+		t.Fatalf("must ask before using strangers' PCs, got %v", err)
+	}
+	if err := r.Connect(ctx, ConnectRequest{URL: "https://lite.koboldai.net/", Consent: true}); err != nil {
+		t.Fatal(err)
+	}
+	if r.conn.Caps.ImageModel != "AlbedoBase XL (SDXL)" || r.conn.Profile.ID != "sdxl" || !r.conn.Caps.Vision {
+		t.Errorf("%+v", r.conn)
+	}
+	r.SetAuto(false, false)
+	r.generate(one("a fox"))
+	r.wait("picture", func() bool { return len(r.Lib.List()) == 1 })
+	if m, _ := h.Submitted[0]["models"].([]any); m[0] != "AlbedoBase XL (SDXL)" || h.Submitted[0]["params"].(map[string]any)["sampler_name"] != "k_dpmpp_2m" {
+		t.Errorf("%v", h.Submitted[0])
+	}
+	if p, err := r.Improve(ctx, "fox"); err != nil || p.Prompt != "horde fox" {
+		t.Errorf("%+v %v", p, err)
+	}
+	h.Look(func(h *fakekobold.Horde) { h.Stuck = true })
+	r.generate(one("a fox"))
+	r.wait("submission", func() (ok bool) { h.Look(func(h *fakekobold.Horde) { ok = len(h.Submitted) == 2 }); return })
+	r.Cancel("", "")
+	r.wait("withdrawal", func() (ok bool) { h.Look(func(h *fakekobold.Horde) { ok = h.Deleted }); return })
+}

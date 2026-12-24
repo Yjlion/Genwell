@@ -1,0 +1,109 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: go vet ./... && go test ./...
+      - name: End-to-end tests
+        run: |
+          ext=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          go build -o dist/genwell-test$ext .
+          go build -o dist/fakekobold$ext ./cmd/fakekobold
+          cd web
+          npx playwright install --with-deps chromium
+          npx playwright test --trace off --retries 1
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: web
+      - name: Build both programs
+        env:
+          CGO_ENABLED: 0
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: |
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o dist/genwell-linux-x64 .
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$VERSION" -o dist/genwell.exe .
+          cd dist && sha256sum genwell-linux-x64 genwell.exe > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genwell
+          path: |
+            dist/genwell-linux-x64
+            dist/genwell.exe
+            dist/SHA256SUMS.txt
+
+  # Start the very files that get released, with a real browser window.
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, run: xvfb-run -a node web/e2e/smoke.mjs dist/genwell-linux-x64 }
+          - { os: windows-latest, run: node web/e2e/smoke.mjs dist/genwell.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: genwell
+          path: dist
+      - run: ${{ matrix.run }}
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: genwell
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/genwell.exe dist/genwell-linux-x64 dist/SHA256SUMS.txt --verify-tag --title "Genwell $GITHUB_REF_NAME" --notes-file docs/release-notes.md

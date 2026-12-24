@@ -1,0 +1,354 @@
+// Package fakekobold imitates koboldcpp (and AI Horde) closely enough to test
+// Genwell without a graphics card.
+package fakekobold
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Options struct {
+	Model                     string
+	Password                  string
+	NoText, NoVision, NoImage bool
+	BadJSON                   bool // text model rambles
+	CleanChecks               bool // vision model never finds a problem
+	FailImages                bool
+	StepTime                  time.Duration
+	DropConnection            int // drop this many image requests mid-way, but finish the work
+}
+
+type Server struct {
+	Opt   Options
+	mu    sync.Mutex
+	busy  sync.Mutex
+	key   string // running
+	step  int
+	steps int
+	abort bool
+	last  map[string]string
+	// Images and Chats record what was asked for.
+	Images []map[string]any
+	Chats  []map[string]any
+	fixed  int
+}
+
+func New(o Options) *Server {
+	if o.Model == "" {
+		o.Model = "juggernautXL_v9"
+	}
+	return &Server{Opt: o, last: map[string]string{}}
+}
+
+func send(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) SetOptions(f func(*Options)) { s.mu.Lock(); f(&s.Opt); s.mu.Unlock() }
+func (s *Server) opt() Options                { s.mu.Lock(); defer s.mu.Unlock(); return s.Opt }
+
+// Requests returns copies of the recorded image and chat requests.
+func (s *Server) Requests() (images, chats []map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append(images, s.Images...), append(chats, s.Chats...)
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	o := s.opt()
+	secure := func() bool {
+		if o.Password != "" && r.Header.Get("Authorization") != "Bearer "+o.Password {
+			send(w, 401, map[string]any{"detail": map[string]any{"msg": "Authentication key is missing or invalid."}})
+			return false
+		}
+		return true
+	}
+	var body map[string]any
+	if r.Method == "POST" {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	str := func(k string) string { v, _ := body[k].(string); return v }
+	switch r.URL.Path {
+	case "/api/extra/version":
+		send(w, 200, map[string]any{"result": "KoboldCpp", "version": "1.127.1", "protected": o.Password != "", "llm": !o.NoText, "txt2img": !o.NoImage, "vision": !o.NoVision && !o.NoText})
+	case "/v1/models":
+		id := "koboldcpp/Qwen3-VL-8B"
+		if o.NoText {
+			id = "inactive"
+		}
+		send(w, 200, map[string]any{"data": []any{map[string]any{"id": id}}})
+	case "/sdapi/v1/sd-models":
+		send(w, 200, []any{map[string]any{"model_name": o.Model, "filename": "/models/" + o.Model + ".safetensors"}})
+	case "/sdapi/v1/samplers":
+		send(w, 200, []any{
+			map[string]any{"name": "Euler", "aliases": []string{"euler", "k_euler"}},
+			map[string]any{"name": "Euler A", "aliases": []string{"euler_a", "k_euler_a"}},
+			map[string]any{"name": "DPM++ 2M", "aliases": []string{"dpm++2m", "dpmpp_2m"}}})
+	case "/sdapi/v1/schedulers":
+		send(w, 200, []any{map[string]any{"name": "discrete"}, map[string]any{"name": "karras"}, map[string]any{"name": "sgm_uniform"}})
+	case "/sdapi/v1/progress":
+		if !secure() {
+			return
+		}
+		s.mu.Lock()
+		active, step, steps := s.key != "" && s.key == r.URL.Query().Get("genkey"), s.step, s.steps
+		s.mu.Unlock()
+		if !active {
+			send(w, 200, map[string]any{"progress": 0, "state": map[string]any{"job_count": 0}})
+			return
+		}
+		f := float64(step) / (float64(steps) + 0.8)
+		send(w, 200, map[string]any{"progress": f, "eta_relative": float64(steps-step) * o.StepTime.Seconds(),
+			"state": map[string]any{"job_count": 1, "sampling_step": step, "sampling_steps": steps}, "current_image": Picture(96, 96, int64(steps), 1-f)})
+	case "/sdapi/v1/interrupt":
+		if !secure() {
+			return
+		}
+		s.mu.Lock()
+		ok := s.key != "" && s.key == str("genkey")
+		s.abort = s.abort || ok
+		s.mu.Unlock()
+		send(w, 200, map[string]any{"success": ok})
+	case "/sdapi/v1/recovery-status":
+		s.mu.Lock()
+		k, st := r.URL.Query().Get("genkey"), "unknown"
+		if k == s.key {
+			st = "running"
+		} else if s.last[k] != "" {
+			st = "complete"
+		}
+		s.mu.Unlock()
+		send(w, 200, map[string]any{"status": st})
+	case "/sdapi/v1/get_last.json":
+		s.mu.Lock()
+		img := s.last[r.URL.Query().Get("genkey")]
+		s.mu.Unlock()
+		send(w, 200, map[string]any{"images": []string{img}})
+	case "/sdapi/v1/txt2img", "/sdapi/v1/img2img":
+		if secure() {
+			s.image(w, body, o)
+		}
+	case "/v1/chat/completions":
+		if secure() {
+			s.chat(w, body, o)
+		}
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func num(v any) int { f, _ := v.(float64); return int(f) }
+
+func (s *Server) image(w http.ResponseWriter, body map[string]any, o Options) {
+	s.busy.Lock()
+	defer s.busy.Unlock()
+	key, _ := body["genkey"].(string)
+	s.mu.Lock()
+	s.Images = append(s.Images, body)
+	s.key, s.step, s.steps, s.abort = key, 0, num(body["steps"]), false
+	drop := s.Opt.DropConnection > 0
+	if drop {
+		s.Opt.DropConnection--
+	}
+	steps := s.steps
+	s.mu.Unlock()
+
+	finish := func() string {
+		for i := 0; i < steps; i++ {
+			time.Sleep(o.StepTime)
+			s.mu.Lock()
+			s.step++
+			stop := s.abort
+			s.mu.Unlock()
+			if stop {
+				break
+			}
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		img := ""
+		if !s.abort && !o.FailImages {
+			img = Picture(num(body["width"]), num(body["height"]), int64(num(body["seed"])), 0)
+			s.last[key] = img
+		}
+		s.key = ""
+		return img
+	}
+	if drop {
+		go finish()
+		if hj, ok := w.(http.Hijacker); ok {
+			c, _, _ := hj.Hijack()
+			c.Close()
+		}
+		return
+	}
+	send(w, 200, map[string]any{"images": []string{finish()}, "info": "{}"})
+}
+
+func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
+	s.busy.Lock()
+	defer s.busy.Unlock()
+	time.Sleep(o.StepTime * 4)
+	raw, _ := json.Marshal(body["response_format"])
+	msgs, _ := json.Marshal(body["messages"])
+	format := string(raw)
+	s.mu.Lock()
+	s.Chats = append(s.Chats, body)
+	s.mu.Unlock()
+
+	user := ""
+	if list, _ := body["messages"].([]any); len(list) > 1 {
+		m, _ := list[1].(map[string]any)
+		user, _ = m["content"].(string)
+	}
+	var out any
+	switch {
+	case o.BadJSON:
+		reply(w, "Sorry, I would rather talk about the weather.")
+		return
+	case strings.Contains(format, `"issues"`):
+		if !strings.Contains(string(msgs), "data:image/jpeg;base64,") {
+			send(w, 400, map[string]any{"detail": map[string]any{"msg": "no image attached"}})
+			return
+		}
+		s.mu.Lock()
+		s.fixed++
+		n := s.fixed
+		s.mu.Unlock()
+		if o.CleanChecks || n%2 == 0 {
+			out = map[string]any{"summary": "Matches the request, with clean hands and face.", "issues": []any{}}
+		} else {
+			out = map[string]any{"summary": "A good match, but one hand is wrong.", "issues": []any{map[string]any{
+				"problem": "The left hand has six fingers.", "kind": "anatomy", "severity": "major", "confidence": "high", "local": true,
+				"box": map[string]int{"left": 18, "top": 58, "right": 36, "bottom": 76}, "edit": "Give the left hand five natural fingers", "redraw": "a relaxed left hand with five fingers"}}}
+		}
+	case strings.Contains(format, `"items"`):
+		var f struct {
+			JS struct {
+				Schema struct {
+					Properties struct {
+						Items struct {
+							Min int `json:"minItems"`
+						} `json:"items"`
+					} `json:"properties"`
+				} `json:"schema"`
+			} `json:"json_schema"`
+		}
+		_ = json.Unmarshal(raw, &f)
+		scenes := []string{"Dawn at the harbour", "Setting sail", "The storm", "Calm water", "A strange island", "Heading home"}
+		var items []any
+		for i := 0; i < f.JS.Schema.Properties.Items.Min; i++ {
+			t := scenes[i%len(scenes)]
+			items = append(items, map[string]any{"title": t, "prompt": strings.ToLower(t) + ", wide view, soft light"})
+		}
+		out = map[string]any{"shared": "an old lighthouse keeper with a white beard and yellow raincoat, storybook watercolour", "items": items, "negative": "modern buildings"}
+	default:
+		idea := strings.TrimSpace(strings.TrimPrefix(user, "Rewrite this idea as a prompt:"))
+		if i := strings.Index(user, "Current prompt:\n"); i >= 0 {
+			idea = strings.SplitN(user[i+len("Current prompt:\n"):], "\n", 2)[0]
+		}
+		out = map[string]any{"prompt": idea + ", golden evening light, detailed textures, wide shot", "negative": "crowd", "notes": "Added light, texture and framing."}
+	}
+	b, _ := json.Marshal(out)
+	reply(w, string(b))
+}
+
+func reply(w http.ResponseWriter, text string) {
+	send(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": text}}}})
+}
+
+// Picture draws a small landscape whose colours depend on the seed.
+func Picture(w, h int, seed int64, noise float64) string {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	hue := float64(seed%360) / 57.3
+	pal := func(t float64) (float64, float64, float64) {
+		return 0.5 + 0.35*math.Cos(hue+t*2.2), 0.45 + 0.3*math.Cos(hue+t*2.2+1.1), 0.5 + 0.35*math.Cos(hue+t*2.2+2.4)
+	}
+	rnd := uint32(seed)*2654435761 + 1
+	sx, sy, sr := 0.25+float64(seed%50)/100, 0.22+float64(seed%13)/100, 0.09
+	asp := float64(h) / float64(w)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			u, v := float64(x)/float64(w), float64(y)/float64(h)
+			t := v * 0.8
+			for k := 0; k < 3; k++ {
+				ridge := 0.45 + 0.17*float64(k) + 0.06*math.Sin(u*(5+3*float64(k))+hue*float64(k+1)) + 0.02*math.Sin(u*23+float64(k))
+				if v > ridge {
+					t = 1.2 + 0.55*float64(k) + (v-ridge)*0.3
+				}
+			}
+			if t < 1 && math.Hypot(u-sx, (v-sy)*asp) < sr {
+				t = 3.1
+			}
+			r, g, b := pal(t)
+			if noise > 0 {
+				rnd ^= rnd << 13
+				rnd ^= rnd >> 17
+				rnd ^= rnd << 5
+				n := (float64(rnd%256)/255 - 0.5) * noise
+				r, g, b = r+n, g+n, b+n
+			}
+			c := func(v float64) uint8 { return uint8(255 * math.Max(0, math.Min(1, v))) }
+			img.SetNRGBA(x, y, color.NRGBA{c(r), c(g), c(b), 255})
+		}
+	}
+	var buf bytes.Buffer
+	_ = (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, img)
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// Horde imitates the parts of AI Horde that Genwell uses.
+type Horde struct {
+	mu        sync.Mutex
+	Submitted []map[string]any
+	polls     int
+	Deleted   bool
+	Stuck     bool
+}
+
+// Look reads or changes the fake safely while it is running.
+func (h *Horde) Look(f func(*Horde)) { h.mu.Lock(); f(h); h.mu.Unlock() }
+
+func (h *Horde) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := r.URL.Path
+	switch {
+	case p == "/api/v2/status/models":
+		send(w, 200, []any{map[string]any{"name": "Deliberate", "count": 3}, map[string]any{"name": "AlbedoBase XL (SDXL)", "count": 12}})
+	case p == "/api/v2/workers":
+		send(w, 200, []any{
+			map[string]any{"online": true, "models": []string{"koboldcpp/old"}},
+			map[string]any{"online": true, "models": []string{"koboldcpp/Qwen3-VL"}, "chat": map[string]any{"features": []string{"vision"}}}})
+	case p == "/api/v2/generate/async":
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		h.Submitted = append(h.Submitted, b)
+		h.polls = 0
+		send(w, 202, map[string]any{"id": "abc"})
+	case p == "/api/v2/generate/check/abc":
+		h.polls++
+		send(w, 200, map[string]any{"done": h.polls > 2 && !h.Stuck, "queue_position": 3 - min(3, h.polls), "wait_time": 9, "is_possible": true})
+	case p == "/api/v2/generate/status/abc" && r.Method == "DELETE":
+		h.Deleted = true
+		send(w, 200, map[string]any{})
+	case p == "/api/v2/generate/status/abc":
+		send(w, 200, map[string]any{"generations": []any{map[string]any{"img": Picture(64, 64, 1, 0)}}})
+	case p == "/v1/chat/completions":
+		reply(w, "Here you are: "+`{"prompt":"horde fox","negative":"","notes":"x"}`)
+	default:
+		send(w, 404, map[string]any{"message": fmt.Sprint("unknown ", p)})
+	}
+}

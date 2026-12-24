@@ -1,0 +1,104 @@
+// Package backend defines what Genwell needs from an image server, so that
+// koboldcpp and AI Horde can be used interchangeably.
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+var (
+	// ErrOffline means the server could not be reached at all.
+	ErrOffline = errors.New("the server is not answering")
+	// ErrPassword means the server wants a password, or rejected ours.
+	ErrPassword = errors.New("the server needs a password, or the password is wrong")
+	// ErrNotKobold means something answered, but it was not koboldcpp.
+	ErrNotKobold = errors.New("something answered at this address, but it is not koboldcpp")
+)
+
+// Sampler is a sampler the server offers, with its alternative names.
+type Sampler struct {
+	Name    string   `json:"name"`
+	Aliases []string `json:"aliases"`
+}
+
+// Caps describes what the connected server can do right now.
+type Caps struct {
+	Kind       string    `json:"kind"` // "kobold" or "horde"
+	Version    string    `json:"version"`
+	Image      bool      `json:"image"`
+	Text       bool      `json:"text"`
+	Vision     bool      `json:"vision"`
+	ImageModel string    `json:"imageModel"`
+	ModelPath  string    `json:"-"`
+	TextModel  string    `json:"textModel"`
+	Models     []string  `json:"models,omitempty"` // image models to choose from (AI Horde)
+	Samplers   []Sampler `json:"samplers"`
+	Schedulers []string  `json:"schedulers"`
+}
+
+// ImageRequest is one picture to make. Zero values mean "leave it to the server".
+type ImageRequest struct {
+	Model     string
+	Prompt    string
+	Negative  string
+	Width     int
+	Height    int
+	Steps     int
+	CFG       float64
+	Guidance  float64
+	Sampler   string
+	Scheduler string
+	ClipSkip  int
+	Seed      int64
+	Init      []byte   // start from this picture...
+	Denoise   float64  // ...changing it this much (0-1)
+	Mask      []byte   // white = redo, black = keep
+	Refs      [][]byte // reference pictures for models that edit
+}
+
+// Progress is reported while a picture is being made.
+type Progress struct {
+	Fraction float64 `json:"fraction"`
+	Step     int     `json:"step"`
+	Steps    int     `json:"steps"`
+	ETA      float64 `json:"eta"` // seconds, 0 if unknown
+	Note     string  `json:"note,omitempty"`
+	Preview  string  `json:"preview,omitempty"` // data: URL
+}
+
+// ChatRequest asks the text/vision model for a JSON reply.
+type ChatRequest struct {
+	System      string
+	User        string
+	Image       []byte // optional JPEG or PNG
+	Schema      json.RawMessage
+	MaxTokens   int
+	Temperature float64
+}
+
+// Backend is an image server.
+type Backend interface {
+	Probe(ctx context.Context) (Caps, error)
+	// Generate returns encoded image bytes. Cancelling ctx stops the server too.
+	Generate(ctx context.Context, req ImageRequest, progress func(Progress)) ([]byte, error)
+	Chat(ctx context.Context, req ChatRequest) (string, error)
+	// SupportsMask reports whether Mask is honoured.
+	SupportsMask() bool
+}
+
+// DataURL turns base64 image data of unknown type into a data: URL.
+func DataURL(b64 string) string {
+	switch {
+	case b64 == "" || strings.HasPrefix(b64, "data:"):
+		return b64
+	case strings.HasPrefix(b64, "/9j/"):
+		return "data:image/jpeg;base64," + b64
+	case strings.HasPrefix(b64, "UklGR"):
+		return "data:image/webp;base64," + b64
+	default:
+		return "data:image/png;base64," + b64
+	}
+}

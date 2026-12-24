@@ -1,0 +1,113 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { attempt, hush, post, useApp, useLive, useToast } from './api'
+import { Advanced } from './Advanced'
+import { Composer, PlanSheet, type Plan } from './Composer'
+import { Connect, modelName } from './Connect'
+import { Gallery, stacks } from './Gallery'
+import { Viewer } from './Viewer'
+
+export function App() {
+  const s = useApp()
+  const live = useLive()
+  const toast = useToast()
+  const [connecting, setConnecting] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
+  const [plan, setPlan] = useState<Plan | null>(null)
+  const all = useMemo(() => (s ? stacks(s.images, s.jobs) : []), [s?.images, s?.jobs])
+
+  useEffect(() => {
+    if (open && s && !s.images.some((i) => i.id === open)) setOpen(null)
+  }, [s?.images, open])
+
+  if (!s) return <main className="blank">{live ? '' : 'Starting…'}</main>
+  const { conn, prefs } = s
+  const online = conn.status === 'online'
+  const waiting = s.jobs.filter((j) => j.status !== 'failed')
+
+  return (
+    <div className="app">
+      <header className="bar">
+        <img src="/icon.svg" alt="" width="26" height="26" />
+        <strong className="brand">Genwell</strong>
+        <button className="pill" onClick={() => setConnecting(true)} title="Connection">
+          <i className={'dot ' + conn.status} />
+          {online ? modelName(conn) : statusText(conn.status)}
+        </button>
+        {online && conn.caps.image && (
+          <button className="quiet" onClick={() => setAdvanced(true)}>{conn.profile.name} settings</button>
+        )}
+        <span className="grow" />
+        {waiting.length > 0 && (
+          <button className="quiet" onClick={() => attempt(() => post('cancel'))}>Stop everything ({waiting.length})</button>
+        )}
+        <label className="switch" title={conn.caps.vision ? 'Look at each new picture for mistakes' : 'Needs a vision model in koboldcpp'}>
+          <input type="checkbox" checked={prefs.autoCheck} disabled={online && !conn.caps.vision}
+            onChange={(e) => attempt(() => post('auto', { check: e.target.checked, fix: prefs.autoFix }))} />
+          Check pictures
+        </label>
+        <label className="switch" title="Fix clear mistakes without asking, at most twice per picture">
+          <input type="checkbox" checked={prefs.autoFix} disabled={!prefs.autoCheck || (online && !conn.caps.vision)}
+            onChange={(e) => attempt(() => post('auto', { check: prefs.autoCheck, fix: e.target.checked }))} />
+          Auto-fix
+        </label>
+        <button className="quiet" onClick={() => attempt(() => post('folder'))}>Open folder</button>
+      </header>
+
+      <Composer s={s} plan={plan} onPlan={setPlan} />
+
+      <main className="stage">
+        {!live && <p className="note bad">Genwell has stopped. Start the program again to continue.</p>}
+        {s.dataNote && <p className="note">{s.dataNote}</p>}
+        {!online && conn.status !== 'connecting' && (
+          <div className="note">
+            <span>
+              {conn.status === 'password' ? 'This koboldcpp server needs a password.'
+                : conn.status === 'error' ? cap(conn.error ?? '') + '.'
+                : <>No answer from <b>{conn.url}</b>. Start koboldcpp with an image model, and Genwell connects by itself.</>}
+            </span>
+            <button onClick={() => setConnecting(true)}>{conn.status === 'password' ? 'Enter password' : 'Change address'}</button>
+          </div>
+        )}
+        {online && !conn.caps.image && (
+          <div className="note"><span>koboldcpp is running without an image model.</span><button onClick={() => setConnecting(true)}>What to load</button></div>
+        )}
+        {online && conn.askKind && <AskKind s={s} />}
+        {plan && <PlanSheet s={s} plan={plan} onChange={setPlan} />}
+        <Gallery s={s} all={all} onOpen={setOpen} empty={!plan} />
+      </main>
+
+      {open && <Viewer s={s} all={all} id={open} onOpen={setOpen} />}
+      {advanced && <Advanced s={s} onClose={() => setAdvanced(false)} />}
+      {connecting && <Connect s={s} onClose={() => setConnecting(false)} />}
+      {toast && <Toast key={toast.text} {...toast} />}
+    </div>
+  )
+}
+
+/** A popover, because dialogs would otherwise cover it. */
+function Toast({ text, bad }: { text: string; bad: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => { ref.current?.showPopover() }, [])
+  return (
+    <div ref={ref} popover="manual" className={'toast' + (bad ? ' bad' : '')} role={bad ? 'alert' : 'status'}>
+      <span>{text}</span><button className="quiet" onClick={hush}>Dismiss</button>
+    </div>
+  )
+}
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+const statusText = (st: string) => ({ connecting: 'Connecting…', offline: 'Not connected', password: 'Password needed', error: 'Not connected' })[st] ?? st
+
+function AskKind({ s }: { s: NonNullable<ReturnType<typeof useApp>> }) {
+  const [family, setFamily] = useState('other')
+  return (
+    <div className="note">
+      <span>What kind of model is <b>{s.conn.caps.imageModel}</b>? Genwell does not recognise it, and the answer decides the best settings.</span>
+      <select value={family} onChange={(e) => setFamily(e.target.value)} aria-label="Kind of model">
+        {s.families.map((f) => <option key={f.id} value={f.id}>{f.id === 'other' ? 'Not sure' : f.name}</option>)}
+      </select>
+      <button onClick={() => attempt(() => post('model', { family, fast: s.conn.detection.fast, override: s.conn.override }))}>Save</button>
+    </div>
+  )
+}

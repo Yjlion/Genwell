@@ -1,0 +1,200 @@
+// Drives the real Genwell program against the stand-in koboldcpp.
+// Build both first: see .github/workflows/build.yml.
+import { test as base, expect, type Page } from '@playwright/test'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+const exe = process.platform === 'win32' ? '.exe' : ''
+const bin = resolve('..', 'dist', 'genwell-test' + exe)
+const fakeBin = resolve('..', 'dist', 'fakekobold' + exe)
+const shots = process.env.SHOTS
+
+type Rig = { page: Page; data: string; fake: string; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[] }>; shot: (name: string) => Promise<void> }
+
+const freePort = () => new Promise<number>((ok) => {
+  const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)) })
+})
+const firstLine = (p: ChildProcess) => new Promise<string>((ok, no) => {
+  p.stdout!.once('data', (d) => ok(String(d).trim()))
+  p.once('exit', (c) => no(new Error('exited with ' + c)))
+})
+
+const test = base.extend<{ model: string; step: string; rig: Rig }>({
+  model: ['juggernautXL_v9', { option: true }],
+  step: ['8ms', { option: true }],
+  rig: async ({ page, model, step }, use) => {
+    const port = await freePort()
+    const fake = `http://127.0.0.1:${port}`
+    const kobold = spawn(fakeBin, ['-addr', `127.0.0.1:${port}`, '-model', model, '-step', step])
+    const data = mkdtempSync(join(tmpdir(), 'genwell-'))
+    writeFileSync(join(data, 'settings.json'), JSON.stringify({ url: fake, autoCheck: true }))
+    const app = spawn(bin, ['-no-window', '-data', data])
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    page.on('console', (m) => m.type() === 'error' && !/status of 422/.test(m.text()) && errors.push(m.text()))
+    await page.goto(await firstLine(app))
+    await expect(page.getByRole('button', { name: 'Connection' }).or(page.getByTitle('Connection'))).toContainText(model, { timeout: 15_000 })
+    await use({
+      page, data, fake,
+      options: async (o) => { await fetch(fake + '/_test/options', { method: 'POST', body: JSON.stringify(o) }) },
+      requests: async () => (await fetch(fake + '/_test/requests')).json(),
+      shot: async (name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) },
+    })
+    const seen = [...errors] // stopping the program below causes network errors
+    await Promise.all([app, kobold].map((p) => new Promise((ok) => { p.once('exit', ok); p.kill() })))
+    rmSync(data, { recursive: true, force: true })
+    expect(seen).toEqual([])
+  },
+})
+
+const idea = (p: Page) => p.getByLabel('Your idea')
+
+test('improve, generate, find a problem, fix it, compare', async ({ rig }) => {
+  const { page, shot, data } = rig
+  await shot('01-empty')
+  await idea(page).fill('A red fox asleep in the snow')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden evening light/)
+  await page.getByRole('button', { name: 'Landscape' }).click()
+  await shot('02-improved')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByText('1 issue')).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).first().click()
+  await expect(page.getByText('The left hand has six fingers.')).toBeVisible()
+  await expect(page.getByLabel('What the area should show')).toHaveValue(/five fingers/)
+  await shot('03-viewer')
+  await page.getByRole('button', { name: 'Adjust the area' }).click()
+  await expect(page.getByRole('button', { name: 'Redo this area' })).toBeEnabled()
+  await shot('04-paint')
+  await page.getByRole('button', { name: 'Paint an area to redo' }).click()
+  await page.getByRole('button', { name: 'Fix', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Version 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 })
+  await expect(page.getByLabel('Versions').locator('..').getByText('No issues found')).toBeVisible()
+  await page.getByRole('button', { name: 'Before and after' }).click()
+  await shot('05-compare')
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('2 versions')).toBeVisible()
+  const day = readdirSync(join(data, 'images'))[0]
+  expect(readdirSync(join(data, 'images', day)).filter((f) => f.endsWith('.png'))).toHaveLength(2)
+  expect((await rig.requests()).images[1].mask).toBeTruthy()
+})
+
+test('paint an area by hand', async ({ rig }) => {
+  const { page } = rig
+  await rig.options({ CleanChecks: true })
+  await idea(page).fill('A garden')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).first().click()
+  await page.getByRole('button', { name: 'Paint an area to redo' }).click()
+  await page.getByLabel('What should this area show?').fill('a stone lantern')
+  await expect(page.getByRole('button', { name: 'Redo this area' })).toBeDisabled()
+  const c = (await page.locator('canvas').boundingBox())!
+  await page.mouse.move(c.x + c.width * 0.6, c.y + c.height * 0.6)
+  await page.mouse.down()
+  await page.mouse.move(c.x + c.width * 0.7, c.y + c.height * 0.65, { steps: 4 })
+  await page.mouse.up()
+  await page.getByRole('button', { name: 'Redo this area' }).click()
+  await expect(page.getByRole('button', { name: 'Version 2' })).toBeVisible({ timeout: 20_000 })
+  const last = (await rig.requests()).images.at(-1)
+  expect(last.prompt).toBe('a stone lantern')
+  expect(last.init_images).toHaveLength(1)
+})
+
+test('plan a sequence, change it, generate it', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true })
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await idea(page).fill('An old lighthouse keeper sails out in a storm')
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).click()
+  await expect(page.getByLabel('Title 1')).toHaveValue('Dawn at the harbour')
+  await page.getByLabel('Prompt 2').fill('He raises a patched sail')
+  await page.getByRole('button', { name: 'Remove picture 4' }).click()
+  await shot('06-plan')
+  await page.getByRole('button', { name: 'Generate 3 pictures' }).click()
+  await expect(page.getByText('No issues found')).toHaveCount(3, { timeout: 20_000 })
+  await shot('07-sequence')
+  const { images } = await rig.requests()
+  expect(images[1].prompt).toBe('He raises a patched sail')
+  expect(images[0].seed).toBe(images[2].seed)
+})
+
+test('plan variations', async ({ rig }) => {
+  const { page } = rig
+  await page.getByRole('tab', { name: 'Variations' }).click()
+  await idea(page).fill('A cottage')
+  await page.getByRole('button', { name: 'lighting' }).click()
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).click()
+  await expect(page.getByLabel('Prompt 4')).toBeVisible()
+  expect(JSON.stringify((await rig.requests()).chats[0])).toContain('Vary: lighting.')
+})
+
+test.describe('slow pictures', () => {
+  test.use({ step: '90ms' })
+  test('preview, stop, and failure with retry', async ({ rig }) => {
+    const { page, shot } = rig
+    await rig.options({ CleanChecks: true })
+    await idea(page).fill('A harbour')
+    await page.getByLabel('Pictures', { exact: true }).fill('4')
+    await page.getByRole('button', { name: 'Generate 4 pictures' }).click()
+    await expect(page.getByText(/Step [5-9] of 28/)).toBeVisible()
+    await shot('08-progress')
+    await page.getByRole('button', { name: /Stop everything/ }).click()
+    await expect(page.getByText('Your pictures appear here')).toBeVisible()
+    await rig.options({ FailImages: true, StepTime: 1e6 })
+    await page.getByLabel('Pictures', { exact: true }).fill('1')
+    await page.getByRole('button', { name: 'Generate', exact: true }).click()
+    await expect(page.getByText(/video memory/)).toBeVisible({ timeout: 15_000 })
+    await shot('09-failed')
+    await rig.options({ FailImages: false })
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.getByText('No issues found')).toBeVisible({ timeout: 15_000 })
+  })
+})
+
+test('missing text model and changed settings', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ NoText: true })
+  await expect(page.getByText('Improving and planning need a text model')).toBeVisible({ timeout: 15_000 })
+  await page.getByTitle('Connection').click()
+  await expect(page.getByText('matching mmproj file')).toBeVisible()
+  await shot('10-connect')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'SDXL settings' }).click()
+  await page.getByLabel('Steps').fill('12')
+  await page.getByLabel('Steps').press('Enter')
+  await expect(page.getByRole('button', { name: 'Back to automatic' })).toBeVisible()
+  await shot('11-settings')
+  await page.keyboard.press('Escape')
+  await idea(page).fill('A lake')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^Open (?!folder)/ })).toBeVisible({ timeout: 15_000 })
+  expect((await rig.requests()).images[0].steps).toBe(12)
+})
+
+test('AI Horde asks before sending anything', async ({ rig }) => {
+  const { page, shot } = rig
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Address').fill('https://lite.koboldai.net/')
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(page.getByText('not private')).toBeVisible()
+  await shot('12-horde')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByTitle('Connection')).toContainText('juggernaut')
+})
+
+test.describe('unknown model', () => {
+  test.use({ model: 'mysteryModel_v3' })
+  test('asks once what it is', async ({ rig }) => {
+    const { page, shot } = rig
+    await shot('13-ask')
+    await page.getByLabel('Kind of model').selectOption('flux-dev')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByRole('button', { name: 'Flux dev settings' })).toBeVisible()
+    await expect(page.getByText('Keep out of the picture')).toHaveCount(0)
+    expect(existsSync(join(rig.data, 'settings.json'))).toBe(true)
+  })
+})

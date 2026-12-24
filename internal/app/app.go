@@ -1,0 +1,438 @@
+// Package app is Genwell's core: the connection, the queue and the library.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/backend/horde"
+	"github.com/yjlion/genwell/internal/backend/kobold"
+	"github.com/yjlion/genwell/internal/library"
+	"github.com/yjlion/genwell/internal/models"
+)
+
+const DefaultURL = "http://127.0.0.1:5001"
+const hordeURL = "https://lite.koboldai.net/"
+
+// Prefs is what is remembered between runs (settings.json).
+type Prefs struct {
+	URL        string            `json:"url"`
+	Password   string            `json:"password,omitempty"` // only if Remember
+	Remember   bool              `json:"remember"`
+	Recent     []string          `json:"recent"`
+	HordeOK    bool              `json:"hordeOK"` // privacy notice accepted
+	HordeModel string            `json:"hordeModel,omitempty"`
+	AutoCheck  bool              `json:"autoCheck"`
+	AutoFix    bool              `json:"autoFix"`
+	Models     map[string]Choice `json:"models"`
+}
+
+// Choice is what a person decided about one image model.
+type Choice struct {
+	Family   string          `json:"family,omitempty"` // empty = detect
+	Fast     bool            `json:"fast,omitempty"`
+	Override models.Override `json:"override"`
+}
+
+// Conn is the state of the connection, as shown in the window.
+type Conn struct {
+	Status    string           `json:"status"` // connecting, online, offline, password, error
+	URL       string           `json:"url"`
+	Error     string           `json:"error,omitempty"`
+	Caps      backend.Caps     `json:"caps"`
+	Detection models.Detection `json:"detection"`
+	Profile   models.Profile   `json:"profile"`
+	Auto      models.Settings  `json:"auto"`   // what Genwell would choose
+	Active    models.Settings  `json:"active"` // with the person's overrides
+	Override  models.Override  `json:"override"`
+	Why       string           `json:"why"`
+	Negative  string           `json:"negative"` // default negative prompt
+	UsesNeg   bool             `json:"usesNegative"`
+	AskKind   bool             `json:"askKind"` // the model could not be recognised
+}
+
+type App struct {
+	Version  string
+	DataDir  string
+	DataNote string
+	Lib      *library.Library
+
+	mu       sync.Mutex
+	prefs    Prefs
+	password string
+	b        backend.Backend
+	conn     Conn
+	jobs     []*job
+	seq      int64
+	wake     chan struct{}
+	gate     gate
+	subs     map[chan []byte]bool
+	ctx      context.Context
+	stop     context.CancelFunc
+	wg       sync.WaitGroup
+
+	// NewHorde can be replaced in tests.
+	NewHorde func(key, model string) *horde.Client
+	// ProbeEvery is how often the connection is checked.
+	ProbeEvery time.Duration
+}
+
+func New(dataDir, version string) (*App, error) {
+	lib, err := library.Open(filepath.Join(dataDir, "images"))
+	if err != nil {
+		return nil, err
+	}
+	a := &App{Version: version, DataDir: dataDir, Lib: lib, wake: make(chan struct{}, 1), subs: map[chan []byte]bool{},
+		NewHorde: horde.New, ProbeEvery: 4 * time.Second,
+		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
+	if b, err := os.ReadFile(a.prefsFile()); err == nil {
+		_ = json.Unmarshal(b, &a.prefs)
+	}
+	if a.prefs.Models == nil {
+		a.prefs.Models = map[string]Choice{}
+	}
+	a.password = a.prefs.Password
+	a.ctx, a.stop = context.WithCancel(context.Background())
+	return a, nil
+}
+
+func (a *App) prefsFile() string { return filepath.Join(a.DataDir, "settings.json") }
+
+// savePrefs must be called with a.mu held.
+func (a *App) savePrefs() {
+	b, _ := json.MarshalIndent(a.prefs, "", "  ")
+	_ = library.WriteFile(a.prefsFile(), b)
+}
+
+// Start connects to the last server and begins working through the queue.
+func (a *App) Start() {
+	a.mu.Lock()
+	a.conn = Conn{Status: "connecting", URL: a.prefs.URL}
+	t, err := backend.ParseAddress(a.prefs.URL)
+	if err == nil {
+		if t.Horde && !a.prefs.HordeOK {
+			t = backend.Target{URLs: []string{DefaultURL}}
+			a.conn.URL = DefaultURL
+		}
+		a.b = a.makeBackend(t, 0)
+	}
+	a.mu.Unlock()
+	a.wg.Add(2)
+	go a.monitor()
+	go a.work()
+}
+
+// Close stops everything, telling the server to stop drawing too.
+func (a *App) Close() {
+	a.stop()
+	done := make(chan struct{})
+	go func() { a.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+	}
+}
+
+func (a *App) makeBackend(t backend.Target, i int) backend.Backend {
+	if t.Horde {
+		return a.NewHorde(a.password, a.prefs.HordeModel)
+	}
+	return kobold.New(t.URLs[i], a.password)
+}
+
+func (a *App) monitor() {
+	defer a.wg.Done()
+	misses := 0
+	for {
+		a.mu.Lock()
+		b, status, kind := a.b, a.conn.Status, a.conn.Caps.Kind
+		a.mu.Unlock()
+		// koboldcpp answers while busy, but there is no need to bother it.
+		if b != nil && status != "password" && (status != "online" || a.gate.idle()) {
+			caps, err := b.Probe(a.ctx)
+			if errors.Is(err, backend.ErrOffline) && status == "online" && misses < 1 {
+				misses++ // forgive one hiccup
+			} else {
+				misses = 0
+				a.setConn(b, caps, err)
+			}
+		}
+		wait := a.ProbeEvery
+		if kind == "horde" {
+			wait *= 15
+		}
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// setConn records a probe result, unless the server was changed meanwhile.
+func (a *App) setConn(b backend.Backend, caps backend.Caps, err error) {
+	if a.ctx.Err() != nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.b != b {
+		return
+	}
+	before, _ := json.Marshal(a.conn)
+	switch {
+	case err == nil:
+		a.conn.Status, a.conn.Error = "online", ""
+		if caps.ImageModel != a.conn.Caps.ImageModel || caps.ModelPath != a.conn.Caps.ModelPath || a.conn.Detection.Family == "" {
+			a.conn.Caps = caps
+			a.describe(true)
+		} else {
+			a.conn.Caps = caps
+			a.describe(false)
+		}
+	case errors.Is(err, backend.ErrOffline):
+		a.conn.Status, a.conn.Error = "offline", ""
+	case errors.Is(err, backend.ErrPassword):
+		a.conn.Status, a.conn.Error = "password", err.Error()
+	default:
+		a.conn.Status, a.conn.Error = "error", err.Error()
+	}
+	if after, _ := json.Marshal(a.conn); string(after) != string(before) {
+		a.emit("conn", a.conn)
+	}
+	a.poke()
+}
+
+// describe works out the profile and settings for the current model.
+func (a *App) describe(detect bool) {
+	c := &a.conn
+	choice := a.prefs.Models[c.Caps.ImageModel]
+	switch {
+	case choice.Family != "":
+		c.Detection = models.Detection{Family: choice.Family, Fast: choice.Fast, Source: "saved", Steps: models.DetectName(c.Caps.ImageModel).Steps}
+	case detect || c.Detection.Source == "saved":
+		path := c.Caps.ModelPath
+		if !backend.IsLoopback(c.URL) {
+			path = "" // a path on someone else's PC means nothing here
+		}
+		c.Detection = models.Detect(c.Caps.ImageModel, path)
+	}
+	c.Profile = models.Get(c.Detection.Family, c.Detection.Fast, c.Detection.Steps)
+	c.Override = choice.Override
+	c.Auto = models.Resolve(c.Profile, models.Override{}, c.Caps, "square")
+	c.Active = models.Resolve(c.Profile, choice.Override, c.Caps, "square")
+	c.Profile.CFG = c.Active.CFG // whether negatives work depends on the real value
+	c.Why = c.Profile.Why()
+	c.UsesNeg = models.UsesNegative(c.Active.CFG)
+	c.Negative = ""
+	if c.UsesNeg {
+		c.Negative = c.Profile.Negative
+	}
+	c.AskKind = c.Caps.Image && c.Detection.Source == "unknown"
+}
+
+// ErrHordeConsent asks the window to show the privacy notice.
+var ErrHordeConsent = errors.New("horde-consent")
+
+type ConnectRequest struct {
+	URL      string `json:"url"`
+	Password string `json:"password"`
+	// KeepPassword reuses the stored password, which the window never sees.
+	KeepPassword bool   `json:"keepPassword"`
+	Remember     bool   `json:"remember"`
+	Consent      bool   `json:"consent"`
+	HordeModel   string `json:"hordeModel"`
+}
+
+// Connect switches to another server.
+func (a *App) Connect(ctx context.Context, r ConnectRequest) error {
+	t, err := backend.ParseAddress(r.URL)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if t.Horde && !a.prefs.HordeOK && !r.Consent {
+		a.mu.Unlock()
+		return ErrHordeConsent
+	}
+	oldPassword, oldModel := a.password, a.prefs.HordeModel
+	online := a.conn.Status == "online"
+	if !r.KeepPassword {
+		a.password = r.Password
+		if t.Password != "" {
+			a.password = t.Password
+		}
+	}
+	if t.Horde && r.HordeModel != "" {
+		a.prefs.HordeModel = r.HordeModel
+	}
+	tries := len(t.URLs)
+	if t.Horde {
+		tries = 1
+	}
+	var cands []backend.Backend
+	for i := 0; i < tries; i++ {
+		cands = append(cands, a.makeBackend(t, i))
+	}
+	a.mu.Unlock()
+
+	var best error
+	for i, b := range cands {
+		caps, err := b.Probe(ctx)
+		if err == nil {
+			a.adopt(b, t, i, r)
+			a.setConn(b, caps, nil)
+			return nil
+		}
+		// The most informative failure wins.
+		if best == nil || errors.Is(err, backend.ErrPassword) || (errors.Is(best, backend.ErrOffline) && !errors.Is(err, backend.ErrOffline)) {
+			best = err
+		}
+	}
+	if !online && errors.Is(best, backend.ErrOffline) {
+		// Keep trying: koboldcpp may simply not have been started yet.
+		a.adopt(cands[0], t, 0, r)
+		a.setConn(cands[0], backend.Caps{}, best)
+		return best
+	}
+	a.mu.Lock()
+	a.password, a.prefs.HordeModel = oldPassword, oldModel
+	a.mu.Unlock()
+	return best
+}
+
+func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest) {
+	url := hordeURL
+	if !t.Horde {
+		url = t.URLs[i]
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if url != a.conn.URL {
+		a.cancelLocked(func(*job) bool { return true })
+	}
+	a.b = b
+	a.conn = Conn{Status: "connecting", URL: url}
+	a.prefs.URL = url
+	a.prefs.HordeOK = a.prefs.HordeOK || (t.Horde && r.Consent)
+	a.prefs.Remember = r.Remember
+	a.prefs.Password = ""
+	if r.Remember {
+		a.prefs.Password = a.password
+	}
+	recent := []string{url}
+	for _, u := range a.prefs.Recent {
+		if u != url && len(recent) < 6 {
+			recent = append(recent, u)
+		}
+	}
+	a.prefs.Recent = recent
+	a.savePrefs()
+	a.emit("prefs", a.publicPrefs())
+}
+
+// SetModel stores what the person decided about the current model.
+func (a *App) SetModel(c Choice) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.conn.Caps.ImageModel == "" {
+		return
+	}
+	a.prefs.Models[a.conn.Caps.ImageModel] = c
+	a.savePrefs()
+	a.describe(false)
+	a.emit("conn", a.conn)
+}
+
+// SetAuto stores the checking switches.
+func (a *App) SetAuto(check, fix bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.prefs.AutoCheck, a.prefs.AutoFix = check, fix && check
+	a.savePrefs()
+	a.emit("prefs", a.publicPrefs())
+}
+
+type publicPrefs struct {
+	Recent      []string `json:"recent"`
+	Remember    bool     `json:"remember"`
+	HasPassword bool     `json:"hasPassword"`
+	HordeOK     bool     `json:"hordeOK"`
+	AutoCheck   bool     `json:"autoCheck"`
+	AutoFix     bool     `json:"autoFix"`
+}
+
+func (a *App) publicPrefs() publicPrefs {
+	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix}
+}
+
+// Subscribe returns a stream of events, starting with the full state.
+func (a *App) Subscribe() (<-chan []byte, func()) {
+	ch := make(chan []byte, 256)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	views := make([]jobView, 0, len(a.jobs))
+	for _, j := range a.jobs {
+		views = append(views, j.jobView)
+	}
+	ch <- event("state", map[string]any{
+		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
+		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(),
+	})
+	a.subs[ch] = true
+	return ch, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.subs[ch] {
+			delete(a.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+func event(kind string, data any) []byte {
+	b, _ := json.Marshal(map[string]any{"type": kind, "data": data})
+	return b
+}
+
+// emit must be called with a.mu held.
+func (a *App) emit(kind string, data any) {
+	msg := event(kind, data)
+	for ch := range a.subs {
+		select {
+		case ch <- msg:
+		default: // hopelessly behind: drop it, the window reconnects and catches up
+			delete(a.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+// Delete removes pictures for good.
+func (a *App) Delete(id string) error {
+	err := a.Lib.Delete(id)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelLocked(func(j *job) bool { return j.ImageID == id })
+	a.emit("image-deleted", id)
+	return err
+}
+
+// online returns the current server and its description, or a helpful error.
+func (a *App) online() (backend.Backend, Conn, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.conn.Status != "online" {
+		return nil, a.conn, errors.New("not connected to koboldcpp")
+	}
+	return a.b, a.conn, nil
+}
+
+func trim(s string) string { return strings.TrimSpace(s) }

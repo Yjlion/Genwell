@@ -1,0 +1,67 @@
+package server
+
+import (
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/yjlion/genwell/internal/app"
+)
+
+func TestOnlyOurWindowGetsIn(t *testing.T) {
+	a, err := app.New(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{App: a, Token: NewToken(), UI: fstest.MapFS{"index.html": {Data: []byte("hello")}}}
+	url, h, err := s.Listen(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	base := "http://" + s.Addr()
+	do := func(c *http.Client, method, u string, head map[string]string) int {
+		req, _ := http.NewRequest(method, u, strings.NewReader("{}"))
+		for k, v := range head {
+			if k == "Host" {
+				req.Host = v
+			}
+			req.Header.Set(k, v)
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	json := map[string]string{"Content-Type": "application/json"}
+	stranger := &http.Client{}
+	if c := do(stranger, "GET", base+"/", nil); c != 401 {
+		t.Error("no token:", c)
+	}
+	if c := do(stranger, "GET", base+"/?t=wrong", nil); c != 401 {
+		t.Error("wrong token:", c)
+	}
+	jar, _ := cookiejar.New(nil)
+	ours := &http.Client{Jar: jar}
+	if c := do(ours, "GET", url, nil); c != 200 {
+		t.Error("our window:", c)
+	}
+	if c := do(ours, "POST", base+"/api/cancel", json); c != 200 {
+		t.Error("our request:", c)
+	}
+	if c := do(ours, "POST", base+"/api/cancel", map[string]string{"Content-Type": "application/json", "Origin": "https://evil.example"}); c != 403 {
+		t.Error("foreign origin:", c)
+	}
+	if c := do(ours, "POST", base+"/api/cancel", map[string]string{"Content-Type": "text/plain"}); c != 415 {
+		t.Error("form post:", c)
+	}
+	if c := do(ours, "GET", base+"/", map[string]string{"Host": "evil.example"}); c != 403 {
+		t.Error("rebinding:", c)
+	}
+}

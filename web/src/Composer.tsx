@@ -1,0 +1,183 @@
+import { useEffect, useRef, useState } from 'react'
+import { attempt, post } from './api'
+import type { Item, Mode, Shape, State } from './types'
+
+export type Plan = { mode: Mode; request: string; shape: Shape; negative: string; items: (Item & { key: number })[] }
+
+const modes: [Mode, string, string][] = [
+  ['single', 'Single', 'One idea, as many tries as you like.'],
+  ['variations', 'Variations', 'A set that changes what you choose.'],
+  ['sequence', 'Sequence', 'Scenes in order, with the same characters and style.'],
+]
+const shapes: [Shape, string, number, number][] = [['square', 'Square', 16, 16], ['portrait', 'Portrait', 13, 19], ['landscape', 'Landscape', 19, 13], ['wide', 'Wide', 22, 12]]
+const aspects = ['lighting', 'camera angle', 'setting', 'outfit', 'art style', 'mood']
+let keys = 0
+
+export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onPlan: (p: Plan | null) => void }) {
+  const { conn } = s
+  const [mode, setMode] = useState<Mode>('single')
+  const [idea, setIdea] = useState('')
+  const [vary, setVary] = useState('')
+  const [shape, setShape] = useState<Shape>('square')
+  const [counts, setCounts] = useState({ single: 1, variations: 4, sequence: 4 })
+  const [better, setBetter] = useState<{ from: string; prompt: string; notes: string } | null>(null)
+  const [useBetter, setUseBetter] = useState(true)
+  const [negative, setNegative] = useState<string | null>(null) // null = the model's default
+  const [busy, setBusy] = useState(false)
+  const abort = useRef<AbortController | null>(null)
+
+  const online = conn.status === 'online' && conn.caps.image
+  const canThink = conn.status === 'online' && conn.caps.text
+  const count = counts[mode]
+  const drawing = s.jobs.some((j) => j.status === 'running')
+
+  // Suggestions written for one model do not suit another.
+  useEffect(() => { setBetter(null); setNegative(null) }, [conn.caps.imageModel, conn.profile.id])
+
+  async function think(f: (signal: AbortSignal) => Promise<void>) {
+    abort.current = new AbortController()
+    setBusy(true)
+    await attempt(() => f(abort.current!.signal))
+    setBusy(false)
+  }
+  const improve = () => think(async (signal) => {
+    const r = await post<{ prompt: string; negative: string; notes: string }>('improve', { idea }, signal)
+    setBetter({ from: idea, prompt: r.prompt, notes: r.notes })
+    setNegative(r.negative || null)
+    setUseBetter(true)
+  })
+  const makePlan = () => think(async (signal) => {
+    const r = await post<{ items: Item[]; negative: string }>('plan', { mode, idea, vary, count }, signal)
+    onPlan({ mode, request: idea, shape, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) })
+  })
+  const generate = () => attempt(() => post('generate', {
+    mode: 'single', request: idea, shape, count, negative: negative ?? conn.negative,
+    items: [{ title: '', prompt: better && useBetter ? better.prompt : idea }],
+  }))
+  const main = () => {
+    if (!idea.trim() || busy) return
+    if (mode === 'single') { if (online) generate() } else if (canThink) makePlan()
+  }
+
+  const [min, max] = mode === 'single' ? [1, 24] : [2, 24]
+  return (
+    <aside className="composer" onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); main() } }}>
+      <div className="tabs" role="tablist">
+        {modes.map(([m, label]) => <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}>{label}</button>)}
+      </div>
+      <p className="hint">{modes.find((m) => m[0] === mode)![2]}</p>
+
+      <label className="field">
+        <span>Your idea</span>
+        <textarea value={idea} rows={5} onChange={(e) => setIdea(e.target.value)} autoFocus
+          placeholder={mode === 'sequence' ? 'An old lighthouse keeper sails out in a storm and finds an island' : 'A red fox asleep in the snow at sunset'} />
+      </label>
+
+      {mode === 'variations' && (
+        <div className="field">
+          <label htmlFor="vary">What should change?</label>
+          <input id="vary" value={vary} onChange={(e) => setVary(e.target.value)} placeholder="Leave empty to let the AI choose" />
+          <div className="chips">
+            {aspects.map((a) => {
+              const list = vary.split(',').map((x) => x.trim()).filter(Boolean)
+              const on = list.includes(a)
+              return <button key={a} aria-pressed={on} onClick={() => setVary((on ? list.filter((x) => x !== a) : [...list, a]).join(', '))}>{a}</button>
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="field">
+        <span>Shape</span>
+        <div className="shapes">
+          {shapes.map(([v, label, w, h]) => (
+            <button key={v} aria-pressed={shape === v} onClick={() => { setShape(v); if (plan) onPlan({ ...plan, shape: v }) }}><i style={{ width: w, height: h }} />{label}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="field inline">
+        <label htmlFor="count">Pictures</label>
+        <div className="stepper">
+          <button aria-label="Fewer" disabled={count <= min} onClick={() => setCounts({ ...counts, [mode]: count - 1 })}>−</button>
+          <input id="count" inputMode="numeric" value={count} onChange={(e) => setCounts({ ...counts, [mode]: Math.max(min, Math.min(max, parseInt(e.target.value) || min)) })} />
+          <button aria-label="More" disabled={count >= max} onClick={() => setCounts({ ...counts, [mode]: count + 1 })}>+</button>
+        </div>
+      </div>
+
+      {mode === 'single' && better && (
+        <div className={'better' + (useBetter ? '' : ' off')}>
+          <div className="tabs small" role="tablist">
+            <button role="tab" aria-selected={useBetter} onClick={() => setUseBetter(true)}>Improved</button>
+            <button role="tab" aria-selected={!useBetter} onClick={() => setUseBetter(false)}>My own words</button>
+          </div>
+          {useBetter && <>
+            <textarea aria-label="Improved prompt" rows={7} value={better.prompt} onChange={(e) => setBetter({ ...better, prompt: e.target.value })} />
+            <small>{better.from !== idea ? 'Your idea has changed since. Improve it again to match.' : better.notes}</small>
+          </>}
+        </div>
+      )}
+
+      {mode === 'single' && conn.usesNegative && (
+        <details>
+          <summary>Keep out of the picture</summary>
+          <textarea aria-label="Negative prompt" rows={3} value={negative ?? conn.negative} onChange={(e) => setNegative(e.target.value)} />
+        </details>
+      )}
+
+      <div className="actions">
+        {busy ? (
+          <button className="wide" onClick={() => abort.current?.abort()}>
+            <i className="spin" />{drawing ? 'Waiting for the current picture… Cancel' : 'Thinking… Cancel'}
+          </button>
+        ) : mode === 'single' ? <>
+          <button className="wide" disabled={!canThink || !idea.trim()} onClick={improve}>{better ? 'Improve again' : 'Improve my prompt'}</button>
+          <button className="primary wide" disabled={!online || !idea.trim()} onClick={generate}>Generate{count > 1 ? ` ${count} pictures` : ''}</button>
+        </> : (
+          <button className={'wide' + (plan ? '' : ' primary')} disabled={!canThink || !idea.trim()} onClick={makePlan}>{plan ? 'Plan again' : `Plan ${count} pictures`}</button>
+        )}
+      </div>
+      {conn.status === 'online' && !conn.caps.text && <small>Improving and planning need a text model in koboldcpp.</small>}
+    </aside>
+  )
+}
+
+export function PlanSheet({ s, plan, onChange }: { s: State; plan: Plan; onChange: (p: Plan | null) => void }) {
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => { ref.current?.scrollIntoView({ block: 'start' }) }, [plan.request])
+  const set = (key: number, change: Partial<Item>) => onChange({ ...plan, items: plan.items.map((i) => (i.key === key ? { ...i, ...change } : i)) })
+  const ready = plan.items.filter((i) => i.prompt.trim())
+  const online = s.conn.status === 'online' && s.conn.caps.image
+
+  async function go() {
+    const r = await attempt(() => post('generate', { mode: plan.mode, request: plan.request, shape: plan.shape, negative: plan.negative, count: 1, items: ready.map(({ title, prompt }) => ({ title, prompt })) }))
+    if (r) onChange(null)
+  }
+  return (
+    <section className="plan" ref={ref}>
+      <header>
+        <h2>{plan.mode === 'sequence' ? 'Planned scenes' : 'Planned variations'}</h2>
+        <span className="grow" />
+        <button className="quiet" onClick={() => onChange(null)}>Discard</button>
+        <button className="primary" disabled={!online || !ready.length} onClick={go}>Generate {ready.length} pictures</button>
+      </header>
+      <p className="hint">Change anything you like. Nothing is generated until you press the button.</p>
+      <ol>
+        {plan.items.map((it, n) => (
+          <li key={it.key}>
+            <div className="row">
+              <span className="num">{n + 1}</span>
+              <input aria-label={`Title ${n + 1}`} value={it.title} onChange={(e) => set(it.key, { title: e.target.value })} />
+              <button className="quiet" aria-label={`Remove picture ${n + 1}`} onClick={() => onChange(plan.items.length > 1 ? { ...plan, items: plan.items.filter((x) => x.key !== it.key) } : null)}>Remove</button>
+            </div>
+            <textarea aria-label={`Prompt ${n + 1}`} rows={6} value={it.prompt} onChange={(e) => set(it.key, { prompt: e.target.value })} />
+          </li>
+        ))}
+      </ol>
+      <button className="quiet" onClick={() => onChange({ ...plan, items: [...plan.items, { key: keys++, title: 'Another picture', prompt: plan.items.at(-1)?.prompt ?? '' }] })}>Add a picture</button>
+      {s.conn.usesNegative && (
+        <label className="field"><span>Keep out of every picture</span><textarea rows={2} value={plan.negative} onChange={(e) => onChange({ ...plan, negative: e.target.value })} /></label>
+      )}
+    </section>
+  )
+}

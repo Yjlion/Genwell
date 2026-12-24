@@ -1,0 +1,677 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"math/rand/v2"
+	"sort"
+	"time"
+
+	"github.com/yjlion/genwell/internal/ai"
+	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/fix"
+	"github.com/yjlion/genwell/internal/library"
+	"github.com/yjlion/genwell/internal/models"
+)
+
+// Lower numbers go first. Pictures come before automatic checks, so results
+// appear quickly; anything a person clicks comes before the backlog.
+const (
+	prioPerson = iota
+	prioFix
+	prioImage
+	prioAutoCheck
+)
+
+const maxAutoFixes = 2
+
+// jobView is the part of a job the window sees.
+type jobView struct {
+	ID       string            `json:"id"`
+	Kind     string            `json:"kind"` // image, check, fix
+	Batch    string            `json:"batch"`
+	Index    int               `json:"index"`
+	Title    string            `json:"title"`
+	Prompt   string            `json:"prompt"`
+	Status   string            `json:"status"` // queued, running, failed
+	Error    string            `json:"error,omitempty"`
+	ImageID  string            `json:"imageId,omitempty"` // picture being checked or fixed
+	Width    int               `json:"width"`
+	Height   int               `json:"height"`
+	Progress *backend.Progress `json:"progress,omitempty"`
+}
+
+type job struct {
+	jobView
+	prio     int
+	seq      int64
+	tries    int
+	cancel   context.CancelFunc
+	image    library.Image // what will be stored
+	shape    string        // "" = keep image.Settings' size
+	useRef   bool          // sequence: refer to the first picture
+	proposal *fix.Proposal
+	words    string      // "edit with words", when the prompt must be rewritten first
+	mask     *image.Gray // painted area
+	denoise  float64
+	auto     bool
+}
+
+// enqueue must be called with a.mu held.
+func (a *App) enqueue(js ...*job) {
+	for _, j := range js {
+		a.seq++
+		j.seq, j.ID, j.Status = a.seq, library.NewID(), "queued"
+		a.jobs = append(a.jobs, j)
+		a.emit("job", j.jobView)
+	}
+	a.poke()
+}
+
+func (a *App) poke() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}
+
+// cancelLocked must be called with a.mu held.
+func (a *App) cancelLocked(match func(*job) bool) {
+	kept := a.jobs[:0]
+	for _, j := range a.jobs {
+		if match(j) {
+			if j.cancel != nil {
+				j.cancel()
+			}
+			a.emit("job-gone", j.ID)
+		} else {
+			kept = append(kept, j)
+		}
+	}
+	a.jobs = kept
+}
+
+// Cancel stops one job, a whole batch, or everything if both are empty.
+func (a *App) Cancel(id, batch string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelLocked(func(j *job) bool {
+		return (id == "" && batch == "") || (id != "" && j.ID == id) || (batch != "" && j.Batch == batch)
+	})
+}
+
+// Retry puts a failed job back in the queue.
+func (a *App) Retry(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, j := range a.jobs {
+		if j.ID == id && j.Status == "failed" {
+			j.Status, j.Error, j.tries = "queued", "", 0
+			a.emit("job", j.jobView)
+		}
+	}
+	a.poke()
+}
+
+func (a *App) next() (*job, context.Context, backend.Backend, Conn) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.conn.Status != "online" {
+		return nil, nil, nil, Conn{}
+	}
+	var queued []*job
+	for _, j := range a.jobs {
+		if j.Status == "queued" {
+			queued = append(queued, j)
+		}
+	}
+	if len(queued) == 0 {
+		return nil, nil, nil, Conn{}
+	}
+	sort.SliceStable(queued, func(i, k int) bool {
+		if queued[i].prio != queued[k].prio {
+			return queued[i].prio < queued[k].prio
+		}
+		return queued[i].seq < queued[k].seq
+	})
+	j := queued[0]
+	ctx, cancel := context.WithCancel(a.ctx)
+	j.cancel, j.Status, j.Progress = cancel, "running", nil
+	j.tries++
+	a.emit("job", j.jobView)
+	return j, ctx, a.b, a.conn
+}
+
+func (a *App) work() {
+	defer a.wg.Done()
+	for {
+		j, ctx, b, conn := a.next()
+		if j == nil {
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-a.wake:
+			}
+			continue
+		}
+		err := a.gate.acquire(ctx, j.prio)
+		if err == nil {
+			if j.Kind == "check" {
+				err = a.runCheck(ctx, j, b, conn)
+			} else {
+				err = a.runImage(ctx, j, b, conn)
+			}
+			a.gate.release()
+		}
+		a.finish(j, ctx, b, err)
+	}
+}
+
+func (a *App) finish(j *job, ctx context.Context, b backend.Backend, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cancelled := ctx.Err() != nil
+	j.cancel()
+	j.cancel, j.Progress = nil, nil
+	switch {
+	case cancelled: // already removed from the list
+		return
+	case err == nil:
+		a.cancelLocked(func(o *job) bool { return o == j })
+		return
+	case errors.Is(err, backend.ErrOffline) && a.b == b:
+		if a.conn.Status == "online" {
+			a.conn.Status = "offline"
+			a.emit("conn", a.conn)
+		}
+		if j.tries < 2 {
+			j.Status = "queued" // picks up again when the server is back
+			a.emit("job", j.jobView)
+			return
+		}
+		err = errors.New("koboldcpp stopped answering twice while working on this. If its window closed, it probably ran out of memory")
+	case errors.Is(err, backend.ErrPassword) && a.b == b:
+		a.conn.Status, a.conn.Error = "password", err.Error()
+		a.emit("conn", a.conn)
+	}
+	if j.Kind == "check" {
+		// A failed check is a note on the picture, not a job to deal with.
+		a.cancelLocked(func(o *job) bool { return o == j })
+		if im, ok := a.Lib.SetCheck(j.ImageID, &library.Check{Status: "failed", Error: err.Error(), Issues: []ai.Issue{}}); ok {
+			a.emit("image", im)
+		}
+		return
+	}
+	j.Status, j.Error = "failed", err.Error()
+	a.emit("job", j.jobView)
+}
+
+func (a *App) progress(j *job, p backend.Progress) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if j.Status == "running" {
+		j.Progress = &p
+		a.emit("job", j.jobView)
+	}
+}
+
+func newSeed() int64 { return rand.Int64N(1<<31-2) + 1 }
+
+func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn) error {
+	if !conn.Caps.Image {
+		return errors.New("no image model is loaded in koboldcpp")
+	}
+	im := j.image
+	s := models.Resolve(conn.Profile, conn.Override, conn.Caps, j.shape)
+	if j.shape == "" {
+		s.Width, s.Height = im.Settings.Width, im.Settings.Height
+	}
+	im.Model = conn.Caps.ImageModel
+	var parent []byte
+	if im.Parent != "" {
+		var err error
+		if parent, err = a.Lib.Bytes(im.Parent); err != nil {
+			return errors.New("the picture to fix no longer exists")
+		}
+	}
+
+	if j.words != "" { // rewrite the prompt first
+		a.progress(j, backend.Progress{Note: "Rewriting the prompt"})
+		im.FixNote = j.words
+		if conn.Caps.Text {
+			pr, err := ai.Revise(ctx, b, conn.Profile, im.Request, im.Prompt, im.Negative, nil, j.words)
+			if err != nil && !errors.Is(err, ai.ErrUnreadable) {
+				return err
+			}
+			if err == nil {
+				im.Prompt, im.Negative = pr.Prompt, pr.Negative
+			} else {
+				im.Prompt += ", " + j.words
+			}
+		} else {
+			im.Prompt += ", " + j.words
+		}
+	}
+
+	req := backend.ImageRequest{Model: im.Model, Prompt: im.Prompt, Negative: im.Negative,
+		Width: s.Width, Height: s.Height, Steps: s.Steps, CFG: s.CFG, Guidance: s.Guidance,
+		Sampler: s.Sampler, Scheduler: s.Scheduler, Seed: im.Seed}
+	if !models.UsesNegative(s.CFG) {
+		req.Negative = ""
+	}
+
+	var patch *fix.Patch
+	switch p := j.proposal; {
+	case p == nil:
+		if j.useRef && conn.Profile.Edits {
+			if first, ok := a.Lib.FirstOf(im.Batch, 0); ok {
+				if ref, err := a.Lib.Bytes(first.ID); err == nil {
+					req.Refs = [][]byte{ref}
+					req.Prompt = "Keep the same characters and art style as the reference image, in a new scene. " + req.Prompt
+				}
+			}
+		}
+	case p.Kind == fix.Edit:
+		if !conn.Profile.Edits {
+			return fmt.Errorf("the loaded model (%s) cannot edit pictures. Check the picture again for a different fix", conn.Profile.Name)
+		}
+		req.Refs, req.Prompt = [][]byte{parent}, p.Instruction
+	case p.Kind == fix.Area:
+		mask := j.mask
+		if mask == nil {
+			mask = fix.MaskFromBox(*p.Box, s.Width, s.Height)
+		}
+		side := conn.Profile.Side
+		if conn.Override.Side != nil {
+			side = *conn.Override.Side
+		}
+		var err error
+		if patch, err = fix.Prepare(parent, mask, side); err != nil {
+			return err
+		}
+		req.Init, req.Denoise = patch.Init, j.denoise
+		if b.SupportsMask() {
+			req.Mask = patch.Mask
+		}
+		req.Width, req.Height = patch.Width, patch.Height
+		req.Prompt = ai.Finish(p.AreaPrompt, conn.Profile)
+	}
+
+	raw, err := b.Generate(ctx, req, func(p backend.Progress) { a.progress(j, p) })
+	if err != nil {
+		return err
+	}
+	png, err := fix.ToPNG(raw)
+	if err == nil && patch != nil {
+		png, err = patch.Blend(png)
+	}
+	if err != nil {
+		return err
+	}
+	if patch == nil { // the server may round or limit the size
+		if got, err := fix.Decode(png); err == nil {
+			s.Width, s.Height = got.Rect.Dx(), got.Rect.Dy()
+		}
+	}
+	im.Settings = s
+
+	// Hold the lock so a cancel cannot slip in between saving and announcing.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	saved, err := a.Lib.Add(im, png)
+	if err != nil {
+		return fmt.Errorf("the picture could not be saved: %w", err)
+	}
+	a.emit("image", saved)
+	if conn.Caps.Vision && (a.prefs.AutoCheck || j.Kind == "fix") {
+		a.enqueue(checkJob(saved, true))
+	}
+	return nil
+}
+
+func checkJob(im library.Image, auto bool) *job {
+	prio := prioPerson
+	if auto {
+		prio = prioAutoCheck
+	}
+	return &job{jobView: jobView{Kind: "check", Batch: im.Batch, Index: im.Index, Title: "Checking " + im.Title, ImageID: im.ID}, prio: prio, auto: auto}
+}
+
+func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn) error {
+	if !conn.Caps.Vision {
+		return errors.New("no vision model is loaded, so this picture cannot be checked")
+	}
+	im, ok := a.Lib.Get(j.ImageID)
+	if !ok {
+		return nil
+	}
+	raw, err := a.Lib.Bytes(im.ID)
+	if err != nil {
+		return err
+	}
+	small, err := fix.Small(raw, 1024)
+	if err != nil {
+		return err
+	}
+	asked := im.Request
+	if im.Mode == "variations" || im.Mode == "sequence" {
+		// One picture of a set should only be held to its own part.
+		asked = im.Title + ": " + im.Prompt
+	}
+	if im.FixNote != "" && im.FixKind != "" {
+		asked += "\nLatest change that was requested: " + im.FixNote
+	}
+	rev, err := ai.Check(ctx, b, small, asked, im.Prompt)
+	if err != nil {
+		return err
+	}
+	c := &library.Check{Status: "done", Summary: rev.Summary, Issues: rev.Issues}
+	if c.Issues == nil {
+		c.Issues = []ai.Issue{}
+	}
+	if len(c.Issues) > 0 {
+		p := a.propose(ctx, b, conn, im, c.Issues)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		c.Proposal = &p
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	im, ok = a.Lib.SetCheck(im.ID, c)
+	if !ok {
+		return nil
+	}
+	a.emit("image", im)
+	if a.prefs.AutoFix && j.auto && c.Proposal != nil && im.Depth < maxAutoFixes && worthFixing(c.Issues) {
+		f := a.fixJob(im, *c.Proposal)
+		f.image.Depth = im.Depth + 1
+		a.enqueue(f)
+	}
+	return nil
+}
+
+func worthFixing(issues []ai.Issue) bool {
+	for _, is := range issues {
+		if is.Severity == "major" && is.Confidence == "high" {
+			return true
+		}
+	}
+	return false
+}
+
+// propose chooses a fix and, if that means a new prompt, writes it.
+func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im library.Image, issues []ai.Issue) fix.Proposal {
+	p := fix.Choose(issues, conn.Profile)
+	if p.Kind != fix.Reprompt {
+		return p
+	}
+	var problems []string
+	for _, is := range issues {
+		problems = append(problems, is.Problem)
+	}
+	pr, err := ai.Revise(ctx, b, conn.Profile, im.Request, im.Prompt, im.Negative, problems, "")
+	if err != nil || (pr.Prompt == im.Prompt && pr.Negative == im.Negative) {
+		p.Prompt, p.Negative, p.NewSeed = im.Prompt, im.Negative, true
+		p.Why = "Tries the same prompt again with a different seed."
+		return p
+	}
+	p.Prompt, p.Negative, p.Change = pr.Prompt, pr.Negative, pr.Notes
+	return p
+}
+
+// child starts a new picture made from an existing one.
+func child(im library.Image, kind, note string) library.Image {
+	return library.Image{Batch: im.Batch, Index: im.Index, Mode: im.Mode, Title: im.Title, Request: im.Request,
+		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Parent: im.ID, FixKind: kind, FixNote: note}
+}
+
+func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
+	note := p.Change
+	switch p.Kind {
+	case fix.Edit:
+		note = p.Instruction
+	case fix.Area:
+		note = "Redrew one area: " + p.AreaPrompt
+	}
+	next := child(im, p.Kind, note)
+	if p.Kind == fix.Reprompt {
+		next.Prompt, next.Negative = p.Prompt, p.Negative
+		if !p.NewSeed {
+			next.Seed = im.Seed
+		}
+	}
+	return &job{jobView: jobView{Kind: "fix", Batch: im.Batch, Index: im.Index, Title: im.Title, Prompt: next.Prompt, ImageID: im.ID,
+		Width: im.Settings.Width, Height: im.Settings.Height}, prio: prioFix, image: next, proposal: &p, denoise: 0.6}
+}
+
+// Item is one picture of a request.
+type Item struct {
+	Title  string `json:"title"`
+	Prompt string `json:"prompt"`
+}
+
+type GenerateRequest struct {
+	Mode     string `json:"mode"`
+	Request  string `json:"request"`
+	Negative string `json:"negative"`
+	Shape    string `json:"shape"`
+	Count    int    `json:"count"`
+	Items    []Item `json:"items"`
+}
+
+// Generate queues pictures and returns the batch ID.
+func (a *App) Generate(r GenerateRequest) (string, error) {
+	_, conn, err := a.online()
+	if err != nil {
+		return "", err
+	}
+	if !conn.Caps.Image {
+		return "", errors.New("no image model is loaded in koboldcpp")
+	}
+	var items []Item
+	for _, it := range r.Items {
+		if trim(it.Prompt) != "" {
+			items = append(items, it)
+		}
+	}
+	if len(items) == 0 {
+		return "", errors.New("write a prompt first")
+	}
+	if r.Mode != "variations" && r.Mode != "sequence" {
+		r.Mode = "single"
+		first := items[0]
+		for len(items) < min(r.Count, 24) {
+			items = append(items, first)
+		}
+	}
+	if len(items) > 48 {
+		return "", errors.New("that is more than 48 pictures at once")
+	}
+	if r.Shape == "" {
+		r.Shape = "square"
+	}
+	if trim(r.Request) == "" {
+		r.Request = items[0].Prompt
+	}
+	batch, seed := library.NewID(), newSeed()
+	size := models.Resolve(conn.Profile, conn.Override, conn.Caps, r.Shape)
+	var js []*job
+	for i, it := range items {
+		if r.Mode != "sequence" { // a shared seed keeps a sequence's look steadier
+			seed = newSeed()
+		}
+		title := trim(it.Title)
+		if title == "" {
+			title = short(r.Request)
+		}
+		js = append(js, &job{
+			jobView: jobView{Kind: "image", Batch: batch, Index: i, Title: title, Prompt: it.Prompt, Width: size.Width, Height: size.Height},
+			prio:    prioImage, shape: r.Shape, useRef: r.Mode == "sequence" && i > 0,
+			image: library.Image{Batch: batch, Index: i, Mode: r.Mode, Title: title, Request: r.Request, Prompt: trim(it.Prompt), Negative: trim(r.Negative), Seed: seed},
+		})
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.enqueue(js...)
+	return batch, nil
+}
+
+func short(s string) string {
+	r := []rune(trim(s))
+	if len(r) > 60 {
+		return trim(string(r[:59])) + "…"
+	}
+	return string(r)
+}
+
+func (a *App) picture(id string) (library.Image, Conn, error) {
+	im, ok := a.Lib.Get(id)
+	if !ok {
+		return im, Conn{}, errors.New("that picture no longer exists")
+	}
+	_, conn, err := a.online()
+	return im, conn, err
+}
+
+// More queues further pictures like an existing one.
+func (a *App) More(id string, count int) error {
+	im, _, err := a.picture(id)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	batch := library.NewID()
+	for i := 0; i < max(1, min(count, 12)); i++ {
+		next := library.Image{Batch: batch, Index: i, Mode: "single", Title: im.Title, Request: im.Request, Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings}
+		if im.Mode != "single" {
+			next.Request = im.Title + ": " + im.Prompt
+		}
+		a.enqueue(&job{jobView: jobView{Kind: "image", Batch: batch, Index: i, Title: im.Title, Prompt: im.Prompt, Width: im.Settings.Width, Height: im.Settings.Height}, prio: prioImage, image: next})
+	}
+	return nil
+}
+
+// CheckNow inspects a picture ahead of the queue.
+func (a *App) CheckNow(id string) error {
+	im, conn, err := a.picture(id)
+	if err != nil {
+		return err
+	}
+	if !conn.Caps.Vision {
+		return errors.New("checking needs a vision model in koboldcpp")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelLocked(func(j *job) bool { return j.Kind == "check" && j.ImageID == id })
+	a.enqueue(checkJob(im, false))
+	return nil
+}
+
+// Fix applies a proposal, as edited by the person.
+func (a *App) Fix(id string, p fix.Proposal) error {
+	im, _, err := a.picture(id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p.Kind == fix.Edit && trim(p.Instruction) == "",
+		p.Kind == fix.Area && (p.Box == nil || !p.Box.Valid() || trim(p.AreaPrompt) == ""),
+		p.Kind == fix.Reprompt && trim(p.Prompt) == "":
+		return errors.New("the fix is empty")
+	case p.Kind != fix.Edit && p.Kind != fix.Area && p.Kind != fix.Reprompt:
+		return errors.New("unknown kind of fix")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.enqueue(a.fixJob(im, p))
+	return nil
+}
+
+// EditRequest is a change described by the person.
+type EditRequest struct {
+	Words string `json:"words"`
+	Mask  []byte `json:"mask"` // PNG, white = redo
+	Alot  bool   `json:"aLot"` // change the area thoroughly
+}
+
+// Edit changes a picture as described, all of it or a painted area.
+func (a *App) Edit(id string, r EditRequest) error {
+	im, conn, err := a.picture(id)
+	if err != nil {
+		return err
+	}
+	r.Words = trim(r.Words)
+	if r.Words == "" {
+		return errors.New("describe the change first")
+	}
+	var j *job
+	switch {
+	case len(r.Mask) > 0:
+		mask, err := fix.DecodeMask(r.Mask, im.Settings.Width, im.Settings.Height)
+		if err != nil {
+			return err
+		}
+		j = a.fixJob(im, fix.Proposal{Kind: fix.Area, AreaPrompt: r.Words, Box: &ai.Box{Right: 100, Bottom: 100}})
+		j.mask, j.denoise = mask, 0.55
+		if r.Alot {
+			j.denoise = 0.85
+		}
+	case conn.Profile.Edits:
+		j = a.fixJob(im, fix.Proposal{Kind: fix.Edit, Instruction: r.Words})
+	default:
+		j = a.fixJob(im, fix.Proposal{Kind: fix.Reprompt, Prompt: im.Prompt, Negative: im.Negative})
+		j.words = r.Words
+	}
+	j.prio = prioPerson
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.enqueue(j)
+	return nil
+}
+
+// chat runs an interactive request ahead of everything still waiting.
+func (a *App) chat(ctx context.Context, f func(context.Context, backend.Backend, models.Profile) error) error {
+	b, conn, err := a.online()
+	if err != nil {
+		return err
+	}
+	if !conn.Caps.Text {
+		return errors.New("this needs a text model in koboldcpp")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	if err := a.gate.acquire(ctx, prioPerson); err != nil {
+		return err
+	}
+	defer a.gate.release()
+	return f(ctx, b, conn.Profile)
+}
+
+func (a *App) Improve(ctx context.Context, idea string) (out ai.Prompt, err error) {
+	if trim(idea) == "" {
+		return out, errors.New("write an idea first")
+	}
+	err = a.chat(ctx, func(ctx context.Context, b backend.Backend, p models.Profile) (err error) {
+		out, err = ai.Improve(ctx, b, p, idea)
+		return
+	})
+	return
+}
+
+func (a *App) Plan(ctx context.Context, mode, idea, vary string, count int) (out ai.Plan, err error) {
+	if trim(idea) == "" {
+		return out, errors.New("write an idea first")
+	}
+	err = a.chat(ctx, func(ctx context.Context, b backend.Backend, p models.Profile) (err error) {
+		out, err = ai.MakePlan(ctx, b, p, mode, idea, vary, max(2, min(count, 24)))
+		return
+	})
+	return
+}

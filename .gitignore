@@ -1,0 +1,8 @@
+node_modules/
+web/dist/*
+!web/dist/.gitkeep
+dist/
+genwell-data/
+/genwell
+/genwell.exe
+test-results/
