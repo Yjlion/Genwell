@@ -335,7 +335,7 @@ test('change models', async ({ rig }) => {
   await expect(page.getByText('was not accepted')).toBeVisible()
   await page.getByLabel('Admin password').fill('boss')
   await page.getByRole('button', { name: 'Show', exact: true }).click()
-  await page.getByLabel('Change models').selectOption({ label: 'flux' })
+  await page.getByLabel('Change models', { exact: true }).selectOption({ label: 'flux' })
   await shot('extra/models')
   await page.getByRole('button', { name: 'Load', exact: true }).click()
   await expect(page.getByTitle('Connection')).toContainText('Loading models')
