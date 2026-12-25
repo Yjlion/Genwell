@@ -26,7 +26,7 @@ export type Job = {
   status: 'queued' | 'running' | 'failed'; error?: string; imageId?: string; width: number; height: number
   progress?: { fraction: number; step: number; steps: number; eta: number; note?: string; preview?: string }
 }
-export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean }
+export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean }
 export type State = {
   version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]
 }

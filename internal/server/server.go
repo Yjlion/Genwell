@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/yjlion/genwell/internal/app"
 	"github.com/yjlion/genwell/internal/fix"
+	"github.com/yjlion/genwell/internal/library"
 )
 
 type Server struct {
@@ -41,7 +43,35 @@ func NewToken() string {
 	return hex.EncodeToString(b)
 }
 
-// Listen starts serving on a free local port and returns the window's address.
+// KeptToken returns the token from last time, so that a bookmark or an open
+// tab still works after a restart. Without a usable file it makes a new one.
+func KeptToken(file string) string {
+	if b, err := os.ReadFile(file); err == nil && len(b) == 48 {
+		if _, err := hex.DecodeString(string(b)); err == nil {
+			return string(b)
+		}
+	}
+	t := NewToken()
+	_ = library.WriteFile(file, []byte(t), 0o600)
+	return t
+}
+
+// UsualPort is used whenever it is free. It is below the ranges that Windows
+// and Linux hand out to other programs.
+const UsualPort = 28417
+
+// ListenUsual serves on the first free port from first on, or any free one if
+// the next 20 are taken too.
+func (s *Server) ListenUsual(first int) (string, *http.Server, error) {
+	for p := first; p <= first+20; p++ {
+		if u, h, err := s.Listen(p); err == nil {
+			return u, h, nil
+		}
+	}
+	return s.Listen(0)
+}
+
+// Listen starts serving on a local port (0 = any free one) and returns the window's address.
 func (s *Server) Listen(port int) (string, *http.Server, error) {
 	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -88,7 +118,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'")
 	if t := r.URL.Query().Get("t"); t != "" && r.URL.Path == "/" && s.match(t) {
-		http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.Token, Path: "/", MaxAge: 365 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -241,6 +271,13 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 			return nil, err
 		}
 		a.Favourite(v.IDs, v.On)
+		return nil, nil
+	case "options":
+		v, err := read[app.Options](r)
+		if err != nil {
+			return nil, err
+		}
+		a.SetOptions(v)
 		return nil, nil
 	case "folder":
 		return nil, s.Reveal(a.Lib.Dir)

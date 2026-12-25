@@ -32,6 +32,7 @@ type Prefs struct {
 	HordeModel string            `json:"hordeModel,omitempty"`
 	AutoCheck  bool              `json:"autoCheck"`
 	AutoFix    bool              `json:"autoFix"`
+	OpenTab    bool              `json:"openTab,omitempty"` // a browser tab instead of a window
 	Models     map[string]Choice `json:"models"`
 }
 
@@ -362,6 +363,30 @@ func (a *App) SetAuto(check, fix bool) {
 	a.emit("prefs", a.publicPrefs())
 }
 
+// Options are switches that only change how Genwell itself behaves. Nil means
+// unchanged.
+type Options struct {
+	OpenTab *bool `json:"openTab"`
+}
+
+// SetOptions stores them.
+func (a *App) SetOptions(o Options) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if o.OpenTab != nil {
+		a.prefs.OpenTab = *o.OpenTab
+	}
+	a.savePrefs()
+	a.emit("prefs", a.publicPrefs())
+}
+
+// OpensTab reports whether the person prefers a browser tab.
+func (a *App) OpensTab() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prefs.OpenTab
+}
+
 type publicPrefs struct {
 	Recent      []string `json:"recent"`
 	Remember    bool     `json:"remember"`
@@ -369,10 +394,11 @@ type publicPrefs struct {
 	HordeOK     bool     `json:"hordeOK"`
 	AutoCheck   bool     `json:"autoCheck"`
 	AutoFix     bool     `json:"autoFix"`
+	OpenTab     bool     `json:"openTab"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix}
+	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab}
 }
 
 // Subscribe returns a stream of events, starting with the full state.

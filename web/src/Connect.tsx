@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { post, say } from './api'
+import { attempt, post, say } from './api'
 import type { Conn, State } from './types'
 
 export const modelName = (c: Conn) => c.caps.imageModel || (c.caps.image ? 'Image model' : 'No image model')
@@ -89,6 +89,14 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <small>The models most volunteers offer come first.</small>
         </label>
       )}
+      <label className="field">
+        <span>Open Genwell in</span>
+        <select value={prefs.openTab ? 'tab' : 'window'} onChange={(e) => attempt(() => post('options', { openTab: e.target.value === 'tab' }))}>
+          <option value="window">Its own window</option>
+          <option value="tab">A browser tab</option>
+        </select>
+      </label>
+      <small>From the next start. Its address is {location.origin}, which works in any browser that has opened Genwell before, while it is running.</small>
       <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
     </Dialog>
   )

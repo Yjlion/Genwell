@@ -14,6 +14,8 @@ function connect() {
   es.onmessage = (e) => {
     const { type, data } = JSON.parse(e.data)
     live = true
+    // A tab left open while Genwell was updated still runs the old page.
+    if (type === 'state' && state && state.version !== data.version) return location.reload()
     if (type === 'state') state = data
     else if (state) {
       if (type === 'conn') state = { ...state, conn: data }

@@ -49,6 +49,13 @@ async function run(readOnly) {
     const st = await until('the window to open', 45, async () => { const s = await status(data); return s.windows > 0 && s })
     if (realpathSync.native(st.dataDir) !== realpathSync.native(data)) throw new Error(`data in ${st.dataDir}, expected ${data}`)
     if (readOnly && existsSync(join(folder, 'genwell-data'))) throw new Error('wrote to a read-only folder')
+    // One start opens one window, not also a browser tab a little later.
+    if (!JSON.parse(readFileSync(join(data, 'running.json'), 'utf8')).Addr.endsWith(':28417')) throw new Error('not on the usual port')
+    for (let i = 0; i < 26 && !readOnly; i++) {
+      await sleep(1000)
+      const { windows } = await status(data)
+      if (windows !== 1) throw new Error(`${windows} windows open, expected 1`)
+    }
     const again = spawnSync(exe, [], { env, timeout: 15_000 })
     if (again.status !== 0) throw new Error('a second start should hand over and quit')
     closeWindow(join(data, 'window'))
