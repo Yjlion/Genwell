@@ -258,6 +258,24 @@ test('plan a sequence, change it, generate it', async ({ rig }) => {
   expect(images[0].seed).toBe(images[2].seed)
 })
 
+test('plan and generate in one go', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true })
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await idea(page).fill('An old lighthouse keeper')
+  await page.getByLabel('Generate right away').click()
+  await shot('extra/right-away')
+  await page.getByRole('button', { name: 'Plan and generate 4 pictures' }).click()
+  await expect(page.getByText('No issues found')).toHaveCount(4, { timeout: 25_000 })
+  await expect(page.getByText('Planned scenes')).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('tab', { name: 'Variations' }).click()
+  await expect(page.getByLabel('Generate right away')).toBeChecked()
+  // Without that, the plan comes first again.
+  await page.getByLabel('Generate right away').click()
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).waitFor()
+})
+
 test('plan variations', async ({ rig }) => {
   const { page } = rig
   await page.getByRole('tab', { name: 'Variations' }).click()

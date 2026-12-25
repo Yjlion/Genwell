@@ -19,6 +19,11 @@ const nearest = (w: number, h: number) => shapes.reduce((a, b) => (Math.abs(Math
 /** A picture to fill the form from. seed is 0 if drawing it again could not repeat it. */
 export type Reuse = { pic: Picture; seed: number }
 
+const sendPlan = (p: Plan) => attempt(() => post('generate', {
+  mode: p.mode, request: p.request, shape: p.shape, seed: p.seed, negative: p.negative, count: 1,
+  items: p.items.filter((i) => i.prompt.trim()).map(({ title, prompt }) => ({ title, prompt })),
+}))
+
 export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | null; onPlan: (p: Plan | null) => void; reuse: Reuse | null }) {
   const { conn } = s
   const [mode, setMode] = useState<Mode>('single')
@@ -35,6 +40,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
 
   const online = conn.status === 'online' && conn.caps.image
   const canThink = conn.status === 'online' && conn.caps.text
+  const rightAway = online && s.prefs.rightAway
   const count = counts[mode]
   // An improved prompt belongs to the idea it was written for.
   const stale = !!better && better.from !== idea
@@ -76,7 +82,9 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   })
   const makePlan = () => think(async (signal) => {
     const r = await post<{ items: Item[]; negative: string }>('plan', { mode, idea, vary, count }, signal)
-    onPlan({ mode, request: idea, shape, seed, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) })
+    const made: Plan = { mode, request: idea, shape, seed, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) }
+    // If it cannot be generated after all, the plan is still there to try again.
+    onPlan(rightAway && (await sendPlan(made)) ? null : made)
   })
   const generate = () => attempt(() => post('generate', {
     mode: 'single', request: idea, shape, count, seed, negative: keepOut,
@@ -176,7 +184,13 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
           <button className="wide" disabled={!canThink || !idea.trim()} onClick={improve}>{better ? 'Improve again' : 'Improve my prompt'}</button>
           <button className="primary wide" disabled={!online || !idea.trim()} onClick={generate}>Generate{count > 1 ? ` ${count} pictures` : ''}</button>
         </> : (
-          <button className={'wide' + (plan ? '' : ' primary')} disabled={!canThink || !idea.trim()} onClick={makePlan}>{plan ? 'Plan again' : `Plan ${count} pictures`}</button>
+          <button className={'wide' + (plan ? '' : ' primary')} disabled={!canThink || !idea.trim()} onClick={makePlan}>{rightAway ? `Plan and generate ${count} pictures` : plan ? 'Plan again' : `Plan ${count} pictures`}</button>
+        )}
+        {mode !== 'single' && (
+          <label className="switch" title="Skip looking at the planned prompts first">
+            <input type="checkbox" checked={s.prefs.rightAway} onChange={(e) => attempt(() => post('options', { rightAway: e.target.checked }))} />
+            Generate right away
+          </label>
         )}
       </div>
       {conn.status === 'online' && !conn.caps.text && <small>Improving and planning need a text model in koboldcpp.</small>}
@@ -192,8 +206,7 @@ export function PlanSheet({ s, plan, onChange }: { s: State; plan: Plan; onChang
   const online = s.conn.status === 'online' && s.conn.caps.image
 
   async function go() {
-    const r = await attempt(() => post('generate', { mode: plan.mode, request: plan.request, shape: plan.shape, seed: plan.seed, negative: plan.negative, count: 1, items: ready.map(({ title, prompt }) => ({ title, prompt })) }))
-    if (r) onChange(null)
+    if (await sendPlan(plan)) onChange(null)
   }
   return (
     <section className="plan" ref={ref}>
