@@ -11,13 +11,14 @@ Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and make
 - **Improve my prompt** rewrites your idea the way the loaded image model likes it. You can edit the result or keep your own words.
 - **Variations and sequences** turn one idea into a set of prompts, which you can edit before anything is generated.
 - **Checking** has the vision model look at each picture for mistakes and suggest a fix. You press **Fix**, or switch on **Auto-fix**.
+- **Your own pictures** can be changed, fixed and checked too.
 - **Settings are chosen for you**, per model: size, steps, CFG, sampler and prompt style.
 
 ## Get it
 
 Download one file from [Releases](https://github.com/yjlion/genwell/releases): `genwell.exe` for Windows or `genwell-linux-x64` for Linux. There is nothing to install, and it runs from any folder or a USB disk.
 
-This is an early version. It has been tested against a stand-in for koboldcpp, not yet with real image models.
+This is an early version. It works with real image models, but not every supported model has been tried, so some settings may need tuning.
 
 ## Documentation
 

@@ -23,6 +23,24 @@ In a sequence, characters can still drift between scenes, because most models dr
 
 ![The finished sequence, with the result of each check](screenshots/gallery.png)
 
+## Use your own pictures
+
+Press **Add a picture** at the top, or drop or paste one into the window. Genwell adds a copy, at most 2048 pixels on its longest side and without the location stored in many photos. The original file is not touched.
+
+![A picture of your own, ready to be changed](screenshots/own.png)
+
+- **Paint an area to redo** changes only what you paint.
+- **Change something** edits the picture if the model can do that. Other models redraw all of it, so details everywhere shift a little.
+- **Check** looks for flaws. Your own pictures are only checked when you ask.
+
+## Find and repeat pictures
+
+Search looks at titles, ideas, prompts and model names. Press **Favourite** in an open picture to keep it under **Favourites**. **Select** lets you mark or delete several at once, with all their versions.
+
+![Two pictures selected](screenshots/select.png)
+
+**Use again**, in an open picture, puts its idea, prompt, shape and seed back in the form. With the same model and settings you get the same picture again, so you can change one thing at a time. To choose a seed yourself, open **More options**.
+
 ## Check pictures
 
 With **Check pictures** on, the vision model compares each picture with your request and looks for mistakes. Open a picture to see what it found.
