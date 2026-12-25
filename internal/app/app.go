@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -416,14 +417,39 @@ func (a *App) emit(kind string, data any) {
 	}
 }
 
-// Delete removes pictures for good.
-func (a *App) Delete(id string) error {
-	err := a.Lib.Delete(id)
+// Delete removes pictures for good. The window hears of all of them at once,
+// because it would be dropped if it fell too many events behind.
+func (a *App) Delete(ids []string) error {
+	gone, failed := map[string]bool{}, 0
+	for _, id := range ids {
+		if a.Lib.Delete(id) != nil {
+			failed++
+		}
+		gone[id] = true
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.cancelLocked(func(j *job) bool { return j.ImageID == id })
-	a.emit("image-deleted", id)
-	return err
+	a.cancelLocked(func(j *job) bool { return gone[j.ImageID] })
+	a.emit("images-deleted", ids)
+	if failed > 0 {
+		return fmt.Errorf("%d of the picture files could not be deleted. Another program may be using them", failed)
+	}
+	return nil
+}
+
+// Favourite marks pictures, or removes the mark.
+func (a *App) Favourite(ids []string, on bool) {
+	changed := []library.Image{}
+	// Held throughout, so a check finishing now cannot be announced before an
+	// older copy of the same picture.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, id := range ids {
+		if im, ok := a.Lib.SetFavourite(id, on); ok {
+			changed = append(changed, im)
+		}
+	}
+	a.emit("images", changed)
 }
 
 // online returns the current server and its description, or a helpful error.

@@ -432,3 +432,37 @@ func TestChosenSeed(t *testing.T) {
 		t.Error("a seed that is too large should be refused")
 	}
 }
+
+func TestManyAtOnce(t *testing.T) {
+	t.Parallel()
+	a, err := New(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for range 300 {
+		im, err := a.Lib.Add(library.Image{Title: "x"}, []byte("png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, im.ID)
+	}
+	ch, leave := a.Subscribe()
+	defer leave()
+	<-ch
+	a.Favourite(ids, true)
+	if !a.Lib.List()[0].Favourite {
+		t.Error("not marked")
+	}
+	if err := a.Delete(ids); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"type":"images"`, `"type":"images-deleted"`} {
+		if msg, ok := <-ch; !ok || !strings.Contains(string(msg), want) {
+			t.Errorf("expected %s, got %.80s", want, msg)
+		}
+	}
+	if n := len(a.Lib.List()); n != 0 {
+		t.Errorf("%d left", n)
+	}
+}

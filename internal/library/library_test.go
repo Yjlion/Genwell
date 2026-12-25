@@ -4,6 +4,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/yjlion/genwell/internal/fix"
@@ -53,6 +54,25 @@ func TestThumb(t *testing.T) {
 	}
 	if _, err := l.Thumb("../images/x"); err == nil {
 		t.Error("unknown pictures have no thumbnail")
+	}
+}
+
+// Neither a check nor a favourite may undo the other on disk.
+func TestChangesAtTheSameTime(t *testing.T) {
+	l := open(t)
+	for range 10 {
+		im := add(t, l)
+		var wg sync.WaitGroup
+		wg.Go(func() { l.SetCheck(im.ID, &Check{Status: "done"}) })
+		wg.Go(func() { l.SetFavourite(im.ID, true) })
+		wg.Wait()
+		again, err := Open(l.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := again.Get(im.ID); got.Check == nil || !got.Favourite {
+			t.Fatalf("lost a change: %+v", got)
+		}
 	}
 }
 

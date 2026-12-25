@@ -133,6 +133,46 @@ test('use a picture again', async ({ rig }) => {
   expect((await rig.requests()).images[2].seed).not.toBe(a.seed)
 })
 
+test('search, favourites and deleting several', async ({ rig }) => {
+  const { page, shot, data } = rig
+  await rig.options({ CleanChecks: true })
+  const tiles = page.getByRole('button', { name: /^Open (?!folder)/ })
+  for (const [n, text] of ['A red fox', 'A blue whale', 'A green parrot'].entries()) {
+    await idea(page).fill(text)
+    await page.getByRole('button', { name: 'Generate', exact: true }).click()
+    await expect(page.getByText('No issues found')).toHaveCount(n + 1, { timeout: 20_000 })
+  }
+  await page.getByRole('button', { name: 'Open A blue whale' }).click()
+  await page.getByRole('button', { name: 'Favourite', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Favourite', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Favourites', exact: true }).click()
+  await expect(tiles).toHaveCount(1)
+  // Taking the star off does not close the open picture, and Next still works.
+  await tiles.click()
+  await page.getByRole('button', { name: 'Favourite', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'A blue whale' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('No pictures match')).toBeVisible()
+  await page.getByRole('button', { name: 'Show everything' }).click()
+  await page.getByLabel('Search pictures').fill('fox red')
+  await expect(tiles).toHaveCount(1)
+  await page.getByLabel('Search pictures').fill('')
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'Select A red fox' }).click()
+  await page.getByRole('checkbox', { name: 'Select A green parrot' }).click()
+  await page.getByRole('button', { name: 'Add to favourites' }).click()
+  await expect(page.getByRole('img', { name: 'Favourite' })).toHaveCount(2)
+  await shot('select')
+  let asked = ''
+  page.once('dialog', (d) => { asked = d.message(); d.accept() })
+  await page.getByRole('button', { name: 'Delete selected' }).click()
+  await expect(tiles).toHaveCount(1)
+  expect(asked).toContain('Delete 2 pictures?')
+  const day = readdirSync(join(data, 'images'))[0]
+  expect(readdirSync(join(data, 'images', day))).toHaveLength(2)
+})
+
 test('paint an area by hand', async ({ rig }) => {
   const { page } = rig
   await rig.options({ CleanChecks: true })

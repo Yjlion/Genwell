@@ -46,14 +46,67 @@ export function Progress({ job }: { job: Job }) {
 
 const PAGE = 30
 
-export function Gallery({ s, all, onOpen, empty }: { s: State; all: Stack[]; onOpen: (id: string) => void; empty: boolean }) {
+/** What the gallery shows. picked holds stack keys while selecting, and is null otherwise. */
+export type Filter = { text: string; favourites: boolean; picked: Set<string> | null }
+export const noFilter: Filter = { text: '', favourites: false, picked: null }
+
+export function matches(st: Stack, f: Filter) {
+  if (f.favourites && !st.versions.some((v) => v.favourite)) return false
+  const words = f.text.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return true
+  const text = [st.making?.title, st.making?.prompt, ...st.versions.flatMap((v) => [v.title, v.request, v.prompt, v.model])].join(' ').toLowerCase()
+  return words.every((w) => text.includes(w))
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+export function Finder({ shown, filter, onFilter }: { shown: Stack[]; filter: Filter; onFilter: (f: Filter) => void }) {
+  const { picked } = filter
+  const able = shown.filter((st) => st.versions.length)
+  const chosen = able.filter((st) => picked?.has(st.key)) // only what can be seen
+  const files = chosen.flatMap((st) => st.versions)
+  const starred = chosen.length > 0 && chosen.every((st) => st.versions.some((v) => v.favourite))
+  const pick = (p: Set<string> | null) => onFilter({ ...filter, picked: p })
+
+  const favourite = () => attempt(() => post('favourite', { ids: starred ? files.map((v) => v.id) : chosen.map((st) => st.versions.at(-1)!.id), on: !starred }))
+  const remove = () => {
+    const extra = files.length > chosen.length ? `, with all their versions (${files.length} files)` : ''
+    if (!confirm(`Delete ${count(chosen.length, 'picture')}${extra}? This cannot be undone.`)) return
+    attempt(async () => { await post('delete', { ids: files.map((v) => v.id) }); pick(null) })
+  }
+  return (
+    <div className="finder">
+      <input type="search" aria-label="Search pictures" placeholder="Search pictures" value={filter.text} onChange={(e) => onFilter({ ...filter, text: e.target.value })} />
+      <button aria-pressed={filter.favourites} onClick={() => onFilter({ ...filter, favourites: !filter.favourites })}>Favourites</button>
+      <span className="grow" />
+      {picked ? <>
+        <span className="hint" role="status">{chosen.length} selected</span>
+        <button onClick={() => pick(chosen.length === able.length ? new Set() : new Set(able.map((st) => st.key)))}>{able.length && chosen.length === able.length ? 'Select none' : `Select all ${able.length}`}</button>
+        <button disabled={!chosen.length} onClick={favourite}>{starred ? 'Remove from favourites' : 'Add to favourites'}</button>
+        <button disabled={!chosen.length} onClick={remove}>Delete selected</button>
+        <button className="primary" onClick={() => pick(null)}>Done</button>
+      </> : <button onClick={() => pick(new Set())}>Select</button>}
+    </div>
+  )
+}
+
+export function Gallery({ s, all, filter, onFilter, onOpen, empty }: { s: State; all: Stack[]; filter: Filter; onFilter: (f: Filter) => void; onOpen: (id: string) => void; empty: boolean }) {
   const [limit, setLimit] = useState(PAGE)
+  const { picked } = filter
+  const toggle = picked && ((key: string) => {
+    const next = new Set(picked)
+    if (!next.delete(key)) next.add(key)
+    onFilter({ ...filter, picked: next })
+  })
   const batches: Stack[][] = []
   for (const st of all) {
     if (batches.at(-1)?.[0].batch === st.batch) batches.at(-1)!.push(st)
     else batches.push([st])
   }
   if (!batches.length) {
+    if (filter.text.trim() || filter.favourites) {
+      return <div className="empty"><h2>No pictures match</h2><p>{filter.favourites ? 'Open a picture and press Favourite to keep it here.' : 'Try fewer or different words.'}</p><button onClick={() => onFilter({ ...filter, text: '', favourites: false })}>Show everything</button></div>
+    }
     return empty ? (
       <div className="empty">
         <h2>Your pictures appear here</h2>
@@ -74,7 +127,7 @@ export function Gallery({ s, all, onOpen, empty }: { s: State; all: Stack[]; onO
               <span>{[mode, pic && when(pic.created)].filter(Boolean).join(', ')}</span>
               {active && <button className="quiet" onClick={() => attempt(() => post('cancel', { batch: b[0].batch }))}>Stop</button>}
             </header>
-            <div className="grid">{b.map((st) => <Tile key={st.key} st={st} titled={!!mode} onOpen={onOpen} />)}</div>
+            <div className="grid">{b.map((st) => <Tile key={st.key} st={st} titled={!!mode} onOpen={onOpen} picked={picked?.has(st.key)} onPick={toggle} />)}</div>
           </section>
         )
       })}
@@ -83,18 +136,20 @@ export function Gallery({ s, all, onOpen, empty }: { s: State; all: Stack[]; onO
   )
 }
 
-function Tile({ st, titled, onOpen }: { st: Stack; titled: boolean; onOpen: (id: string) => void }) {
+function Tile({ st, titled, onOpen, picked, onPick }: { st: Stack; titled: boolean; onOpen: (id: string) => void; picked?: boolean; onPick: ((key: string) => void) | null }) {
   const pic = st.versions.at(-1)
   const job = st.making ?? st.fixing
   const size = pic?.settings ?? st.making!
   const ratio = size.width / size.height
   return (
-    <figure className="tile" style={{ width: Math.round(230 * Math.sqrt(ratio)), }}>
+    <figure className={'tile' + (picked ? ' picked' : '')} style={{ width: Math.round(230 * Math.sqrt(ratio)), }}>
       <div className="frame" style={{ aspectRatio: `${size.width} / ${size.height}` }}>
         {pic && <button className="open" onClick={() => onOpen(pic.id)} aria-label={`Open ${pic.title}`}><img src={`/api/images/${pic.id}/thumb`} alt={pic.title} loading="lazy" /></button>}
         {job?.status === 'running' && job.progress?.preview && <img className="preview" src={job.progress.preview} alt="" />}
         {job && job.status !== 'failed' && <Progress job={job} />}
         {job?.status === 'failed' && <Failed job={job} />}
+        {pic && onPick && <button className="pick" role="checkbox" aria-checked={!!picked} aria-label={`Select ${pic.title}`} onClick={() => onPick(st.key)}><i>{picked && '✓'}</i></button>}
+        {st.versions.some((v) => v.favourite) && <span className="badge star" title="Favourite" role="img" aria-label="Favourite">★</span>}
         {pic && !job && <div className="badges"><Badge pic={pic} checking={st.checking} />{st.versions.length > 1 && <span className="badge">{st.versions.length} versions</span>}</div>}
       </div>
       {titled && <figcaption>{st.index + 1}. {pic?.title ?? st.making?.title}</figcaption>}

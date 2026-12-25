@@ -216,6 +216,22 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		}
 		a.SetAuto(v.Check, v.Fix)
 		return nil, nil
+	case "delete":
+		v, err := read[struct{ IDs []string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.Delete(v.IDs)
+	case "favourite":
+		v, err := read[struct {
+			IDs []string
+			On  bool
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		a.Favourite(v.IDs, v.On)
+		return nil, nil
 	case "folder":
 		return nil, s.Reveal(a.Lib.Dir)
 	case "window": // a second start of the program asks for another window
@@ -247,8 +263,6 @@ func (s *Server) postImage(r *http.Request, id, action string) error {
 			return err
 		}
 		return a.More(id, v.Count)
-	case "delete":
-		return a.Delete(id)
 	case "reveal":
 		p, ok := a.Lib.Path(id)
 		if !ok {

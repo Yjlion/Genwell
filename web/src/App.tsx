@@ -3,7 +3,7 @@ import { attempt, hush, post, say, useApp, useLive, useToast } from './api'
 import { Advanced } from './Advanced'
 import { Composer, PlanSheet, type Plan, type Reuse } from './Composer'
 import { Connect, modelName } from './Connect'
-import { Gallery, stacks } from './Gallery'
+import { Finder, Gallery, matches, noFilter, stacks } from './Gallery'
 import { Viewer } from './Viewer'
 import type { Picture } from './types'
 
@@ -18,6 +18,9 @@ export function App() {
   const [reuse, setReuse] = useState<Reuse | null>(null)
   const all = useMemo(() => (s ? stacks(s.images, s.jobs) : []), [s?.images, s?.jobs])
 
+  const [filter, setFilter] = useState(noFilter)
+  const shown = useMemo(() => all.filter((st) => matches(st, filter)), [all, filter])
+
   useEffect(() => {
     if (open && s && !s.images.some((i) => i.id === open)) setOpen(null)
   }, [s?.images, open])
@@ -27,7 +30,7 @@ export function App() {
   const online = conn.status === 'online'
   const waiting = s.jobs.filter((j) => j.status !== 'failed')
 
-  function useAgain(pic: Picture) {
+  function again(pic: Picture) {
     // An edit or a redrawn area cannot be repeated from the prompt. The picture it was made from can.
     let from: Picture | undefined = pic
     while (from && (from.fixKind === 'edit' || from.fixKind === 'area')) from = s!.images.find((i) => i.id === from!.parent)
@@ -86,10 +89,11 @@ export function App() {
         )}
         {online && conn.askKind && <AskKind s={s} />}
         {plan && <PlanSheet s={s} plan={plan} onChange={setPlan} />}
-        <Gallery s={s} all={all} onOpen={setOpen} empty={!plan} />
+        {s.images.length > 0 && <Finder shown={shown} filter={filter} onFilter={setFilter} />}
+        <Gallery s={s} all={shown} filter={filter} onFilter={setFilter} onOpen={setOpen} empty={!plan && !all.length} />
       </main>
 
-      {open && <Viewer s={s} all={all} id={open} onOpen={setOpen} onReuse={useAgain} />}
+      {open && <Viewer s={s} all={all} shown={shown} id={open} onOpen={setOpen} onReuse={again} />}
       {advanced && <Advanced s={s} onClose={() => setAdvanced(false)} />}
       {connecting && <Connect s={s} onClose={() => setConnecting(false)} />}
       {toast && <Toast key={toast.text} {...toast} />}

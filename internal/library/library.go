@@ -30,22 +30,23 @@ type Check struct {
 
 // Image is one picture and everything needed to understand or repeat it.
 type Image struct {
-	ID       string          `json:"id"`
-	File     string          `json:"file"` // relative to the images folder, with /
-	Created  time.Time       `json:"created"`
-	Batch    string          `json:"batch"`
-	Index    int             `json:"index"`
-	Mode     string          `json:"mode"` // single, variations, sequence, fix, edit
-	Title    string          `json:"title"`
-	Request  string          `json:"request"` // the person's own words
-	Prompt   string          `json:"prompt"`
-	Negative string          `json:"negative"`
-	Seed     int64           `json:"seed"`
-	Settings models.Settings `json:"settings"`
-	Model    string          `json:"model"`
-	Parent   string          `json:"parent,omitempty"`
-	FixKind  string          `json:"fixKind,omitempty"`
-	FixNote  string          `json:"fixNote,omitempty"`
+	ID        string          `json:"id"`
+	File      string          `json:"file"` // relative to the images folder, with /
+	Created   time.Time       `json:"created"`
+	Batch     string          `json:"batch"`
+	Index     int             `json:"index"`
+	Favourite bool            `json:"favourite,omitempty"`
+	Mode      string          `json:"mode"` // single, variations, sequence, fix, edit
+	Title     string          `json:"title"`
+	Request   string          `json:"request"` // the person's own words
+	Prompt    string          `json:"prompt"`
+	Negative  string          `json:"negative"`
+	Seed      int64           `json:"seed"`
+	Settings  models.Settings `json:"settings"`
+	Model     string          `json:"model"`
+	Parent    string          `json:"parent,omitempty"`
+	FixKind   string          `json:"fixKind,omitempty"`
+	FixNote   string          `json:"fixNote,omitempty"`
 	// Changes the person asked for that were drawn onto the picture, oldest
 	// first. The prompt does not mention them.
 	Changes []string `json:"changes,omitempty"`
@@ -115,7 +116,7 @@ func (l *Library) Add(im Image, png []byte) (Image, error) {
 	if name == "" {
 		name = im.Request
 	}
-	im.File = im.Created.Format("2006-01-02") + "/" + im.Created.Format("150405") + "-" + slug(name) + "-" + im.ID[:4] + ".png"
+	im.File = im.Created.Format("2006-01-02") + "/" + im.Created.Format("150405") + "-" + slug(name) + "-" + im.ID + ".png"
 	p := l.path(im.File)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return im, err
@@ -235,6 +236,11 @@ func (l *Library) update(id string, change func(*Image)) (Image, bool) {
 // SetCheck records an inspection.
 func (l *Library) SetCheck(id string, c *Check) (Image, bool) {
 	return l.update(id, func(im *Image) { im.Check = c })
+}
+
+// SetFavourite marks a picture, or removes the mark.
+func (l *Library) SetFavourite(id string, on bool) (Image, bool) {
+	return l.update(id, func(im *Image) { im.Favourite = on })
 }
 
 func (l *Library) Delete(id string) error {

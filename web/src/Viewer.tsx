@@ -6,7 +6,7 @@ import type { Box, Picture, Proposal, State } from './types'
 
 type Tool = 'look' | 'compare' | 'paint'
 
-export function Viewer({ s, all, id, onOpen, onReuse }: { s: State; all: Stack[]; id: string; onOpen: (id: string | null) => void; onReuse: (p: Picture) => void }) {
+export function Viewer({ s, all, shown, id, onOpen, onReuse }: { s: State; all: Stack[]; shown: Stack[]; id: string; onOpen: (id: string | null) => void; onReuse: (p: Picture) => void }) {
   const at = all.findIndex((x) => x.versions.some((v) => v.id === id))
   const st = all[at]
   const pic = st?.versions.find((v) => v.id === id)
@@ -26,7 +26,8 @@ export function Viewer({ s, all, id, onOpen, onReuse }: { s: State; all: Stack[]
   useEffect(() => { count.current = st?.versions.length ?? 0 }, [st?.key])
 
   const go = (d: number) => {
-    for (let i = at + d; i >= 0 && i < all.length; i += d) if (all[i].versions.length) return onOpen(all[i].versions.at(-1)!.id)
+    // Walks the full list, so that it still works if this picture no longer matches the filter.
+    for (let i = at + d; i >= 0 && i < all.length; i += d) if (all[i].versions.length && shown.includes(all[i])) return onOpen(all[i].versions.at(-1)!.id)
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -83,10 +84,11 @@ export function Viewer({ s, all, id, onOpen, onReuse }: { s: State; all: Stack[]
           {tool !== 'paint' && <EditWords key={pic.id} s={s} pic={pic} />}
 
           <div className="row wrap">
+            <button aria-pressed={!!pic.favourite} onClick={() => attempt(() => post('favourite', { ids: [pic.id], on: !pic.favourite }))}><span aria-hidden="true">{pic.favourite ? '★' : '☆'}</span> Favourite</button>
             <button disabled={!online} onClick={() => attempt(async () => { await post(`images/${pic.id}/more`, { count: 4 }); say('Four more are on their way') })}>More like this</button>
             <button title="Put its idea, prompt, shape and seed back in the form" onClick={() => onReuse(pic)}>Use again</button>
             <button onClick={() => attempt(() => post(`images/${pic.id}/reveal`))}>Show file</button>
-            <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post(`images/${pic.id}/delete`))}>Delete</button>
+            <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post('delete', { ids: [pic.id] }))}>Delete</button>
           </div>
 
           <details>

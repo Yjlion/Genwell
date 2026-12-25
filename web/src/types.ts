@@ -19,7 +19,7 @@ export type Proposal = {
 export type Check = { status: 'done' | 'failed'; error?: string; summary?: string; issues: Issue[]; proposal?: Proposal }
 export type Picture = {
   id: string; file: string; created: string; batch: string; index: number; mode: string; title: string; request: string
-  prompt: string; negative: string; seed: number; settings: Settings; model: string; parent?: string; fixKind?: string; fixNote?: string; check?: Check
+  prompt: string; negative: string; seed: number; settings: Settings; model: string; parent?: string; fixKind?: string; fixNote?: string; check?: Check; favourite?: boolean
 }
 export type Job = {
   id: string; kind: 'image' | 'check' | 'fix'; batch: string; index: number; title: string; prompt: string
