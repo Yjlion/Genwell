@@ -94,6 +94,7 @@ func New(dataDir, version string) (*App, error) {
 		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
 	if b, err := os.ReadFile(a.prefsFile()); err == nil {
 		_ = json.Unmarshal(b, &a.prefs)
+		_ = os.Chmod(a.prefsFile(), 0o600) // older versions let others read it
 	}
 	if a.prefs.Models == nil {
 		a.prefs.Models = map[string]Choice{}
@@ -108,7 +109,7 @@ func (a *App) prefsFile() string { return filepath.Join(a.DataDir, "settings.jso
 // savePrefs must be called with a.mu held.
 func (a *App) savePrefs() {
 	b, _ := json.MarshalIndent(a.prefs, "", "  ")
-	_ = library.WriteFile(a.prefsFile(), b)
+	_ = library.WriteFile(a.prefsFile(), b, 0o600) // it may hold a password
 }
 
 // Start connects to the last server and begins working through the queue.

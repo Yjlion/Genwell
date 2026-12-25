@@ -120,7 +120,7 @@ func (l *Library) Add(im Image, png []byte) (Image, error) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return im, err
 	}
-	if err := WriteFile(p, png); err != nil {
+	if err := WriteFile(p, png, 0o644); err != nil {
 		return im, err
 	}
 	if err := l.save(im); err != nil {
@@ -134,13 +134,26 @@ func (l *Library) Add(im Image, png []byte) (Image, error) {
 
 // WriteFile replaces a file in one step, so unplugging a USB disk cannot
 // leave half a file under the real name.
-func WriteFile(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		_ = os.Remove(tmp)
+func WriteFile(path string, data []byte, mode os.FileMode) error {
+	tmp := path + "." + NewID() + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync() // the contents must be on the disk before the name is
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 func (l *Library) save(im Image) error {
@@ -148,7 +161,7 @@ func (l *Library) save(im Image) error {
 	if err != nil {
 		return err
 	}
-	return WriteFile(strings.TrimSuffix(l.path(im.File), ".png")+".json", b)
+	return WriteFile(strings.TrimSuffix(l.path(im.File), ".png")+".json", b, 0o644)
 }
 
 func (l *Library) Get(id string) (Image, bool) {
@@ -191,7 +204,7 @@ func (l *Library) Thumb(id string) ([]byte, error) {
 	}
 	// Not being able to keep it only costs time.
 	if os.MkdirAll(l.thumbs, 0o755) == nil {
-		_ = WriteFile(l.thumbPath(id), b)
+		_ = WriteFile(l.thumbPath(id), b, 0o644)
 		if _, ok := l.Get(id); !ok { // deleted meanwhile
 			_ = os.Remove(l.thumbPath(id))
 		}
@@ -205,19 +218,23 @@ func (l *Library) Path(id string) (string, bool) {
 	return l.path(im.File), ok
 }
 
-// SetCheck records an inspection.
-func (l *Library) SetCheck(id string, c *Check) (Image, bool) {
+// update changes a picture's details. Saving happens under the lock, so that
+// an older copy can never replace a newer one.
+func (l *Library) update(id string, change func(*Image)) (Image, bool) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	im, ok := l.all[id]
 	if !ok {
-		l.mu.Unlock()
 		return Image{}, false
 	}
-	im.Check = c
-	cp := *im
-	l.mu.Unlock()
-	_ = l.save(cp)
-	return cp, true
+	change(im)
+	_ = l.save(*im)
+	return *im, true
+}
+
+// SetCheck records an inspection.
+func (l *Library) SetCheck(id string, c *Check) (Image, bool) {
+	return l.update(id, func(im *Image) { im.Check = c })
 }
 
 func (l *Library) Delete(id string) error {

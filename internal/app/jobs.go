@@ -284,12 +284,8 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		if mask == nil {
 			mask = fix.MaskFromBox(*p.Box, s.Width, s.Height)
 		}
-		side := conn.Profile.Side
-		if conn.Override.Side != nil {
-			side = *conn.Override.Side
-		}
 		var err error
-		if patch, err = fix.Prepare(parent, mask, side); err != nil {
+		if patch, err = fix.Prepare(parent, mask, models.Side(conn.Profile, conn.Override)); err != nil {
 			return err
 		}
 		req.Init, req.Denoise = patch.Init, j.denoise

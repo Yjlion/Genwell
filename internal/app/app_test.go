@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/yjlion/genwell/internal/fakekobold"
 	"github.com/yjlion/genwell/internal/fix"
 	"github.com/yjlion/genwell/internal/library"
+	"github.com/yjlion/genwell/internal/models"
 )
 
 type rig struct {
@@ -235,6 +237,8 @@ func TestPaintedArea(t *testing.T) {
 	}
 	mask, _ := fix.PNG(m)
 	im := r.Lib.List()[0]
+	tiny := 10
+	r.SetModel(Choice{Override: models.Override{Side: &tiny}})
 	if err := r.Edit(im.ID, EditRequest{Words: "a lantern", Mask: mask, Alot: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +249,10 @@ func TestPaintedArea(t *testing.T) {
 	a, _ := fix.Decode(after)
 	if a.NRGBAAt(100, 100) != b.NRGBAAt(100, 100) || bytes.Equal(a.Pix, b.Pix) {
 		t.Error("only the painted area should change")
+	}
+	imgs, _ := r.fake.Requests()
+	if w := imgs[1]["width"].(float64); w != 256 {
+		t.Errorf("the area was drawn %v wide", w)
 	}
 }
 
@@ -284,6 +292,9 @@ func TestPassword(t *testing.T) {
 		b, _ := os.ReadFile(r.prefsFile())
 		if strings.Contains(string(b), `"pw"`) != remember {
 			t.Errorf("remember=%v but settings.json is %s", remember, b)
+		}
+		if st, err := os.Stat(r.prefsFile()); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
+			t.Errorf("others can read settings.json: %v %v", st.Mode(), err)
 		}
 	}
 	ch, leave := r.Subscribe()
