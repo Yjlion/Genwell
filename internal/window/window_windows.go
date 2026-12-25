@@ -1,6 +1,7 @@
 package window
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +28,17 @@ func find() string {
 
 // OpenTab shows url in the default browser.
 func OpenTab(url string) error {
-	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	verb, _ := syscall.UTF16PtrFromString("open")
+	target, err := syscall.UTF16PtrFromString(url)
+	if err != nil {
+		return err
+	}
+	const showNormal = 1
+	code, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, showNormal)
+	if code <= 32 { // ShellExecuteW's way of reporting an error
+		return fmt.Errorf("Windows could not open the default browser (error %d)", code)
+	}
+	return nil
 }
 
 // Reveal opens Explorer at a file or folder.
