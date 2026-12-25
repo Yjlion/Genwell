@@ -40,6 +40,7 @@ func TestDetectName(t *testing.T) {
 		"Qwen-Image-Edit-2511-Lightning-8steps": {"qwen-edit", true, 8},
 		"sd3.5_medium":                          {"sd3", false, 0},
 		"mysteryModel_v2":                       {"other", false, 0},
+		"sdxs-512-tinySDdistilled_Q8_0":         {"sd15", true, 1},
 	} {
 		d := DetectName(name)
 		if d.Family != want.family || d.Fast != want.fast || d.Steps != want.steps {
@@ -154,6 +155,11 @@ func TestProfilesAreSane(t *testing.T) {
 	}
 	if s := Resolve(Get("sdxl", true, 4), Override{}, caps, ""); s.Steps != 4 {
 		t.Errorf("filename step count ignored: %+v", s)
+	}
+	// Karras and exponential give no picture at all with a single step.
+	one := 1
+	if s := Resolve(Get("sd15", false, 0), Override{Steps: &one}, caps, ""); s.Scheduler != "" {
+		t.Errorf("one step with a scheduler that needs more: %+v", s)
 	}
 	// Samplers the server does not list are never sent.
 	if s := Resolve(Get("sdxl", false, 0), Override{}, backend.Caps{}, ""); s.Sampler != "" || s.Scheduler != "" {
