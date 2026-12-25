@@ -272,6 +272,12 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		}
 		a.Favourite(v.IDs, v.On)
 		return nil, nil
+	case "draft":
+		v, err := read[json.RawMessage](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.SaveDraft(v)
 	case "options":
 		v, err := read[app.Options](r)
 		if err != nil {

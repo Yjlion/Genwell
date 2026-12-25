@@ -19,6 +19,34 @@ const nearest = (w: number, h: number) => shapes.reduce((a, b) => (Math.abs(Math
 /** A picture to fill the form from. seed is 0 if drawing it again could not repeat it. */
 export type Reuse = { pic: Picture; seed: number }
 
+type Better = { model: string; from: string; prompt: string; negative: string; notes: string }
+
+/** Everything in the form, kept so that closing the window loses nothing. */
+type Draft = {
+  mode: Mode; idea: string; vary: string; shape: Shape; counts: Record<Mode, number>; seed: number
+  better: Better | null; useBetter: boolean; typed: { model: string; text: string } | null; plan: Plan | null
+}
+const blank: Draft = { mode: 'single', idea: '', vary: '', shape: 'square', counts: { single: 1, variations: 4, sequence: 4 }, seed: 0, better: null, useBetter: true, typed: null, plan: null }
+
+/** Saves the draft a moment after the last change, and at once when the window closes. */
+function useDraft(draft: Draft) {
+  const text = JSON.stringify(draft)
+  const saved = useRef(text)
+  const latest = useRef(text)
+  latest.current = text
+  useEffect(() => {
+    const save = () => {
+      if (saved.current === latest.current) return
+      const body = saved.current = latest.current
+      const small = body.length < 20_000 // browsers limit what may outlive the page
+      fetch('/api/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: small }).then((r) => r.ok || Promise.reject()).catch(() => { saved.current = '' })
+    }
+    const timer = setTimeout(save, 800)
+    addEventListener('pagehide', save)
+    return () => { clearTimeout(timer); removeEventListener('pagehide', save) }
+  }, [text])
+}
+
 const sendPlan = (p: Plan) => attempt(() => post('generate', {
   mode: p.mode, request: p.request, shape: p.shape, seed: p.seed, negative: p.negative, count: 1,
   items: p.items.filter((i) => i.prompt.trim()).map(({ title, prompt }) => ({ title, prompt })),
@@ -26,21 +54,28 @@ const sendPlan = (p: Plan) => attempt(() => post('generate', {
 
 export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | null; onPlan: (p: Plan | null) => void; reuse: Reuse | null }) {
   const { conn } = s
-  const [mode, setMode] = useState<Mode>('single')
-  const [idea, setIdea] = useState('')
-  const [vary, setVary] = useState('')
-  const [shape, setShape] = useState<Shape>('square')
-  const [counts, setCounts] = useState({ single: 1, variations: 4, sequence: 4 })
-  const [better, setBetter] = useState<{ from: string; prompt: string; negative: string; notes: string } | null>(null)
-  const [useBetter, setUseBetter] = useState(true)
-  const [negative, setNegative] = useState<string | null>(null) // only what the person typed
-  const [seed, setSeedValue] = useState(0) // 0 = new every time
+  const [kept] = useState<Draft>(() => ({ ...blank, ...(s.draft as Partial<Draft> | null) }))
+  const [mode, setMode] = useState(kept.mode)
+  const [idea, setIdea] = useState(kept.idea)
+  const [vary, setVary] = useState(kept.vary)
+  const [shape, setShape] = useState(kept.shape)
+  const [counts, setCounts] = useState(kept.counts)
+  const [anyBetter, setAnyBetter] = useState(kept.better)
+  const [useBetter, setUseBetter] = useState(kept.useBetter)
+  const [typed, setTyped] = useState(kept.typed) // the negative prompt, if the person changed it
+  const [seed, setSeedValue] = useState(kept.seed) // 0 = new every time
   const [busy, setBusy] = useState(false)
   const abort = useRef<AbortController | null>(null)
 
   const online = conn.status === 'online' && conn.caps.image
   const canThink = conn.status === 'online' && conn.caps.text
   const rightAway = online && s.prefs.rightAway
+  // What was written for one model does not suit another. It returns with its model.
+  const model = conn.caps.imageModel + '/' + conn.profile.id
+  const better = anyBetter?.model === model ? anyBetter : null
+  const negative = typed?.model === model ? typed.text : null
+  const setBetter = (b: Omit<Better, 'model'> | null) => setAnyBetter(b && { ...b, model })
+  const setNegative = (text: string | null) => setTyped(text === null ? null : { model, text })
   const count = counts[mode]
   // An improved prompt belongs to the idea it was written for.
   const stale = !!better && better.from !== idea
@@ -48,8 +83,8 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   const keepOut = negative ?? (improved?.negative || conn.negative)
   const drawing = s.jobs.some((j) => j.status === 'running')
 
-  // Suggestions written for one model do not suit another.
-  useEffect(() => { setBetter(null); setNegative(null) }, [conn.caps.imageModel, conn.profile.id])
+  useEffect(() => { if (kept.plan) onPlan({ ...kept.plan, items: kept.plan.items.map((i) => ({ ...i, key: keys++ })) }) }, [])
+  useDraft({ mode, idea, vary, shape, counts, seed, better: anyBetter, useBetter, typed, plan })
 
   useEffect(() => {
     if (!reuse) return

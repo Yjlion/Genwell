@@ -2,7 +2,7 @@
 // Build both first: see .github/workflows/build.yml.
 import { test as base, expect, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -274,6 +274,29 @@ test('plan and generate in one go', async ({ rig }) => {
   // Without that, the plan comes first again.
   await page.getByLabel('Generate right away').click()
   await page.getByRole('button', { name: 'Plan 4 pictures' }).waitFor()
+})
+
+test('the form survives closing the window', async ({ rig }) => {
+  const { page } = rig
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await page.getByLabel('Improved prompt').fill('A red fox, edited by me')
+  await page.getByText('Keep out of the picture').click()
+  await page.getByLabel('Negative prompt').fill('boats')
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).click()
+  await page.getByLabel('Prompt 2').fill('He raises a patched sail')
+  await page.reload() // at once, before the timer
+  await expect(page.getByLabel('Prompt 2')).toHaveValue('He raises a patched sail')
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await page.getByRole('tab', { name: 'Single' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue('A red fox, edited by me')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect.poll(async () => (await rig.requests()).images[0]).toMatchObject({ prompt: 'A red fox, edited by me', negative_prompt: 'boats' })
+  await expect.poll(() => readFileSync(join(rig.data, 'draft.json'), 'utf8')).toContain('"plan":null')
+  await page.reload()
+  await expect(idea(page)).toHaveValue('A red fox')
+  await expect(page.getByText('Planned scenes')).toHaveCount(0)
 })
 
 test('plan variations', async ({ rig }) => {

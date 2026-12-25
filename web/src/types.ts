@@ -28,7 +28,7 @@ export type Job = {
 }
 export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean }
 export type State = {
-  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]
+  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]; draft: unknown
 }
 export type Item = { title: string; prompt: string }
 export type Shape = 'square' | 'portrait' | 'landscape' | 'wide'

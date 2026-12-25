@@ -540,3 +540,31 @@ func TestOwnPictureWithoutTextModel(t *testing.T) {
 		}
 	}
 }
+
+func TestDraftAndOptionsAreKept(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, _ := New(dir, "test")
+	yes := true
+	a.SetOptions(Options{RightAway: &yes})
+	if err := a.SaveDraft(json.RawMessage(`{"idea":"a fox"}`)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := New(dir, "test")
+	ch, leave := b.Subscribe()
+	defer leave()
+	if s := string(<-ch); !strings.Contains(s, `"idea":"a fox"`) || !strings.Contains(s, `"rightAway":true`) || b.OpensTab() {
+		t.Errorf("%.300s", s)
+	}
+	// Damage must not stop Genwell from starting.
+	_ = os.WriteFile(b.draftFile(), []byte("{oops"), 0o600)
+	c, err := New(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, leave2 := c.Subscribe()
+	defer leave2()
+	if s := string(<-again); !strings.Contains(s, `"draft":null`) {
+		t.Errorf("%.300s", s)
+	}
+}

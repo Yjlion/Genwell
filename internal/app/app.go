@@ -70,6 +70,7 @@ type App struct {
 	mu       sync.Mutex
 	prefs    Prefs
 	password string
+	draft    json.RawMessage // the unfinished form, in the window's own format
 	b        backend.Backend
 	conn     Conn
 	jobs     []*job
@@ -99,6 +100,9 @@ func New(dataDir, version string) (*App, error) {
 		_ = json.Unmarshal(b, &a.prefs)
 		_ = os.Chmod(a.prefsFile(), 0o600) // older versions let others read it
 	}
+	if b, err := os.ReadFile(a.draftFile()); err == nil && json.Valid(b) {
+		a.draft = b
+	}
 	if a.prefs.Models == nil {
 		a.prefs.Models = map[string]Choice{}
 	}
@@ -108,6 +112,19 @@ func New(dataDir, version string) (*App, error) {
 }
 
 func (a *App) prefsFile() string { return filepath.Join(a.DataDir, "settings.json") }
+
+func (a *App) draftFile() string { return filepath.Join(a.DataDir, "draft.json") }
+
+// SaveDraft keeps what is in the form for the next start.
+func (a *App) SaveDraft(d json.RawMessage) error {
+	if len(d) > 1<<20 {
+		return errors.New("that is too much text to keep")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.draft = d
+	return library.WriteFile(a.draftFile(), d, 0o600)
+}
 
 // savePrefs must be called with a.mu held.
 func (a *App) savePrefs() {
@@ -418,7 +435,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	}
 	ch <- event("state", map[string]any{
 		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
-		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(),
+		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(), "draft": a.draft,
 	})
 	a.subs[ch] = true
 	return ch, func() {
