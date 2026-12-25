@@ -260,21 +260,17 @@ func (s *Server) postImage(r *http.Request, id, action string) error {
 }
 
 func (s *Server) picture(w http.ResponseWriter, r *http.Request, id, kind string) {
-	b, err := s.App.Lib.Bytes(id)
+	get, ct := s.App.Lib.Bytes, "image/png"
+	if kind == "thumb" {
+		get, ct = s.App.Lib.Thumb, "image/jpeg"
+	}
+	b, err := get(id)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	// Pictures never change once saved.
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
-	ct := "image/png"
-	if kind == "thumb" {
-		if b, err = fix.Small(b, 640); err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		ct = "image/jpeg"
-	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	_, _ = w.Write(b)

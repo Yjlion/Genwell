@@ -54,16 +54,18 @@ type Image struct {
 }
 
 type Library struct {
-	Dir string
-	mu  sync.RWMutex
-	all map[string]*Image
+	Dir      string
+	thumbs   string
+	mu       sync.RWMutex
+	all      map[string]*Image
+	building chan struct{} // limits how many thumbnails are made at once
 }
 
 func Open(dir string) (*Library, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	l := &Library{Dir: dir, all: map[string]*Image{}}
+	l := &Library{Dir: dir, thumbs: filepath.Join(filepath.Dir(dir), "thumbs"), all: map[string]*Image{}, building: make(chan struct{}, 3)}
 	files, _ := filepath.Glob(filepath.Join(dir, "*", "*.json"))
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -168,6 +170,35 @@ func (l *Library) Bytes(id string) ([]byte, error) {
 	return os.ReadFile(l.path(im.File))
 }
 
+func (l *Library) thumbPath(id string) string { return filepath.Join(l.thumbs, id+".jpg") }
+
+// Thumb returns a small JPEG, made once and kept outside the images folder.
+func (l *Library) Thumb(id string) ([]byte, error) {
+	if _, ok := l.Get(id); !ok { // also keeps made-up IDs away from the disk
+		return nil, errors.New("that picture no longer exists")
+	}
+	l.building <- struct{}{}
+	defer func() { <-l.building }()
+	if b, err := os.ReadFile(l.thumbPath(id)); err == nil && len(b) > 0 {
+		return b, nil
+	}
+	b, err := l.Bytes(id)
+	if err != nil {
+		return nil, err
+	}
+	if b, err = fix.Small(b, 640); err != nil {
+		return nil, err
+	}
+	// Not being able to keep it only costs time.
+	if os.MkdirAll(l.thumbs, 0o755) == nil {
+		_ = WriteFile(l.thumbPath(id), b)
+		if _, ok := l.Get(id); !ok { // deleted meanwhile
+			_ = os.Remove(l.thumbPath(id))
+		}
+	}
+	return b, nil
+}
+
 // Path is the picture's place on disk.
 func (l *Library) Path(id string) (string, bool) {
 	im, ok := l.Get(id)
@@ -197,6 +228,7 @@ func (l *Library) Delete(id string) error {
 	if !ok {
 		return nil
 	}
+	_ = os.Remove(l.thumbPath(id))
 	p := l.path(im.File)
 	_ = os.Remove(strings.TrimSuffix(p, ".png") + ".json")
 	return os.Remove(p)
