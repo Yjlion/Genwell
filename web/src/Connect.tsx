@@ -98,7 +98,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <option value="tab">A browser tab</option>
         </select>
       </label>
-      <small>From the next start. Its address is {location.origin}, which works in any browser that has opened Genwell before, while it is running.</small>
+      <small>From the next start. Its address is {location.origin}, which works while it is running, in any browser Genwell has opened before.</small>
       <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
     </Dialog>
   )

@@ -7,6 +7,12 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 **New**
 
+- **One window, one address:** Genwell opens only its own window, and uses `http://127.0.0.1:28417` each time unless another program has that port. You can choose a browser tab instead.
+- **Generate right away** plans a set and generates it in one go.
+- **LoRAs** can be chosen from a list.
+- **Change models** without leaving Genwell, if koboldcpp runs in admin mode.
+- **Upscale** makes a larger version of a picture.
+- **Your form is kept:** the idea, prompt and planned scenes are still there after closing the window.
 - **Your own pictures:** press **Add a picture**, or drop or paste one, then change, paint, check or fix it.
 - **Gallery:** search, favourites, and selecting several pictures to delete.
 - **Use again** puts an old picture's idea, prompt, shape and seed back in the form. You can also choose a seed yourself.
@@ -16,6 +22,7 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 - After you changed your idea, the improved prompt for the old idea was still used.
 - Checking forgot earlier changes, so Auto-fix could undo them.
 - The gallery loads faster, because thumbnails are kept.
+- Fixing an area or editing a picture now uses the picture's LoRAs.
 - A single dab of the brush now marks a spot.
 - Files are written more safely, and on Linux other users can no longer read a remembered password.
 

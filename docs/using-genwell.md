@@ -10,6 +10,10 @@ You can edit the rewrite, or switch back to **My own words**. **Keep out of the 
 
 ![An idea and its improved prompt](screenshots/improve.png)
 
+## Choose LoRAs
+
+Open **LoRAs** in the form, choose one and set its strength. This works if [koboldcpp has a folder of them](getting-started.md#loras-upscaler-and-changing-models). A LoRA only works with the kind of model it was made for.
+
 ## Make a set
 
 - **Variations** change what you choose, such as the lighting.
@@ -18,6 +22,8 @@ You can edit the rewrite, or switch back to **My own words**. **Keep out of the 
 Genwell shows every prompt before it generates anything. Change, add or remove any of them.
 
 ![Three planned scenes with editable prompts](screenshots/plan.png)
+
+To skip that step, switch on **Generate right away**. You can still read each prompt afterwards, under **How it was made**.
 
 In a sequence, characters can still drift between scenes, because most models draw each picture separately.
 
@@ -66,6 +72,10 @@ Press **Fix** to use the suggestion. You can edit it first.
 If a flaw was missed, press **Paint an area to redo**, paint over it, and describe what should be there. **Change something** takes a request in words, such as "make it night".
 
 ![Painting over an area to redo](screenshots/paint.png)
+
+### Upscale
+
+With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and keep its details. Without one, **Upscale 1.5×** lets the image model redraw it larger, so small details may change. Both make a new version. AI Horde cannot do this.
 
 ### Compare versions
 
