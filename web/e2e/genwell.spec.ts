@@ -82,6 +82,33 @@ test('improve, generate, find a problem, fix it, compare', async ({ rig }) => {
   expect((await rig.requests()).images[1].mask).toBeTruthy()
 })
 
+test('an improved prompt is only used for its own idea', async ({ rig }) => {
+  const { page } = rig
+  const generate = async (n: number) => {
+    await page.getByRole('button', { name: 'Generate', exact: true }).click()
+    await expect.poll(async () => (await rig.requests()).images.length).toBe(n)
+    return (await rig.requests()).images[n - 1]
+  }
+  await rig.options({ CleanChecks: true })
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+  expect(await generate(1)).toMatchObject({ prompt: expect.stringContaining('golden'), negative_prompt: expect.stringContaining('crowd') })
+  await page.getByRole('tab', { name: 'My own words' }).click()
+  expect((await generate(2)).negative_prompt).not.toContain('crowd')
+  await page.getByRole('tab', { name: 'Improved' }).click()
+  await idea(page).fill('A blue whale')
+  expect(await generate(3)).toMatchObject({ prompt: 'A blue whale', negative_prompt: expect.not.stringContaining('crowd') })
+  await page.getByRole('button', { name: 'Use it anyway' }).click()
+  expect((await generate(4)).prompt).toContain('A red fox, golden')
+  // What the person typed survives another rewrite.
+  await page.getByText('Keep out of the picture').click()
+  await page.getByLabel('Negative prompt').fill('boats')
+  await page.getByRole('button', { name: 'Improve again' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/blue whale, golden/)
+  expect((await generate(5)).negative_prompt).toBe('boats')
+})
+
 test('paint an area by hand', async ({ rig }) => {
   const { page } = rig
   await rig.options({ CleanChecks: true })

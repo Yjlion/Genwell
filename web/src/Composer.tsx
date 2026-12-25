@@ -20,15 +20,19 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
   const [vary, setVary] = useState('')
   const [shape, setShape] = useState<Shape>('square')
   const [counts, setCounts] = useState({ single: 1, variations: 4, sequence: 4 })
-  const [better, setBetter] = useState<{ from: string; prompt: string; notes: string } | null>(null)
+  const [better, setBetter] = useState<{ from: string; prompt: string; negative: string; notes: string } | null>(null)
   const [useBetter, setUseBetter] = useState(true)
-  const [negative, setNegative] = useState<string | null>(null) // null = the model's default
+  const [negative, setNegative] = useState<string | null>(null) // only what the person typed
   const [busy, setBusy] = useState(false)
   const abort = useRef<AbortController | null>(null)
 
   const online = conn.status === 'online' && conn.caps.image
   const canThink = conn.status === 'online' && conn.caps.text
   const count = counts[mode]
+  // An improved prompt belongs to the idea it was written for.
+  const stale = !!better && better.from !== idea
+  const improved = better && useBetter && !stale ? better : null
+  const keepOut = negative ?? (improved?.negative || conn.negative)
   const drawing = s.jobs.some((j) => j.status === 'running')
 
   // Suggestions written for one model do not suit another.
@@ -42,8 +46,7 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
   }
   const improve = () => think(async (signal) => {
     const r = await post<{ prompt: string; negative: string; notes: string }>('improve', { idea }, signal)
-    setBetter({ from: idea, prompt: r.prompt, notes: r.notes })
-    setNegative(r.negative || null)
+    setBetter({ from: idea, prompt: r.prompt, negative: r.negative, notes: r.notes })
     setUseBetter(true)
   })
   const makePlan = () => think(async (signal) => {
@@ -51,8 +54,8 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
     onPlan({ mode, request: idea, shape, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) })
   })
   const generate = () => attempt(() => post('generate', {
-    mode: 'single', request: idea, shape, count, negative: negative ?? conn.negative,
-    items: [{ title: '', prompt: better && useBetter ? better.prompt : idea }],
+    mode: 'single', request: idea, shape, count, negative: keepOut,
+    items: [{ title: '', prompt: improved ? improved.prompt : idea }],
   }))
   const main = () => {
     if (!idea.trim() || busy) return
@@ -106,14 +109,16 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
       </div>
 
       {mode === 'single' && better && (
-        <div className={'better' + (useBetter ? '' : ' off')}>
+        <div className={'better' + (useBetter ? '' : ' off') + (stale ? ' stale' : '')}>
           <div className="tabs small" role="tablist">
             <button role="tab" aria-selected={useBetter} onClick={() => setUseBetter(true)}>Improved</button>
             <button role="tab" aria-selected={!useBetter} onClick={() => setUseBetter(false)}>My own words</button>
           </div>
           {useBetter && <>
             <textarea aria-label="Improved prompt" rows={7} value={better.prompt} onChange={(e) => setBetter({ ...better, prompt: e.target.value })} />
-            <small>{better.from !== idea ? 'Your idea has changed since. Improve it again to match.' : better.notes}</small>
+            {stale ? (
+              <div className="row"><small className="grow">Your idea has changed, so your own words will be used. Improve it again to match.</small><button onClick={() => setBetter({ ...better, from: idea })}>Use it anyway</button></div>
+            ) : <small>{better.notes}</small>}
           </>}
         </div>
       )}
@@ -121,7 +126,7 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
       {mode === 'single' && conn.usesNegative && (
         <details>
           <summary>Keep out of the picture</summary>
-          <textarea aria-label="Negative prompt" rows={3} value={negative ?? conn.negative} onChange={(e) => setNegative(e.target.value)} />
+          <textarea aria-label="Negative prompt" rows={3} value={keepOut} onChange={(e) => setNegative(e.target.value)} />
         </details>
       )}
 
