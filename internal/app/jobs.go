@@ -61,6 +61,7 @@ type job struct {
 	mask     *image.Gray // painted area
 	denoise  float64
 	auto     bool
+	times    int // enlarge with the upscaler; 0 = with the image model
 }
 
 // enqueue must be called with a.mu held.
@@ -233,7 +234,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 	s := models.Resolve(conn.Profile, conn.Override, conn.Caps, j.shape)
 	if j.shape == "" {
 		s.Width, s.Height = im.Settings.Width, im.Settings.Height
-		if im.Mode == imported { // it can have any size, but models cannot draw any size
+		if j.larger() {
+			s.Width, s.Height = enlarged(s.Width), enlarged(s.Height)
+		} else if im.Mode == imported || im.Enlarged { // it can have any size, but models cannot draw any size
 			s.Width, s.Height = models.FitArea(float64(s.Width)/float64(s.Height), models.Side(conn.Profile, conn.Override))
 		}
 	}
@@ -298,6 +301,29 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 			return fmt.Errorf("the loaded model (%s) cannot edit pictures. Check the picture again for a different fix", conn.Profile.Name)
 		}
 		req.Refs, req.Prompt = [][]byte{parent}, ai.SameLoras(p.Instruction, im.Prompt)
+	case p.Kind == fix.Upscale:
+		if j.times > 0 {
+			break
+		}
+		if im.Prompt == "" { // the person's own picture
+			im.Negative = conn.Negative
+			if conn.Caps.Vision {
+				a.progress(j, backend.Progress{Note: "Looking at the picture"})
+				var err error
+				if im.Prompt, err = describe(ctx, b, conn, parent); err != nil {
+					return err
+				}
+			}
+			req.Prompt, req.Negative = im.Prompt, im.Negative
+			if req.Prompt == "" {
+				req.Prompt = "a sharp, detailed picture"
+			}
+		}
+		var err error
+		if req.Init, err = fix.Fit(parent, s.Width, s.Height); err != nil {
+			return err
+		}
+		req.Denoise = j.denoise
 	case p.Kind == fix.Redraw:
 		var err error
 		if req.Init, err = fix.Fit(parent, s.Width, s.Height); err != nil {
@@ -321,7 +347,20 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		req.Prompt = ai.SameLoras(ai.Finish(p.AreaPrompt, conn.Profile), im.Prompt)
 	}
 
-	raw, err := b.Generate(ctx, req, func(p backend.Progress) { a.progress(j, p) })
+	var raw []byte
+	var err error
+	if j.times > 0 {
+		up, ok := b.(interface {
+			Upscale(context.Context, []byte, int) ([]byte, error)
+		})
+		if !ok || !conn.Caps.Upscaler {
+			return errors.New("no upscaler is loaded in koboldcpp")
+		}
+		a.progress(j, backend.Progress{Note: "Making it larger"})
+		raw, err = up.Upscale(ctx, parent, j.times)
+	} else {
+		raw, err = b.Generate(ctx, req, func(p backend.Progress) { a.progress(j, p) })
+	}
 	if err != nil {
 		return err
 	}
@@ -340,6 +379,8 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		}
 	}
 	im.Settings = s
+	// An area is redrawn at the picture's own size. All else is drawn anew.
+	im.Enlarged = j.proposal != nil && (j.proposal.Kind == fix.Upscale || (patch != nil && im.Enlarged))
 
 	// Hold the lock so a cancel cannot slip in between saving and announcing.
 	a.mu.Lock()
@@ -352,7 +393,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		return fmt.Errorf("the picture could not be saved: %w", err)
 	}
 	a.emit("image", saved)
-	if conn.Caps.Vision && (a.prefs.AutoCheck || j.Kind == "fix") {
+	if conn.Caps.Vision && (a.prefs.AutoCheck || j.Kind == "fix") && im.FixKind != fix.Upscale {
 		a.enqueue(checkJob(saved, true))
 	}
 	return nil
@@ -428,7 +469,7 @@ func asked(im library.Image) string {
 		request = im.Title + ": " + im.Prompt
 	}
 	out := withChanges(request, im.Changes)
-	if im.FixNote != "" && im.FixKind != "" && !strings.HasSuffix(out, im.FixNote) {
+	if im.FixNote != "" && im.FixKind != "" && im.FixKind != fix.Upscale && !strings.HasSuffix(out, im.FixNote) {
 		out += "\nLatest change that was requested: " + im.FixNote
 	}
 	return out
@@ -520,7 +561,7 @@ func (a *App) Import(name string, picture []byte) (string, error) {
 // child starts a new picture made from an existing one.
 func child(im library.Image, kind, note string) library.Image {
 	return library.Image{Batch: im.Batch, Index: im.Index, Mode: im.Mode, Title: im.Title, Request: im.Request,
-		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Parent: im.ID, FixKind: kind, FixNote: note,
+		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Enlarged: im.Enlarged, Parent: im.ID, FixKind: kind, FixNote: note,
 		Changes: slices.Clone(im.Changes)}
 }
 
@@ -546,6 +587,52 @@ func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
 	}
 	return &job{jobView: jobView{Kind: "fix", Batch: im.Batch, Index: im.Index, Title: im.Title, Prompt: next.Prompt, ImageID: im.ID,
 		Width: im.Settings.Width, Height: im.Settings.Height}, prio: prioFix, image: next, proposal: &p, denoise: 0.6}
+}
+
+// larger reports whether the image model is to redraw the picture larger.
+func (j *job) larger() bool {
+	return j.proposal != nil && j.proposal.Kind == fix.Upscale && j.times == 0
+}
+
+// enlarged is one and a half times a side, in the steps models can draw.
+func enlarged(side int) int { return (side*3/2 + 32) / 64 * 64 }
+
+// Limits for the longest side. Image models run out of memory far earlier.
+const (
+	maxUpscaled = 4096
+	maxRedrawn  = 2048
+)
+
+// Upscale makes a larger version, with koboldcpp's upscaler if times is 2 or
+// 4, or by letting the image model go over it if times is 0.
+func (a *App) Upscale(id string, times int) error {
+	im, conn, err := a.picture(id)
+	if err != nil {
+		return err
+	}
+	long := max(im.Settings.Width, im.Settings.Height)
+	note := "Redrawn 1.5 times larger"
+	switch {
+	case conn.Caps.Kind == "horde":
+		return errors.New("AI Horde cannot make pictures larger")
+	case times == 0 && enlarged(long) > maxRedrawn:
+		return fmt.Errorf("this picture is too large for the image model to redraw. Load an upscaler in koboldcpp to go past %d pixels", maxRedrawn)
+	case times == 0:
+	case times != 2 && times != 4:
+		return errors.New("choose 2 or 4 times")
+	case !conn.Caps.Upscaler:
+		return errors.New("no upscaler is loaded in koboldcpp")
+	case long*times > maxUpscaled:
+		return fmt.Errorf("the result would be larger than %d pixels", maxUpscaled)
+	default:
+		note = fmt.Sprintf("Made %d times larger", times)
+	}
+	j := a.fixJob(im, fix.Proposal{Kind: fix.Upscale})
+	j.image.FixNote, j.times, j.denoise, j.prio = note, times, 0.3, prioPerson
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.enqueue(j)
+	return nil
 }
 
 // Item is one picture of a request.
@@ -661,7 +748,7 @@ func (a *App) More(id string, count int) error {
 	defer a.mu.Unlock()
 	batch := library.NewID()
 	for i := 0; i < max(1, min(count, 12)); i++ {
-		next := library.Image{Batch: batch, Index: i, Mode: "single", Title: im.Title, Request: im.Request, Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings}
+		next := library.Image{Batch: batch, Index: i, Mode: "single", Title: im.Title, Request: im.Request, Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Enlarged: im.Enlarged}
 		if im.Mode != "single" {
 			next.Request = im.Title + ": " + im.Prompt
 		}

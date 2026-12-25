@@ -35,6 +35,7 @@ type Image struct {
 	Created   time.Time       `json:"created"`
 	Batch     string          `json:"batch"`
 	Index     int             `json:"index"`
+	Enlarged  bool            `json:"enlarged,omitempty"` // larger than the model draws
 	Favourite bool            `json:"favourite,omitempty"`
 	Mode      string          `json:"mode"` // single, variations, sequence, or import for the person's own
 	Title     string          `json:"title"`

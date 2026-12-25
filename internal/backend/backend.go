@@ -36,6 +36,7 @@ type Caps struct {
 	ModelPath  string    `json:"-"`
 	TextModel  string    `json:"textModel"`
 	Models     []string  `json:"models,omitempty"` // image models to choose from (AI Horde)
+	Upscaler   bool      `json:"upscaler"`         // it has a model just for enlarging
 	Samplers   []Sampler `json:"samplers"`
 	Schedulers []string  `json:"schedulers"`
 	Loras      []string  `json:"loras,omitempty"` // names for <lora:name:strength>

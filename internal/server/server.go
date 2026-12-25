@@ -329,6 +329,12 @@ func (s *Server) postImage(r *http.Request, id, action string) error {
 			return err
 		}
 		return a.More(id, v.Count)
+	case "upscale":
+		v, err := read[struct{ Times int }](r)
+		if err != nil {
+			return err
+		}
+		return a.Upscale(id, v.Times)
 	case "reveal":
 		p, ok := a.Lib.Path(id)
 		if !ok {

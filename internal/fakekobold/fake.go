@@ -28,6 +28,7 @@ type Options struct {
 	StepTime                  time.Duration
 	Configs                   map[string]string // admin mode: setups and their image models
 	AdminPassword             string
+	Upscaler                  bool
 	LoadTime                  time.Duration
 	DropConnection            int // drop this many image requests mid-way, but finish the work
 }
@@ -138,6 +139,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.mu.Unlock()
 			}()
 		}
+	case "/sdapi/v1/upscalers":
+		list := []any{}
+		if o.Upscaler {
+			list = append(list, map[string]any{"name": "ESRGAN_4x", "scale": 4})
+		}
+		send(w, 200, list)
+	case "/sdapi/v1/upscale":
+		b, _ := base64.StdEncoding.DecodeString(str("image"))
+		conf, err := png.DecodeConfig(bytes.NewReader(b))
+		if !secure() {
+			return
+		}
+		img := ""
+		if o.Upscaler && err == nil {
+			n := num(body["upscaling_resize"])
+			img = Picture(conf.Width*n, conf.Height*n, 40, 0)
+		}
+		send(w, 200, map[string]any{"html_info": "", "image": img})
 	case "/sdapi/v1/loras":
 		send(w, 200, []any{map[string]any{"name": "watercolour", "path": "/loras/watercolour.safetensors"}, map[string]any{"name": "film_grain", "path": "/loras/film_grain.safetensors"}})
 	case "/sdapi/v1/progress":

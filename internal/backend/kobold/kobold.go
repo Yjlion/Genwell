@@ -202,6 +202,10 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 		for _, s := range sch {
 			caps.Schedulers = append(caps.Schedulers, s.Name)
 		}
+		var ups []struct {
+			Name string `json:"name"`
+		}
+		caps.Upscaler = c.do(ctx, "GET", "/sdapi/v1/upscalers", nil, &ups) == nil && len(ups) > 0
 		var loras []struct {
 			Name string `json:"name"`
 		}
@@ -364,6 +368,32 @@ func (c *Client) interrupt(key string, finished <-chan struct{}) {
 			return
 		case <-time.After(500 * time.Millisecond):
 		}
+	}
+}
+
+// Upscale enlarges a picture with koboldcpp's upscaler. It cannot be
+// interrupted, and reports no progress.
+func (c *Client) Upscale(ctx context.Context, picture []byte, times int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	for try := 0; ; try++ {
+		var out struct {
+			Image string `json:"image"`
+		}
+		err := c.do(ctx, "POST", "/sdapi/v1/upscale", map[string]any{"image": b64(picture), "upscaling_resize": times}, &out)
+		var se *statusError
+		if errors.As(err, &se) && se.code == 503 && try < 60 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+				continue
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return genReply{Images: []string{out.Image}}.decode()
 	}
 }
 

@@ -343,6 +343,20 @@ test('change models', async ({ rig }) => {
   await expect(page.getByRole('button', { name: 'Flux dev settings' })).toBeVisible()
 })
 
+test('upscale', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true, Upscaler: true })
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).first().click()
+  await page.getByRole('button', { name: 'Upscale 2×' }).click({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: 'Version 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 25_000 })
+  await page.getByText('How it was made').click()
+  await expect(page.getByText('2048 × 2048')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Upscale 4×' })).toBeDisabled()
+  await shot('extra/upscale')
+})
+
 test('plan variations', async ({ rig }) => {
   const { page } = rig
   await page.getByRole('tab', { name: 'Variations' }).click()

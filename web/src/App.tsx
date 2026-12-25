@@ -34,7 +34,7 @@ export function App() {
   function again(pic: Picture) {
     // An edit or a redrawn area cannot be repeated from the prompt. The picture it was made from can.
     let from: Picture | undefined = pic
-    while (from && (from.fixKind === 'edit' || from.fixKind === 'area')) from = s!.images.find((i) => i.id === from!.parent)
+    while (from && ['edit', 'area', 'upscale'].includes(from.fixKind ?? '')) from = s!.images.find((i) => i.id === from!.parent)
     if (from?.mode === 'import') from = undefined // drawn over a photo, which the form cannot do
     setReuse({ pic, seed: from?.seed ?? 0 })
     setOpen(null)

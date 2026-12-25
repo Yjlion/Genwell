@@ -2,7 +2,7 @@ export type Settings = { width: number; height: number; steps: number; cfg: numb
 export type Override = { steps?: number; cfg?: number; guidance?: number; sampler?: string; scheduler?: string; side?: number }
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean }
 export type Caps = {
-  kind: string; version: string; image: boolean; text: boolean; vision: boolean; admin: number; imageModel: string; textModel: string
+  kind: string; version: string; image: boolean; text: boolean; vision: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
   models?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {

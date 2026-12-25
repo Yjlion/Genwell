@@ -594,3 +594,63 @@ func TestFixesKeepLoras(t *testing.T) {
 		}
 	}
 }
+
+func TestUpscale(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{Model: "dreamshaper_8", CleanChecks: true}, nil).connect() // draws small pictures
+	r.generate(one("a fox"))
+	r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+	first := r.Lib.List()[0]
+	latest := func(n int) library.Image {
+		r.t.Helper()
+		r.wait("version", func() bool { return r.idle() && len(r.Lib.List()) == n })
+		return r.Lib.List()[0]
+	}
+	if err := r.Upscale(first.ID, 2); err == nil {
+		t.Error("there is no upscaler")
+	}
+	if err := r.Upscale(first.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	im := latest(2)
+	imgs, _ := r.fake.Requests()
+	if im.Settings.Width != 768 || !im.Enlarged || im.Check != nil || imgs[1]["denoising_strength"] != 0.3 || imgs[1]["prompt"] != "a fox" {
+		t.Errorf("redrawn: %+v, strength %v", im, imgs[1]["denoising_strength"])
+	}
+	r.fake.SetOptions(func(o *fakekobold.Options) { o.Upscaler = true })
+	r.wait("the upscaler", func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.conn.Caps.Upscaler })
+	if err := r.Upscale(first.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	im = latest(3)
+	if im.Settings.Width != 1024 || !im.Enlarged || im.Parent != first.ID {
+		t.Errorf("upscaled: %+v", im)
+	}
+	// An area keeps the large size, and anything drawn anew goes back to normal.
+	if err := r.Fix(im.ID, fix.Proposal{Kind: fix.Area, AreaPrompt: "a gull", Box: &ai.Box{Left: 10, Top: 10, Right: 20, Bottom: 20}}); err != nil {
+		t.Fatal(err)
+	}
+	if a := latest(4); a.Settings.Width != 1024 || !a.Enlarged {
+		t.Errorf("area: %+v", a)
+	}
+	if err := r.More(im.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if m := latest(5); m.Settings.Width != 512 || m.Enlarged {
+		t.Errorf("more: %+v", m)
+	}
+	if err := r.Edit(im.ID, EditRequest{Words: "at night"}); err != nil {
+		t.Fatal(err)
+	}
+	if e := latest(6); e.Settings.Width != 512 || e.Enlarged {
+		t.Errorf("changed: %+v", e)
+	}
+	big, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 2000, 500)))
+	id, err := r.Import("wide", big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Upscale(id, 0) == nil || r.Upscale(id, 4) == nil {
+		t.Error("the result would be too large")
+	}
+}

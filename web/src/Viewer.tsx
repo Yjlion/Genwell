@@ -42,6 +42,8 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse }: { s: State; all: 
   const parent = s.images.find((i) => i.id === pic.parent)
   const online = s.conn.status === 'online'
   const job = st.fixing
+  const longest = Math.max(pic.settings.width, pic.settings.height)
+  const upscale = (times: number) => attempt(() => post(`images/${pic.id}/upscale`, { times }))
 
   return (
     <Dialog title={pic.title} onClose={() => onOpen(null)}>
@@ -89,6 +91,9 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse }: { s: State; all: 
               <button disabled={!online} onClick={() => attempt(async () => { await post(`images/${pic.id}/more`, { count: 4 }); say('Four more are on their way') })}>More like this</button>
               <button title="Put its idea, prompt, shape and seed back in the form" onClick={() => onReuse(pic)}>Use again</button>
             </>}
+            {online && s.conn.caps.kind === 'kobold' && (s.conn.caps.upscaler
+              ? [2, 4].map((n) => <button key={n} disabled={!!job || longest * n > 4096} title={longest * n > 4096 ? 'The result would be larger than 4096 pixels' : ''} onClick={() => upscale(n)}>Upscale {n}×</button>)
+              : s.conn.caps.image && <button disabled={!!job || longest > 1365} title={longest > 1365 ? 'Too large for the image model. Load an upscaler in koboldcpp to go further.' : 'The image model redraws it, so small details may change. With an upscaler in koboldcpp, they stay the same.'} onClick={() => upscale(0)}>Upscale 1.5×</button>)}
             <button onClick={() => attempt(() => post(`images/${pic.id}/reveal`))}>Show file</button>
             <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post('delete', { ids: [pic.id] }))}>Delete</button>
           </div>

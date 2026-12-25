@@ -39,6 +39,9 @@ type Proposal struct {
 	NewSeed     bool    `json:"newSeed,omitempty"`
 }
 
+// Upscale only makes a picture larger. It is never proposed by a check.
+const Upscale = "upscale"
+
 // Empty reports whether there is nothing to do yet.
 func (p Proposal) Empty() bool {
 	switch p.Kind {
