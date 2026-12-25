@@ -324,6 +324,17 @@ func (c *Client) Generate(ctx context.Context, r backend.ImageRequest, progress 
 	done := make(chan reply, 1)
 	go func() {
 		img, err := c.post(post, path, body, key)
+		if errors.Is(err, errNoPicture) && ctx.Err() == nil { // a cancel looks the same
+			prompt, lost := plain(r.Prompt)
+			negative, _ := plain(r.Negative)
+			switch {
+			case lost != "":
+				err = fmt.Errorf("koboldcpp could not make this picture, probably because the image model cannot read these letters: %s. Write the prompt in English, or press Improve my prompt", lost)
+			case prompt != r.Prompt || negative != r.Negative:
+				body["prompt"], body["negative_prompt"] = prompt, negative
+				img, err = c.post(post, path, body, key)
+			}
+		}
 		done <- reply{img, err}
 	}()
 
@@ -404,13 +415,14 @@ type genReply struct {
 	} `json:"detail"`
 }
 
+var errNoPicture = errors.New("koboldcpp could not make this picture. Its own window usually says why. Running out of video memory is the most common reason")
+
 func (g genReply) decode() ([]byte, error) {
 	if len(g.Images) == 0 || g.Images[0] == "" {
-		msg := "koboldcpp could not make this picture. Its own window usually says why. Running out of video memory is the most common reason"
 		if g.Detail.Msg != "" && g.Detail.Msg != "Image generation failed." {
-			msg = "koboldcpp said: " + g.Detail.Msg
+			return nil, errors.New("koboldcpp said: " + g.Detail.Msg)
 		}
-		return nil, errors.New(msg)
+		return nil, errNoPicture
 	}
 	s := g.Images[0]
 	if i := strings.Index(s, "base64,"); i >= 0 {
