@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,9 @@ type Options struct {
 	CleanChecks               bool // vision model never finds a problem
 	FailImages                bool
 	StepTime                  time.Duration
+	Configs                   map[string]string // admin mode: setups and their image models
+	AdminPassword             string
+	LoadTime                  time.Duration
 	DropConnection            int // drop this many image requests mid-way, but finish the work
 }
 
@@ -41,6 +45,7 @@ type Server struct {
 	Images []map[string]any
 	Chats  []map[string]any
 	fixed  int
+	down   bool // restarting
 }
 
 func New(o Options) *Server {
@@ -68,6 +73,16 @@ func (s *Server) Requests() (images, chats []map[string]any) {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	o := s.opt()
+	s.mu.Lock()
+	down := s.down
+	s.mu.Unlock()
+	if hj, ok := w.(http.Hijacker); ok && down {
+		if c, _, err := hj.Hijack(); err == nil {
+			c.Close()
+		}
+		return
+	}
+	admin := o.Configs != nil && (o.AdminPassword == "" || r.Header.Get("Authorization") == "Bearer "+o.AdminPassword)
 	secure := func() bool {
 		if o.Password != "" && r.Header.Get("Authorization") != "Bearer "+o.Password {
 			send(w, 401, map[string]any{"detail": map[string]any{"msg": "Authentication key is missing or invalid."}})
@@ -82,7 +97,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	str := func(k string) string { v, _ := body[k].(string); return v }
 	switch r.URL.Path {
 	case "/api/extra/version":
-		send(w, 200, map[string]any{"result": "KoboldCpp", "version": "1.127.1", "protected": o.Password != "", "llm": !o.NoText, "txt2img": !o.NoImage, "vision": !o.NoVision && !o.NoText})
+		send(w, 200, map[string]any{"result": "KoboldCpp", "version": "1.127.1", "protected": o.Password != "", "llm": !o.NoText, "txt2img": !o.NoImage, "vision": !o.NoVision && !o.NoText, "admin": adminType(o)})
 	case "/v1/models":
 		id := "koboldcpp/Qwen3-VL-8B"
 		if o.NoText {
@@ -98,6 +113,31 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"name": "DPM++ 2M", "aliases": []string{"dpm++2m", "dpmpp_2m"}}})
 	case "/sdapi/v1/schedulers":
 		send(w, 200, []any{map[string]any{"name": "discrete"}, map[string]any{"name": "karras"}, map[string]any{"name": "sgm_uniform"}})
+	case "/api/admin/list_options": // a wrong password is answered like this too
+		list := []string{}
+		if admin {
+			for name := range o.Configs {
+				list = append(list, name)
+			}
+			slices.Sort(list)
+			list = append(list, "text-only.gguf", "initial_model", "unload_model")
+		}
+		send(w, 200, list)
+	case "/api/admin/reload_config":
+		model, ok := o.Configs[str("filename")]
+		send(w, 200, map[string]any{"success": admin && ok})
+		if admin && ok {
+			go func() {
+				time.Sleep(o.LoadTime / 2) // still answers for a moment
+				s.mu.Lock()
+				s.down = true
+				s.mu.Unlock()
+				time.Sleep(o.LoadTime)
+				s.mu.Lock()
+				s.down, s.Opt.Model = false, model
+				s.mu.Unlock()
+			}()
+		}
 	case "/sdapi/v1/loras":
 		send(w, 200, []any{map[string]any{"name": "watercolour", "path": "/loras/watercolour.safetensors"}, map[string]any{"name": "film_grain", "path": "/loras/film_grain.safetensors"}})
 	case "/sdapi/v1/progress":
@@ -149,6 +189,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func adminType(o Options) int {
+	switch {
+	case o.Configs == nil:
+		return 0
+	case o.AdminPassword == "":
+		return 1
+	}
+	return 2
 }
 
 func num(v any) int { f, _ := v.(float64); return int(f) }

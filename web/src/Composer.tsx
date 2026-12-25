@@ -261,10 +261,11 @@ function Loras({ offered, chosen, onChange }: { offered: string[]; chosen: Lora[
         {chosen.map((l) => {
           const there = offered.includes(l.name)
           return (
-            <div className="lora" key={l.name}>
+            <div className="lora" key={l.name + l.strength}>
               <span title={l.name}>{l.name}{!there && <small> not in koboldcpp, so not used</small>}</span>
               <input type="number" step={0.1} min={-2} max={2} aria-label={`Strength of ${l.name}`} defaultValue={l.strength} disabled={!there}
-                onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) set(l.name, Math.max(-2, Math.min(2, v))) }} />
+                onBlur={(e) => { const v = parseFloat(e.target.value); set(l.name, isNaN(v) ? 1 : Math.max(-2, Math.min(2, v))) }}
+                onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
               <button className="quiet" aria-label={`Remove ${l.name}`} onClick={() => onChange(chosen.filter((x) => x !== l))}>Remove</button>
             </div>
           )

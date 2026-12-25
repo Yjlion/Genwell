@@ -82,6 +82,8 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <Row ok={c.vision} name="Vision" value={c.vision ? 'Can look at pictures' : ''} help={horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
         </ul>
       )}
+      {online && !horde && (c.admin ? <Switch onDone={onClose} />
+        : <small>To change models from here, turn on admin mode in koboldcpp and choose a folder with your saved settings files (.kcpps).</small>)}
       {online && horde && c.models && (
         <label className="field">
           <span>Image model on AI Horde</span>
@@ -99,6 +101,52 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
       <small>From the next start. Its address is {location.origin}, which works in any browser that has opened Genwell before, while it is running.</small>
       <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
     </Dialog>
+  )
+}
+
+/** Lets koboldcpp restart with another of its saved settings files. */
+function Switch({ onDone }: { onDone: () => void }) {
+  const [list, setList] = useState<string[] | null>(null)
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [ask, setAsk] = useState(false)
+  const [error, setError] = useState('')
+
+  async function show(tried: boolean) {
+    setError('')
+    try {
+      setList((await post<{ configs: string[] }>('configs', { password })).configs)
+      setAsk(false)
+    } catch (e) {
+      const m = (e as Error).message
+      if (m === 'admin-password') { setAsk(true); if (tried) setError('That admin password was not accepted.') }
+      else setError(m.charAt(0).toUpperCase() + m.slice(1) + '.')
+    }
+  }
+  useEffect(() => { show(false) }, [])
+  const load = async () => { if (await attempt(() => post('switch', { name }))) onDone() }
+
+  return (
+    <section className="field">
+      {ask && (
+        <form className="field" onSubmit={(e) => { e.preventDefault(); show(true) }}>
+          <label htmlFor="admin">Admin password, to change models</label>
+          <div className="row"><input id="admin" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} /><button disabled={!password}>Show</button></div>
+        </form>
+      )}
+      {list && <>
+        <label htmlFor="setup">Change models</label>
+        <div className="row">
+          <select id="setup" value={name} onChange={(e) => setName(e.target.value)}>
+            <option value="" disabled>Choose saved settings…</option>
+            {list.map((n) => <option key={n} value={n}>{n === 'initial_model' ? 'What koboldcpp was started with' : n.replace(/\.kcpp[st]$/i, '')}</option>)}
+          </select>
+          <button disabled={!name} onClick={load}>Load</button>
+        </div>
+        <small>{list.some((n) => n !== 'initial_model') ? 'koboldcpp restarts with these, for everyone who uses it.' : 'koboldcpp’s admin folder has no saved settings files (.kcpps) yet.'}</small>
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
   )
 }
 

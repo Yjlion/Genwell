@@ -24,17 +24,18 @@ const hordeURL = "https://lite.koboldai.net/"
 
 // Prefs is what is remembered between runs (settings.json).
 type Prefs struct {
-	URL        string            `json:"url"`
-	Password   string            `json:"password,omitempty"` // only if Remember
-	Remember   bool              `json:"remember"`
-	Recent     []string          `json:"recent"`
-	HordeOK    bool              `json:"hordeOK"` // privacy notice accepted
-	HordeModel string            `json:"hordeModel,omitempty"`
-	AutoCheck  bool              `json:"autoCheck"`
-	AutoFix    bool              `json:"autoFix"`
-	OpenTab    bool              `json:"openTab,omitempty"`   // a browser tab instead of a window
-	RightAway  bool              `json:"rightAway,omitempty"` // generate a plan without showing it first
-	Models     map[string]Choice `json:"models"`
+	URL           string            `json:"url"`
+	Password      string            `json:"password,omitempty"`      // only if Remember
+	AdminPassword string            `json:"adminPassword,omitempty"` // only if Remember
+	Remember      bool              `json:"remember"`
+	Recent        []string          `json:"recent"`
+	HordeOK       bool              `json:"hordeOK"` // privacy notice accepted
+	HordeModel    string            `json:"hordeModel,omitempty"`
+	AutoCheck     bool              `json:"autoCheck"`
+	AutoFix       bool              `json:"autoFix"`
+	OpenTab       bool              `json:"openTab,omitempty"`   // a browser tab instead of a window
+	RightAway     bool              `json:"rightAway,omitempty"` // generate a plan without showing it first
+	Models        map[string]Choice `json:"models"`
 }
 
 // Choice is what a person decided about one image model.
@@ -46,7 +47,7 @@ type Choice struct {
 
 // Conn is the state of the connection, as shown in the window.
 type Conn struct {
-	Status    string           `json:"status"` // connecting, online, offline, password, error
+	Status    string           `json:"status"` // connecting, loading, online, offline, password, error
 	URL       string           `json:"url"`
 	Error     string           `json:"error,omitempty"`
 	Caps      backend.Caps     `json:"caps"`
@@ -67,20 +68,22 @@ type App struct {
 	DataNote string
 	Lib      *library.Library
 
-	mu       sync.Mutex
-	prefs    Prefs
-	password string
-	draft    json.RawMessage // the unfinished form, in the window's own format
-	b        backend.Backend
-	conn     Conn
-	jobs     []*job
-	seq      int64
-	wake     chan struct{}
-	gate     gate
-	subs     map[chan []byte]bool
-	ctx      context.Context
-	stop     context.CancelFunc
-	wg       sync.WaitGroup
+	mu            sync.Mutex
+	prefs         Prefs
+	password      string
+	adminPassword string
+	loading       loading
+	draft         json.RawMessage // the unfinished form, in the window's own format
+	b             backend.Backend
+	conn          Conn
+	jobs          []*job
+	seq           int64
+	wake          chan struct{}
+	gate          gate
+	subs          map[chan []byte]bool
+	ctx           context.Context
+	stop          context.CancelFunc
+	wg            sync.WaitGroup
 
 	// NewHorde can be replaced in tests.
 	NewHorde func(key, model string) *horde.Client
@@ -106,7 +109,7 @@ func New(dataDir, version string) (*App, error) {
 	if a.prefs.Models == nil {
 		a.prefs.Models = map[string]Choice{}
 	}
-	a.password = a.prefs.Password
+	a.password, a.adminPassword = a.prefs.Password, a.prefs.AdminPassword
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
 }
@@ -205,6 +208,9 @@ func (a *App) setConn(b backend.Backend, caps backend.Caps, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.b != b {
+		return
+	}
+	if a.conn.Status == "loading" && a.loading.wait(a.conn.Caps, caps, err) {
 		return
 	}
 	before, _ := json.Marshal(a.conn)
@@ -337,6 +343,7 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if url != a.conn.URL {
+		a.adminPassword, a.prefs.AdminPassword = "", "" // it belongs to the other server
 		a.cancelLocked(func(*job) bool { return true })
 	}
 	a.b = b
@@ -348,6 +355,7 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 	if r.Remember {
 		a.prefs.Password = a.password
 	}
+	a.keepAdminPassword()
 	recent := []string{url}
 	for _, u := range a.prefs.Recent {
 		if u != url && len(recent) < 6 {

@@ -77,7 +77,8 @@ export function App() {
       <main className="stage">
         {!live && <p className="note bad">Genwell has stopped. Start the program again to continue.</p>}
         {s.dataNote && <p className="note">{s.dataNote}</p>}
-        {!online && conn.status !== 'connecting' && (
+        {conn.status === 'loading' && <p className="note">koboldcpp is loading the other models. This can take a few minutes.</p>}
+        {!online && conn.status !== 'connecting' && conn.status !== 'loading' && (
           <div className="note">
             <span>
               {conn.status === 'password' ? 'This koboldcpp server needs a password.'
@@ -116,7 +117,7 @@ function Toast({ text, bad }: { text: string; bad: boolean }) {
 }
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
-const statusText = (st: string) => ({ connecting: 'Connecting…', offline: 'Not connected', password: 'Password needed', error: 'Not connected' })[st] ?? st
+const statusText = (st: string) => ({ connecting: 'Connecting…', loading: 'Loading models…', offline: 'Not connected', password: 'Password needed', error: 'Not connected' })[st] ?? st
 
 function AskKind({ s }: { s: NonNullable<ReturnType<typeof useApp>> }) {
   const [family, setFamily] = useState('other')

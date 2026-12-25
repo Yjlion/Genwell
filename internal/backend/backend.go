@@ -31,6 +31,7 @@ type Caps struct {
 	Image      bool      `json:"image"`
 	Text       bool      `json:"text"`
 	Vision     bool      `json:"vision"`
+	Admin      int       `json:"admin"` // models can be switched: 0 = no, 1 = yes, 2 = with the admin password
 	ImageModel string    `json:"imageModel"`
 	ModelPath  string    `json:"-"`
 	TextModel  string    `json:"textModel"`

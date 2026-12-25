@@ -278,6 +278,19 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 			return nil, err
 		}
 		return nil, a.SaveDraft(v)
+	case "configs":
+		v, err := read[struct{ Password string }](r)
+		if err != nil {
+			return nil, err
+		}
+		list, err := a.Configs(r.Context(), v.Password)
+		return map[string]any{"configs": list}, err
+	case "switch":
+		v, err := read[struct{ Name string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.SwitchTo(r.Context(), v.Name)
 	case "options":
 		v, err := read[app.Options](r)
 		if err != nil {

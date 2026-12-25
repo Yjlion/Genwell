@@ -326,6 +326,23 @@ test('choose LoRAs', async ({ rig }) => {
   expect(images[1].prompt).toContain('<lora:watercolour:0.7> <lora:film_grain:1>')
 })
 
+test('change models', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ Configs: { 'flux.kcpps': 'flux1-dev-Q8' }, AdminPassword: 'boss', LoadTime: 1.5e9 })
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Admin password').fill('no')
+  await page.getByRole('button', { name: 'Show', exact: true }).click()
+  await expect(page.getByText('was not accepted')).toBeVisible()
+  await page.getByLabel('Admin password').fill('boss')
+  await page.getByRole('button', { name: 'Show', exact: true }).click()
+  await page.getByLabel('Change models').selectOption({ label: 'flux' })
+  await shot('extra/models')
+  await page.getByRole('button', { name: 'Load', exact: true }).click()
+  await expect(page.getByTitle('Connection')).toContainText('Loading models')
+  await expect(page.getByTitle('Connection')).toContainText('flux1-dev-Q8', { timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Flux dev settings' })).toBeVisible()
+})
+
 test('plan variations', async ({ rig }) => {
   const { page } = rig
   await page.getByRole('tab', { name: 'Variations' }).click()

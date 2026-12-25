@@ -58,7 +58,7 @@ details[open] > summary { margin-bottom: 8px; }
 .pill { display: flex; gap: 8px; align-items: center; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
 .dot.online { background: var(--good); }
-.dot.connecting { background: var(--soft); }
+.dot.connecting, .dot.loading { background: var(--soft); }
 
 .composer { background: var(--panel); border-right: 1px solid var(--line); padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
 .composer > * { flex: none; }
