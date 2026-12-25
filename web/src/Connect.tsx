@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { post, say } from './api'
+import { attempt, post, say } from './api'
 import type { Conn, State } from './types'
 
 export const modelName = (c: Conn) => c.caps.imageModel || (c.caps.image ? 'Image model' : 'No image model')
@@ -69,7 +69,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
         {consent ? (
           <div className="consent">
             <h3>This uses other people's computers</h3>
-            <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, and pictures you check or fix, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
+            <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, and any pictures you check, fix or change, including your own photos, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
             <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>Use AI Horde</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
           </div>
         ) : <div className="row"><button className="primary" disabled={busy || !url.trim()}>{busy ? 'Connecting…' : 'Connect'}</button></div>}
@@ -82,6 +82,8 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <Row ok={c.vision} name="Vision" value={c.vision ? 'Can look at pictures' : ''} help={horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
         </ul>
       )}
+      {online && !horde && (c.admin ? <Switch onDone={onClose} />
+        : <small>To change models from here, turn on admin mode in koboldcpp and choose a folder with your saved settings files (.kcpps).</small>)}
       {online && horde && c.models && (
         <label className="field">
           <span>Image model on AI Horde</span>
@@ -89,8 +91,62 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <small>The models most volunteers offer come first.</small>
         </label>
       )}
+      <label className="field">
+        <span>Open Genwell in</span>
+        <select value={prefs.openTab ? 'tab' : 'window'} onChange={(e) => attempt(() => post('options', { openTab: e.target.value === 'tab' }))}>
+          <option value="window">Its own window</option>
+          <option value="tab">A browser tab</option>
+        </select>
+      </label>
+      <small>From the next start. Its address is {location.origin}, which works while it is running, in any browser Genwell has opened before.</small>
       <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
     </Dialog>
+  )
+}
+
+/** Lets koboldcpp restart with another of its saved settings files. */
+function Switch({ onDone }: { onDone: () => void }) {
+  const [list, setList] = useState<string[] | null>(null)
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [ask, setAsk] = useState(false)
+  const [error, setError] = useState('')
+
+  async function show(tried: boolean) {
+    setError('')
+    try {
+      setList((await post<{ configs: string[] }>('configs', { password })).configs)
+      setAsk(false)
+    } catch (e) {
+      const m = (e as Error).message
+      if (m === 'admin-password') { setAsk(true); if (tried) setError('That admin password was not accepted.') }
+      else setError(m.charAt(0).toUpperCase() + m.slice(1) + '.')
+    }
+  }
+  useEffect(() => { show(false) }, [])
+  const load = async () => { if (await attempt(() => post('switch', { name }))) onDone() }
+
+  return (
+    <section className="field">
+      {ask && (
+        <form className="field" onSubmit={(e) => { e.preventDefault(); show(true) }}>
+          <label htmlFor="admin">Admin password, to change models</label>
+          <div className="row"><input id="admin" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} /><button disabled={!password}>Show</button></div>
+        </form>
+      )}
+      {list && <>
+        <label htmlFor="setup">Change models</label>
+        <div className="row">
+          <select id="setup" value={name} onChange={(e) => setName(e.target.value)}>
+            <option value="" disabled>Choose saved settings…</option>
+            {list.map((n) => <option key={n} value={n}>{n === 'initial_model' ? 'What koboldcpp was started with' : n.replace(/\.kcpp[st]$/i, '')}</option>)}
+          </select>
+          <button disabled={!name} onClick={load}>Load</button>
+        </div>
+        <small>{list.some((n) => n !== 'initial_model') ? 'koboldcpp restarts with these, for everyone who uses it.' : 'koboldcpp’s admin folder has no saved settings files (.kcpps) yet.'}</small>
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
   )
 }
 

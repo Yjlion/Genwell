@@ -166,3 +166,11 @@ func TestProfilesAreSane(t *testing.T) {
 		t.Errorf("sent unlisted sampler: %+v", s)
 	}
 }
+
+func TestSideIsLimited(t *testing.T) {
+	for want, side := range map[int]int{256: 0, 2048: 100000, 768: 768} {
+		if got := Side(Get("sdxl", false, 0), Override{Side: &side}); got != want {
+			t.Errorf("%d became %d", side, got)
+		}
+	}
+}

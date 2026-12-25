@@ -147,6 +147,7 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 		LLM       *bool  `json:"llm"`
 		Txt2img   bool   `json:"txt2img"`
 		Vision    bool   `json:"vision"`
+		Admin     int    `json:"admin"`
 	}
 	if err := c.do(ctx, "GET", "/api/extra/version", nil, &v); err != nil {
 		var se *statusError
@@ -169,7 +170,7 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			return backend.Caps{}, err
 		}
 	}
-	caps := backend.Caps{Kind: "kobold", Version: v.Version, Image: v.Txt2img, Text: v.LLM == nil || *v.LLM, Vision: v.Vision}
+	caps := backend.Caps{Kind: "kobold", Version: v.Version, Image: v.Txt2img, Text: v.LLM == nil || *v.LLM, Vision: v.Vision, Admin: v.Admin}
 
 	if caps.Text {
 		var ms struct {
@@ -201,8 +202,72 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 		for _, s := range sch {
 			caps.Schedulers = append(caps.Schedulers, s.Name)
 		}
+		var ups []struct {
+			Name string `json:"name"`
+		}
+		caps.Upscaler = c.do(ctx, "GET", "/sdapi/v1/upscalers", nil, &ups) == nil && len(ups) > 0
+		var loras []struct {
+			Name string `json:"name"`
+		}
+		_ = c.do(ctx, "GET", "/sdapi/v1/loras", nil, &loras) // older versions have none
+		for _, l := range loras {
+			if l.Name != "" && !strings.ContainsAny(l.Name, ":>") { // would break the tag
+				caps.Loras = append(caps.Loras, l.Name)
+			}
+		}
 	}
 	return caps, nil
+}
+
+// ErrAdminPassword means the admin password is missing or wrong.
+var ErrAdminPassword = errors.New("admin-password")
+
+func (c *Client) admin(password string) *Client {
+	a := *c
+	a.Password = password
+	return &a
+}
+
+// Configs lists the saved setups that koboldcpp can switch to.
+func (c *Client) Configs(ctx context.Context, password string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var all []string
+	if err := c.admin(password).do(ctx, "GET", "/api/admin/list_options", nil, &all); err != nil {
+		return nil, err
+	}
+	// It always offers a few entries of its own, unless the password is wrong.
+	if len(all) == 0 {
+		return nil, ErrAdminPassword
+	}
+	out := []string{}
+	for _, f := range all {
+		// A bare .gguf would leave koboldcpp without an image model.
+		if l := strings.ToLower(f); strings.HasSuffix(l, ".kcpps") || strings.HasSuffix(l, ".kcppt") || f == InitialModel {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// InitialModel is koboldcpp's name for what it was started with.
+const InitialModel = "initial_model"
+
+// LoadConfig makes koboldcpp restart with another setup. It returns before
+// that has happened.
+func (c *Client) LoadConfig(ctx context.Context, password, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var r struct {
+		Success bool `json:"success"`
+	}
+	if err := c.admin(password).do(ctx, "POST", "/api/admin/reload_config", map[string]any{"filename": name}, &r); err != nil {
+		return err
+	}
+	if !r.Success {
+		return errors.New("koboldcpp refused to load this setup")
+	}
+	return nil
 }
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
@@ -303,6 +368,32 @@ func (c *Client) interrupt(key string, finished <-chan struct{}) {
 			return
 		case <-time.After(500 * time.Millisecond):
 		}
+	}
+}
+
+// Upscale enlarges a picture with koboldcpp's upscaler. It cannot be
+// interrupted, and reports no progress.
+func (c *Client) Upscale(ctx context.Context, picture []byte, times int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	for try := 0; ; try++ {
+		var out struct {
+			Image string `json:"image"`
+		}
+		err := c.do(ctx, "POST", "/sdapi/v1/upscale", map[string]any{"image": b64(picture), "upscaling_resize": times}, &out)
+		var se *statusError
+		if errors.As(err, &se) && se.code == 503 && try < 60 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+				continue
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return genReply{Images: []string{out.Image}}.decode()
 	}
 }
 

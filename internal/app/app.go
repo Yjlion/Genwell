@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,15 +24,18 @@ const hordeURL = "https://lite.koboldai.net/"
 
 // Prefs is what is remembered between runs (settings.json).
 type Prefs struct {
-	URL        string            `json:"url"`
-	Password   string            `json:"password,omitempty"` // only if Remember
-	Remember   bool              `json:"remember"`
-	Recent     []string          `json:"recent"`
-	HordeOK    bool              `json:"hordeOK"` // privacy notice accepted
-	HordeModel string            `json:"hordeModel,omitempty"`
-	AutoCheck  bool              `json:"autoCheck"`
-	AutoFix    bool              `json:"autoFix"`
-	Models     map[string]Choice `json:"models"`
+	URL           string            `json:"url"`
+	Password      string            `json:"password,omitempty"`      // only if Remember
+	AdminPassword string            `json:"adminPassword,omitempty"` // only if Remember
+	Remember      bool              `json:"remember"`
+	Recent        []string          `json:"recent"`
+	HordeOK       bool              `json:"hordeOK"` // privacy notice accepted
+	HordeModel    string            `json:"hordeModel,omitempty"`
+	AutoCheck     bool              `json:"autoCheck"`
+	AutoFix       bool              `json:"autoFix"`
+	OpenTab       bool              `json:"openTab,omitempty"`   // a browser tab instead of a window
+	RightAway     bool              `json:"rightAway,omitempty"` // generate a plan without showing it first
+	Models        map[string]Choice `json:"models"`
 }
 
 // Choice is what a person decided about one image model.
@@ -43,7 +47,7 @@ type Choice struct {
 
 // Conn is the state of the connection, as shown in the window.
 type Conn struct {
-	Status    string           `json:"status"` // connecting, online, offline, password, error
+	Status    string           `json:"status"` // connecting, loading, online, offline, password, error
 	URL       string           `json:"url"`
 	Error     string           `json:"error,omitempty"`
 	Caps      backend.Caps     `json:"caps"`
@@ -64,19 +68,22 @@ type App struct {
 	DataNote string
 	Lib      *library.Library
 
-	mu       sync.Mutex
-	prefs    Prefs
-	password string
-	b        backend.Backend
-	conn     Conn
-	jobs     []*job
-	seq      int64
-	wake     chan struct{}
-	gate     gate
-	subs     map[chan []byte]bool
-	ctx      context.Context
-	stop     context.CancelFunc
-	wg       sync.WaitGroup
+	mu            sync.Mutex
+	prefs         Prefs
+	password      string
+	adminPassword string
+	loading       loading
+	draft         json.RawMessage // the unfinished form, in the window's own format
+	b             backend.Backend
+	conn          Conn
+	jobs          []*job
+	seq           int64
+	wake          chan struct{}
+	gate          gate
+	subs          map[chan []byte]bool
+	ctx           context.Context
+	stop          context.CancelFunc
+	wg            sync.WaitGroup
 
 	// NewHorde can be replaced in tests.
 	NewHorde func(key, model string) *horde.Client
@@ -94,21 +101,38 @@ func New(dataDir, version string) (*App, error) {
 		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
 	if b, err := os.ReadFile(a.prefsFile()); err == nil {
 		_ = json.Unmarshal(b, &a.prefs)
+		_ = os.Chmod(a.prefsFile(), 0o600) // older versions let others read it
+	}
+	if b, err := os.ReadFile(a.draftFile()); err == nil && json.Valid(b) {
+		a.draft = b
 	}
 	if a.prefs.Models == nil {
 		a.prefs.Models = map[string]Choice{}
 	}
-	a.password = a.prefs.Password
+	a.password, a.adminPassword = a.prefs.Password, a.prefs.AdminPassword
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
 }
 
 func (a *App) prefsFile() string { return filepath.Join(a.DataDir, "settings.json") }
 
+func (a *App) draftFile() string { return filepath.Join(a.DataDir, "draft.json") }
+
+// SaveDraft keeps what is in the form for the next start.
+func (a *App) SaveDraft(d json.RawMessage) error {
+	if len(d) > 1<<20 {
+		return errors.New("that is too much text to keep")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.draft = d
+	return library.WriteFile(a.draftFile(), d, 0o600)
+}
+
 // savePrefs must be called with a.mu held.
 func (a *App) savePrefs() {
 	b, _ := json.MarshalIndent(a.prefs, "", "  ")
-	_ = library.WriteFile(a.prefsFile(), b)
+	_ = library.WriteFile(a.prefsFile(), b, 0o600) // it may hold a password
 }
 
 // Start connects to the last server and begins working through the queue.
@@ -184,6 +208,9 @@ func (a *App) setConn(b backend.Backend, caps backend.Caps, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.b != b {
+		return
+	}
+	if a.conn.Status == "loading" && a.loading.wait(a.conn.Caps, caps, err) {
 		return
 	}
 	before, _ := json.Marshal(a.conn)
@@ -316,6 +343,7 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if url != a.conn.URL {
+		a.adminPassword, a.prefs.AdminPassword = "", "" // it belongs to the other server
 		a.cancelLocked(func(*job) bool { return true })
 	}
 	a.b = b
@@ -327,6 +355,7 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 	if r.Remember {
 		a.prefs.Password = a.password
 	}
+	a.keepAdminPassword()
 	recent := []string{url}
 	for _, u := range a.prefs.Recent {
 		if u != url && len(recent) < 6 {
@@ -360,6 +389,34 @@ func (a *App) SetAuto(check, fix bool) {
 	a.emit("prefs", a.publicPrefs())
 }
 
+// Options are switches that only change how Genwell itself behaves. Nil means
+// unchanged.
+type Options struct {
+	OpenTab   *bool `json:"openTab"`
+	RightAway *bool `json:"rightAway"`
+}
+
+// SetOptions stores them.
+func (a *App) SetOptions(o Options) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if o.OpenTab != nil {
+		a.prefs.OpenTab = *o.OpenTab
+	}
+	if o.RightAway != nil {
+		a.prefs.RightAway = *o.RightAway
+	}
+	a.savePrefs()
+	a.emit("prefs", a.publicPrefs())
+}
+
+// OpensTab reports whether the person prefers a browser tab.
+func (a *App) OpensTab() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prefs.OpenTab
+}
+
 type publicPrefs struct {
 	Recent      []string `json:"recent"`
 	Remember    bool     `json:"remember"`
@@ -367,10 +424,12 @@ type publicPrefs struct {
 	HordeOK     bool     `json:"hordeOK"`
 	AutoCheck   bool     `json:"autoCheck"`
 	AutoFix     bool     `json:"autoFix"`
+	OpenTab     bool     `json:"openTab"`
+	RightAway   bool     `json:"rightAway"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix}
+	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway}
 }
 
 // Subscribe returns a stream of events, starting with the full state.
@@ -384,7 +443,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	}
 	ch <- event("state", map[string]any{
 		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
-		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(),
+		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(), "draft": a.draft,
 	})
 	a.subs[ch] = true
 	return ch, func() {
@@ -415,14 +474,39 @@ func (a *App) emit(kind string, data any) {
 	}
 }
 
-// Delete removes pictures for good.
-func (a *App) Delete(id string) error {
-	err := a.Lib.Delete(id)
+// Delete removes pictures for good. The window hears of all of them at once,
+// because it would be dropped if it fell too many events behind.
+func (a *App) Delete(ids []string) error {
+	gone, failed := map[string]bool{}, 0
+	for _, id := range ids {
+		if a.Lib.Delete(id) != nil {
+			failed++
+		}
+		gone[id] = true
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.cancelLocked(func(j *job) bool { return j.ImageID == id })
-	a.emit("image-deleted", id)
-	return err
+	a.cancelLocked(func(j *job) bool { return gone[j.ImageID] })
+	a.emit("images-deleted", ids)
+	if failed > 0 {
+		return fmt.Errorf("%d of the picture files could not be deleted. Another program may be using them", failed)
+	}
+	return nil
+}
+
+// Favourite marks pictures, or removes the mark.
+func (a *App) Favourite(ids []string, on bool) {
+	changed := []library.Image{}
+	// Held throughout, so a check finishing now cannot be announced before an
+	// older copy of the same picture.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, id := range ids {
+		if im, ok := a.Lib.SetFavourite(id, on); ok {
+			changed = append(changed, im)
+		}
+	}
+	a.emit("images", changed)
 }
 
 // online returns the current server and its description, or a helpful error.

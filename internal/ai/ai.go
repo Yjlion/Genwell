@@ -106,6 +106,15 @@ func withLoras(prompt, loras string) string {
 	return prompt + " " + loras
 }
 
+// SameLoras gives a prompt the LoRAs of another, unless it names its own.
+func SameLoras(prompt, other string) string {
+	if loraRe.MatchString(prompt) {
+		return prompt
+	}
+	_, loras := splitLoras(other)
+	return withLoras(prompt, loras)
+}
+
 // Finish adds the quality tags a family expects, without repeating any.
 func Finish(prompt string, p models.Profile) string {
 	prompt = strings.TrimSpace(strings.Trim(strings.TrimSpace(prompt), ","))
@@ -281,16 +290,45 @@ const reviewSchema = `{"type":"object","properties":{"summary":{"type":"string"}
 	`"box":{"type":"object","properties":{"left":{"type":"integer"},"top":{"type":"integer"},"right":{"type":"integer"},"bottom":{"type":"integer"}},"required":["left","top","right","bottom"]},` +
 	`"edit":{"type":"string"},"redraw":{"type":"string"}},"required":["problem","kind","severity","confidence","local","box","edit","redraw"]}}},"required":["summary","issues"]}`
 
+// Describe writes the prompt that would make a picture like this one.
+func Describe(ctx context.Context, c Chatter, p models.Profile, image []byte) (string, error) {
+	var out struct {
+		Description string `json:"description"`
+	}
+	err := ask(ctx, c, backend.ChatRequest{
+		System: "You describe pictures as prompts for the image generation model " + p.Name + ". " + styleRules(p) +
+			` Describe only what you can see, including the medium, such as photo, drawing or painting. Put the prompt in "description".`,
+		User:      "Describe the attached picture.",
+		Image:     image,
+		Schema:    schema(`{"type":"object","properties":{"description":{"type":"string"}},"required":["description"]}`),
+		MaxTokens: 700, Temperature: 0.2,
+	}, &out, func() error {
+		if len(strings.TrimSpace(out.Description)) < 3 {
+			return errors.New("empty description")
+		}
+		return nil
+	})
+	return strings.TrimSpace(out.Description), err
+}
+
 // Check looks for differences between what was asked for and what came out.
+// With no request, as for a person's own photo, it only looks for flaws.
 func Check(ctx context.Context, c Chatter, image []byte, request, prompt string) (Review, error) {
 	request, _ = splitLoras(request)
 	prompt, _ = splitLoras(prompt)
+	list, user := `1. Is every subject and object the person asked for there, in the right number and colour, doing the right thing?
+`, "What the person asked for:\n"+request+"\n\n"
+	if request == "" {
+		list, user = "", "This is the person's own picture. Nothing particular was asked for.\n\n"
+	}
+	if prompt != "" {
+		user += "The full prompt that was used:\n" + prompt + "\n\n"
+	}
 	var out Review
 	err := ask(ctx, c, backend.ChatRequest{
 		System: `You inspect AI-generated pictures for mistakes. Look closely at the picture before answering and report only what you can actually see.
 Work through this list:
-1. Is every subject and object the person asked for there, in the right number and colour, doing the right thing?
-2. Hands, fingers, arms, legs, feet: right number and natural shape? Faces and eyes: symmetrical and undistorted?
+` + list + `2. Hands, fingers, arms, legs, feet: right number and natural shape? Faces and eyes: symmetrical and undistorted?
 3. Merged, floating or broken objects? Smears, noise or seams?
 4. Garbled writing, or a watermark or signature nobody asked for? If text was requested, is it spelled correctly?
 5. Is the main subject cut off?
@@ -301,7 +339,7 @@ For each mistake:
 "edit": one instruction to a retoucher, such as "Give the left hand five natural fingers".
 "redraw": what that area should show once it is right, such as "a relaxed left hand with five fingers".
 "summary": one short sentence about the picture overall.`,
-		User:   "What the person asked for:\n" + request + "\n\nThe full prompt that was used:\n" + prompt + "\n\nInspect the attached picture.",
+		User:   user + "Inspect the attached picture.",
 		Image:  image,
 		Schema: schema(reviewSchema), MaxTokens: 1200, Temperature: 0.1,
 	}, &out, func() error {

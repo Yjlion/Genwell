@@ -23,6 +23,7 @@ const (
 	Edit     = "edit"     // tell an editing model what to change
 	Area     = "area"     // redo one part of the picture
 	Reprompt = "reprompt" // better prompt, same seed
+	Redraw   = "redraw"   // go over the whole picture, for ones not made from a prompt
 )
 
 // Proposal is a fix, ready to be shown and applied.
@@ -36,6 +37,22 @@ type Proposal struct {
 	Negative    string  `json:"negative,omitempty"`
 	Change      string  `json:"change,omitempty"` // what the rewrite changed
 	NewSeed     bool    `json:"newSeed,omitempty"`
+}
+
+// Upscale only makes a picture larger. It is never proposed by a check.
+const Upscale = "upscale"
+
+// Empty reports whether there is nothing to do yet.
+func (p Proposal) Empty() bool {
+	switch p.Kind {
+	case Edit:
+		return strings.TrimSpace(p.Instruction) == ""
+	case Area:
+		return p.Box == nil || !p.Box.Valid() || strings.TrimSpace(p.AreaPrompt) == ""
+	case Reprompt, Redraw:
+		return strings.TrimSpace(p.Prompt) == ""
+	}
+	return false
 }
 
 const maxLocal = 0.3 // larger areas are better served by a new picture
@@ -128,6 +145,15 @@ func Small(b []byte, side int) ([]byte, error) {
 	var out bytes.Buffer
 	err = jpeg.Encode(&out, img, &jpeg.Options{Quality: 90})
 	return out.Bytes(), err
+}
+
+// Fit resizes a picture to exactly w x h.
+func Fit(b []byte, w, h int) ([]byte, error) {
+	img, err := Decode(b)
+	if err != nil {
+		return nil, err
+	}
+	return PNG(resize(img, img.Rect, w, h))
 }
 
 func resize(src image.Image, from image.Rectangle, w, h int) *image.NRGBA {

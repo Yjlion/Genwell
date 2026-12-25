@@ -139,10 +139,6 @@ func Resolve(p Profile, o Override, caps backend.Caps, shape string) Settings {
 			break
 		}
 	}
-	side := p.Side
-	if o.Side != nil {
-		side = clamp(*o.Side, 256, 2048)
-	}
 	if o.Steps != nil {
 		s.Steps = clamp(*o.Steps, 1, 80) // koboldcpp stops at 80
 	}
@@ -161,8 +157,16 @@ func Resolve(p Profile, o Override, caps backend.Caps, shape string) Settings {
 	if s.Steps == 1 && (s.Scheduler == "karras" || s.Scheduler == "exponential") {
 		s.Scheduler = "" // koboldcpp returns an empty picture for these with one step
 	}
-	s.Width, s.Height = Size(side, shape)
+	s.Width, s.Height = Size(Side(p, o), shape)
 	return s
+}
+
+// Side is the side of a square picture, within what a server can take.
+func Side(p Profile, o Override) int {
+	if o.Side != nil {
+		return clamp(*o.Side, 256, 2048)
+	}
+	return p.Side
 }
 
 func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }

@@ -6,7 +6,7 @@ import type { Box, Picture, Proposal, State } from './types'
 
 type Tool = 'look' | 'compare' | 'paint'
 
-export function Viewer({ s, all, id, onOpen }: { s: State; all: Stack[]; id: string; onOpen: (id: string | null) => void }) {
+export function Viewer({ s, all, shown, id, onOpen, onReuse }: { s: State; all: Stack[]; shown: Stack[]; id: string; onOpen: (id: string | null) => void; onReuse: (p: Picture) => void }) {
   const at = all.findIndex((x) => x.versions.some((v) => v.id === id))
   const st = all[at]
   const pic = st?.versions.find((v) => v.id === id)
@@ -26,7 +26,8 @@ export function Viewer({ s, all, id, onOpen }: { s: State; all: Stack[]; id: str
   useEffect(() => { count.current = st?.versions.length ?? 0 }, [st?.key])
 
   const go = (d: number) => {
-    for (let i = at + d; i >= 0 && i < all.length; i += d) if (all[i].versions.length) return onOpen(all[i].versions.at(-1)!.id)
+    // Walks the full list, so that it still works if this picture no longer matches the filter.
+    for (let i = at + d; i >= 0 && i < all.length; i += d) if (all[i].versions.length && shown.includes(all[i])) return onOpen(all[i].versions.at(-1)!.id)
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -41,6 +42,8 @@ export function Viewer({ s, all, id, onOpen }: { s: State; all: Stack[]; id: str
   const parent = s.images.find((i) => i.id === pic.parent)
   const online = s.conn.status === 'online'
   const job = st.fixing
+  const longest = Math.max(pic.settings.width, pic.settings.height)
+  const upscale = (times: number) => attempt(() => post(`images/${pic.id}/upscale`, { times }))
 
   return (
     <Dialog title={pic.title} onClose={() => onOpen(null)}>
@@ -83,22 +86,29 @@ export function Viewer({ s, all, id, onOpen }: { s: State; all: Stack[]; id: str
           {tool !== 'paint' && <EditWords key={pic.id} s={s} pic={pic} />}
 
           <div className="row wrap">
-            <button disabled={!online} onClick={() => attempt(async () => { await post(`images/${pic.id}/more`, { count: 4 }); say('Four more are on their way') })}>More like this</button>
+            <button aria-pressed={!!pic.favourite} onClick={() => attempt(() => post('favourite', { ids: [pic.id], on: !pic.favourite }))}><span aria-hidden="true">{pic.favourite ? '★' : '☆'}</span> Favourite</button>
+            {pic.prompt && <>
+              <button disabled={!online} onClick={() => attempt(async () => { await post(`images/${pic.id}/more`, { count: 4 }); say('Four more are on their way') })}>More like this</button>
+              <button title="Put its idea, prompt, shape and seed back in the form" onClick={() => onReuse(pic)}>Use again</button>
+            </>}
+            {online && s.conn.caps.kind === 'kobold' && (s.conn.caps.upscaler
+              ? [2, 4].map((n) => <button key={n} disabled={!!job || longest * n > 4096} title={longest * n > 4096 ? 'The result would be larger than 4096 pixels' : ''} onClick={() => upscale(n)}>Upscale {n}×</button>)
+              : s.conn.caps.image && <button disabled={!!job || longest > 1365} title={longest > 1365 ? 'Too large for the image model. Load an upscaler in koboldcpp to go further.' : 'The image model redraws it, so small details may change. With an upscaler in koboldcpp, they stay the same.'} onClick={() => upscale(0)}>Upscale 1.5×</button>)}
             <button onClick={() => attempt(() => post(`images/${pic.id}/reveal`))}>Show file</button>
-            <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post(`images/${pic.id}/delete`))}>Delete</button>
+            <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post('delete', { ids: [pic.id] }))}>Delete</button>
           </div>
 
-          <details>
+          {pic.settings.steps > 0 && <details>
             <summary>How it was made</summary>
             <dl>
-              <dt>Prompt</dt><dd>{pic.prompt}</dd>
+              {pic.prompt && <><dt>Prompt</dt><dd>{pic.prompt}</dd></>}
               {pic.negative && <><dt>Kept out</dt><dd>{pic.negative}</dd></>}
               <dt>Model</dt><dd>{pic.model}</dd>
               <dt>Settings</dt><dd>{pic.settings.width} × {pic.settings.height}, {pic.settings.steps} steps, CFG {pic.settings.cfg}{pic.settings.guidance ? `, guidance ${pic.settings.guidance}` : ''}{pic.settings.sampler ? `, ${pic.settings.sampler}` : ''}</dd>
               <dt>Seed</dt><dd>{pic.seed}</dd>
             </dl>
-            <button className="quiet" onClick={() => navigator.clipboard.writeText(pic.prompt).then(() => say('Prompt copied'))}>Copy prompt</button>
-          </details>
+            {pic.prompt && <button className="quiet" onClick={() => navigator.clipboard.writeText(pic.prompt).then(() => say('Prompt copied'))}>Copy prompt</button>}
+          </details>}
         </div>
       </div>
     </Dialog>
@@ -136,7 +146,7 @@ function CheckPanel({ s, st, pic, onAdjust }: { s: State; st: Stack; pic: Pictur
   const c = pic.check
   const vision = s.conn.status === 'online' && s.conn.caps.vision
   const checking = st.checking?.imageId === pic.id
-  const action = { edit: 'Edits the picture', area: 'Redraws one area', reprompt: 'Makes a new picture' }
+  const action = { edit: 'Edits the picture', area: 'Redraws one area', reprompt: 'Makes a new picture', redraw: 'Redraws the picture' }
   return (
     <section className="check">
       <div className="row">
@@ -153,7 +163,7 @@ function CheckPanel({ s, st, pic, onAdjust }: { s: State; st: Stack; pic: Pictur
           <p className="hint">{p.why}{p.change ? ' ' + p.change : ''}</p>
           {p.kind === 'edit' && <textarea aria-label="Instruction" rows={3} value={p.instruction} onChange={(e) => setP({ ...p, instruction: e.target.value })} />}
           {p.kind === 'area' && <textarea aria-label="What the area should show" rows={2} value={p.areaPrompt} onChange={(e) => setP({ ...p, areaPrompt: e.target.value })} />}
-          {p.kind === 'reprompt' && !p.newSeed && <textarea aria-label="New prompt" rows={6} value={p.prompt} onChange={(e) => setP({ ...p, prompt: e.target.value })} />}
+          {(p.kind === 'redraw' || (p.kind === 'reprompt' && !p.newSeed)) && <textarea aria-label="New prompt" rows={6} value={p.prompt ?? ''} onChange={(e) => setP({ ...p, prompt: e.target.value })} />}
           <div className="row">
             <button className="primary" disabled={s.conn.status !== 'online' || !!st.fixing} onClick={() => attempt(() => post(`images/${pic.id}/fix`, p))}>Fix</button>
             {p.kind === 'area' && <button onClick={() => onAdjust(p)}>Adjust the area</button>}
@@ -172,7 +182,9 @@ function EditWords({ s, pic }: { s: State; pic: Picture }) {
     <form className="field" onSubmit={(e) => { e.preventDefault(); if (words.trim()) send() }}>
       <label htmlFor="words">Change something</label>
       <div className="row"><input id="words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Make it night" /><button disabled={!words.trim() || s.conn.status !== 'online'}>Change</button></div>
-      <small>{edits ? 'Edits this picture and keeps the rest.' : `${s.conn.profile.name} cannot edit pictures, so this makes a similar one with a changed prompt. To keep the rest exactly, paint an area instead.`}</small>
+      <small>{edits ? 'Edits this picture and keeps the rest.'
+        : pic.mode === 'import' ? 'Redraws your picture with this change, so details everywhere will shift. To keep the rest exactly, paint an area instead.'
+        : `${s.conn.profile.name} cannot edit pictures, so this makes a similar one with a changed prompt. To keep the rest exactly, paint an area instead.`}</small>
     </form>
   )
 }
@@ -206,7 +218,7 @@ function Paint({ pic, box, words, onWords, onDone, disabled }: { pic: Picture; b
     c.lineWidth = (size / 100) * Math.min(w, h)
     c.beginPath()
     c.moveTo(...(last.current ?? p))
-    c.lineTo(...p)
+    c.lineTo(p[0] + (last.current ? 0 : 0.1), p[1]) // a line without length would leave no dot
     c.stroke()
     last.current = p
     if (!erase) setMarked(true)

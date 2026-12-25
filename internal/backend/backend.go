@@ -31,12 +31,15 @@ type Caps struct {
 	Image      bool      `json:"image"`
 	Text       bool      `json:"text"`
 	Vision     bool      `json:"vision"`
+	Admin      int       `json:"admin"` // models can be switched: 0 = no, 1 = yes, 2 = with the admin password
 	ImageModel string    `json:"imageModel"`
 	ModelPath  string    `json:"-"`
 	TextModel  string    `json:"textModel"`
 	Models     []string  `json:"models,omitempty"` // image models to choose from (AI Horde)
+	Upscaler   bool      `json:"upscaler"`         // it has a model just for enlarging
 	Samplers   []Sampler `json:"samplers"`
 	Schedulers []string  `json:"schedulers"`
+	Loras      []string  `json:"loras,omitempty"` // names for <lora:name:strength>
 }
 
 // ImageRequest is one picture to make. Zero values mean "leave it to the server".

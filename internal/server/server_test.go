@@ -2,8 +2,12 @@ package server
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -63,5 +67,41 @@ func TestOnlyOurWindowGetsIn(t *testing.T) {
 	}
 	if c := do(ours, "GET", base+"/", map[string]string{"Host": "evil.example"}); c != 403 {
 		t.Error("rebinding:", c)
+	}
+}
+
+func TestPortAndTokenAreKept(t *testing.T) {
+	a, err := app.New(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "access.key")
+	first := &Server{App: a, Token: KeptToken(file)}
+	_, h, err := first.Listen(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	_, text, _ := net.SplitHostPort(first.Addr())
+	port, _ := strconv.Atoi(text)
+
+	second := &Server{App: a, Token: KeptToken(file)}
+	if second.Token != first.Token {
+		t.Error("a bookmark would stop working after a restart")
+	}
+	if _, _, err := second.Listen(port); err == nil {
+		t.Error("a port chosen by the person must not be swapped for another")
+	}
+	_, h2, err := second.ListenUsual(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Close()
+	if second.Addr() == first.Addr() {
+		t.Error("two programs on one port")
+	}
+	_ = os.WriteFile(file, []byte("short"), 0o600)
+	if tok := KeptToken(file); len(tok) != 48 || tok != KeptToken(file) {
+		t.Error("a damaged key should be replaced")
 	}
 }

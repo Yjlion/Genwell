@@ -10,15 +10,18 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/yjlion/genwell/internal/ai"
 	"github.com/yjlion/genwell/internal/backend"
 	"github.com/yjlion/genwell/internal/backend/horde"
 	"github.com/yjlion/genwell/internal/fakekobold"
 	"github.com/yjlion/genwell/internal/fix"
 	"github.com/yjlion/genwell/internal/library"
+	"github.com/yjlion/genwell/internal/models"
 )
 
 type rig struct {
@@ -235,6 +238,8 @@ func TestPaintedArea(t *testing.T) {
 	}
 	mask, _ := fix.PNG(m)
 	im := r.Lib.List()[0]
+	tiny := 10
+	r.SetModel(Choice{Override: models.Override{Side: &tiny}})
 	if err := r.Edit(im.ID, EditRequest{Words: "a lantern", Mask: mask, Alot: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +250,10 @@ func TestPaintedArea(t *testing.T) {
 	a, _ := fix.Decode(after)
 	if a.NRGBAAt(100, 100) != b.NRGBAAt(100, 100) || bytes.Equal(a.Pix, b.Pix) {
 		t.Error("only the painted area should change")
+	}
+	imgs, _ := r.fake.Requests()
+	if w := imgs[1]["width"].(float64); w != 256 {
+		t.Errorf("the area was drawn %v wide", w)
 	}
 }
 
@@ -284,6 +293,9 @@ func TestPassword(t *testing.T) {
 		b, _ := os.ReadFile(r.prefsFile())
 		if strings.Contains(string(b), `"pw"`) != remember {
 			t.Errorf("remember=%v but settings.json is %s", remember, b)
+		}
+		if st, err := os.Stat(r.prefsFile()); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
+			t.Errorf("others can read settings.json: %v %v", st.Mode(), err)
 		}
 	}
 	ch, leave := r.Subscribe()
@@ -347,4 +359,298 @@ func TestHorde(t *testing.T) {
 	r.wait("submission", func() (ok bool) { h.Look(func(h *fakekobold.Horde) { ok = len(h.Submitted) == 2 }); return })
 	r.Cancel("", "")
 	r.wait("withdrawal", func() (ok bool) { h.Look(func(h *fakekobold.Horde) { ok = h.Deleted }); return })
+}
+
+// lastCheck is the text of the latest request to the vision model.
+func (r *rig) lastCheck() string {
+	_, chats := r.fake.Requests()
+	for i := len(chats) - 1; i >= 0; i-- {
+		if b, _ := json.Marshal(chats[i]); strings.Contains(string(b), "data:image/jpeg") {
+			var c struct {
+				Messages []struct{ Content any }
+			}
+			_ = json.Unmarshal(b, &c)
+			return c.Messages[1].Content.([]any)[0].(map[string]any)["text"].(string)
+		}
+	}
+	return ""
+}
+
+func (r *rig) edit(words string) library.Image {
+	r.t.Helper()
+	n := len(r.Lib.List())
+	if err := r.Edit(r.Lib.List()[0].ID, EditRequest{Words: words}); err != nil {
+		r.t.Fatal(err)
+	}
+	r.wait("edit", func() bool { l := r.Lib.List(); return r.idle() && len(l) == n+1 && l[0].Check != nil })
+	return r.Lib.List()[0]
+}
+
+func TestChecksRememberEarlierChanges(t *testing.T) {
+	t.Parallel()
+	for model, drawnOn := range map[string]bool{"flux1-kontext-dev": true, "juggernautXL_v9": false} {
+		r := start(t, fakekobold.Options{Model: model, CleanChecks: true}, nil).connect()
+		r.generate(one("a red fox"))
+		r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+		r.edit("make it night")
+		im := r.edit("add a hat")
+		if (len(im.Changes) == 2) != drawnOn {
+			t.Errorf("%s: changes %q, request %q", model, im.Changes, im.Request)
+		}
+		text := r.lastCheck()
+		night, hat := strings.Index(text, "make it night"), strings.Index(text, "add a hat")
+		if night < 0 || hat < night || strings.Count(text, "add a hat") != 1 {
+			t.Errorf("%s: the check should name both changes in order, once: %q", model, text)
+		}
+		// An automatic or suggested fix keeps them too.
+		if err := r.Fix(im.ID, fix.Proposal{Kind: fix.Reprompt, Prompt: "a fox at night in a hat"}); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("fix", func() bool { l := r.Lib.List(); return r.idle() && len(l) == 4 && l[0].Check != nil })
+		if text := r.lastCheck(); !strings.Contains(text, "make it night") || !strings.Contains(text, "add a hat") {
+			t.Errorf("%s: a new prompt lost the changes: %q", model, text)
+		}
+	}
+}
+
+func TestChosenSeed(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{NoText: true}, nil).connect()
+	g := one("a fox")
+	g.Count, g.Seed = 3, maxSeed-1
+	r.generate(g)
+	g.Mode, g.Seed, g.Items = "sequence", 7, []Item{{Prompt: "a"}, {Prompt: "b"}}
+	r.generate(g)
+	r.wait("pictures", func() bool { return r.idle() && len(r.Lib.List()) == 5 })
+	imgs, _ := r.fake.Requests()
+	for i, want := range []float64{maxSeed - 1, maxSeed, 1, 7, 7} {
+		if imgs[i]["seed"] != want {
+			t.Errorf("picture %d has seed %v, not %v", i, imgs[i]["seed"], want)
+		}
+	}
+	g.Seed = maxSeed + 1
+	if _, err := r.Generate(g); err == nil {
+		t.Error("a seed that is too large should be refused")
+	}
+}
+
+func TestManyAtOnce(t *testing.T) {
+	t.Parallel()
+	a, err := New(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for range 300 {
+		im, err := a.Lib.Add(library.Image{Title: "x"}, []byte("png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, im.ID)
+	}
+	ch, leave := a.Subscribe()
+	defer leave()
+	<-ch
+	a.Favourite(ids, true)
+	if !a.Lib.List()[0].Favourite {
+		t.Error("not marked")
+	}
+	if err := a.Delete(ids); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"type":"images"`, `"type":"images-deleted"`} {
+		if msg, ok := <-ch; !ok || !strings.Contains(string(msg), want) {
+			t.Errorf("expected %s, got %.80s", want, msg)
+		}
+	}
+	if n := len(a.Lib.List()); n != 0 {
+		t.Errorf("%d left", n)
+	}
+}
+
+func TestOwnPicture(t *testing.T) {
+	t.Parallel()
+	photo, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 1500, 1000)))
+	for _, model := range []string{"juggernautXL_v9", "flux1-kontext-dev"} {
+		r := start(t, fakekobold.Options{Model: model, CleanChecks: true}, nil).connect()
+		id, err := r.Import("Harbour", photo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if im, _ := r.Lib.Get(id); im.Mode != "import" || im.Settings.Width != 1500 || !r.idle() {
+			t.Fatalf("%+v", im)
+		}
+		if err := r.More(id, 1); err == nil {
+			t.Error("there is no prompt to repeat")
+		}
+		if err := r.CheckNow(id); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("check", func() bool { im, _ := r.Lib.Get(id); return im.Check != nil })
+		if text := r.lastCheck(); !strings.Contains(text, "own picture") || strings.Contains(text, "asked for:") {
+			t.Errorf("check: %q", text)
+		}
+		im := r.edit("make it night")
+		if im.Parent != id || im.Settings.Width != 1280 || im.Settings.Height != 832 {
+			t.Errorf("%s: %+v", model, im)
+		}
+		if text := r.lastCheck(); !strings.Contains(text, "make it night") {
+			t.Errorf("check: %q", text)
+		}
+		imgs, _ := r.fake.Requests()
+		req := imgs[0]
+		if model == "flux1-kontext-dev" {
+			if req["extra_images"] == nil || !strings.HasPrefix(req["prompt"].(string), "make it night") {
+				t.Errorf("edit: %v", req["prompt"])
+			}
+		} else if req["init_images"] == nil || req["denoising_strength"] != 0.6 || !strings.Contains(req["prompt"].(string), "stone pier") || req["negative_prompt"] == "" {
+			t.Errorf("redraw: %v %v %v", req["prompt"], req["denoising_strength"], req["negative_prompt"])
+		}
+		// An area of the photo itself keeps its full size.
+		if err := r.Fix(id, fix.Proposal{Kind: fix.Area, AreaPrompt: "a gull", Box: &ai.Box{Left: 10, Top: 10, Right: 20, Bottom: 20}}); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("area", func() bool { return r.idle() && len(r.Lib.List()) == 3 })
+		b, _ := r.Lib.Bytes(r.Lib.List()[0].ID)
+		if img, err := fix.Decode(b); err != nil || img.Rect.Dx() != 1500 || r.Lib.List()[0].Settings.Width != 1500 {
+			t.Errorf("area: %v %+v", err, r.Lib.List()[0].Settings)
+		}
+	}
+}
+
+func TestOwnPictureWithoutTextModel(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{NoText: true}, nil).connect()
+	photo, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 300, 300)))
+	id, err := r.Import("", photo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Edit(id, EditRequest{Words: "a snowy harbour"}); err != nil {
+		t.Fatal(err)
+	}
+	r.wait("redraw", func() bool { return r.idle() && len(r.Lib.List()) == 2 })
+	if im := r.Lib.List()[0]; im.Prompt != "a snowy harbour" || im.FixKind != fix.Redraw {
+		t.Errorf("%+v", im)
+	}
+	tiny, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 20, 20)))
+	for _, bad := range [][]byte{nil, []byte("GIF89a"), tiny, photo[:len(photo)/2]} {
+		if _, err := r.Import("x", bad); err == nil {
+			t.Errorf("accepted %d bytes", len(bad))
+		}
+	}
+}
+
+func TestDraftAndOptionsAreKept(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, _ := New(dir, "test")
+	yes := true
+	a.SetOptions(Options{RightAway: &yes})
+	if err := a.SaveDraft(json.RawMessage(`{"idea":"a fox"}`)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := New(dir, "test")
+	ch, leave := b.Subscribe()
+	defer leave()
+	if s := string(<-ch); !strings.Contains(s, `"idea":"a fox"`) || !strings.Contains(s, `"rightAway":true`) || b.OpensTab() {
+		t.Errorf("%.300s", s)
+	}
+	// Damage must not stop Genwell from starting.
+	_ = os.WriteFile(b.draftFile(), []byte("{oops"), 0o600)
+	c, err := New(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, leave2 := c.Subscribe()
+	defer leave2()
+	if s := string(<-again); !strings.Contains(s, `"draft":null`) {
+		t.Errorf("%.300s", s)
+	}
+}
+
+func TestFixesKeepLoras(t *testing.T) {
+	t.Parallel()
+	for _, model := range []string{"juggernautXL_v9", "flux1-kontext-dev"} {
+		r := start(t, fakekobold.Options{Model: model, NoText: true}, nil).connect()
+		if l := r.conn.Caps.Loras; len(l) != 2 || l[0] != "watercolour" {
+			t.Errorf("loras: %v", l)
+		}
+		r.generate(one("a fox <lora:watercolour:0.8>"))
+		r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+		id := r.Lib.List()[0].ID
+		if err := r.Fix(id, fix.Proposal{Kind: fix.Area, AreaPrompt: "a gull", Box: &ai.Box{Left: 10, Top: 10, Right: 20, Bottom: 20}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Edit(id, EditRequest{Words: "at night"}); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("fixes", func() bool { return r.idle() && len(r.Lib.List()) == 3 })
+		imgs, _ := r.fake.Requests()
+		for _, im := range imgs {
+			if p := im["prompt"].(string); strings.Count(p, "<lora:watercolour:0.8>") != 1 {
+				t.Errorf("%s: %q", model, p)
+			}
+		}
+	}
+}
+
+func TestUpscale(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{Model: "dreamshaper_8", CleanChecks: true}, nil).connect() // draws small pictures
+	r.generate(one("a fox"))
+	r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+	first := r.Lib.List()[0]
+	latest := func(n int) library.Image {
+		r.t.Helper()
+		r.wait("version", func() bool { return r.idle() && len(r.Lib.List()) == n })
+		return r.Lib.List()[0]
+	}
+	if err := r.Upscale(first.ID, 2); err == nil {
+		t.Error("there is no upscaler")
+	}
+	if err := r.Upscale(first.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	im := latest(2)
+	imgs, _ := r.fake.Requests()
+	if im.Settings.Width != 768 || !im.Enlarged || im.Check != nil || imgs[1]["denoising_strength"] != 0.3 || imgs[1]["prompt"] != "a fox" {
+		t.Errorf("redrawn: %+v, strength %v", im, imgs[1]["denoising_strength"])
+	}
+	r.fake.SetOptions(func(o *fakekobold.Options) { o.Upscaler = true })
+	r.wait("the upscaler", func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.conn.Caps.Upscaler })
+	if err := r.Upscale(first.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	im = latest(3)
+	if im.Settings.Width != 1024 || !im.Enlarged || im.Parent != first.ID {
+		t.Errorf("upscaled: %+v", im)
+	}
+	// An area keeps the large size, and anything drawn anew goes back to normal.
+	if err := r.Fix(im.ID, fix.Proposal{Kind: fix.Area, AreaPrompt: "a gull", Box: &ai.Box{Left: 10, Top: 10, Right: 20, Bottom: 20}}); err != nil {
+		t.Fatal(err)
+	}
+	if a := latest(4); a.Settings.Width != 1024 || !a.Enlarged {
+		t.Errorf("area: %+v", a)
+	}
+	if err := r.More(im.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if m := latest(5); m.Settings.Width != 512 || m.Enlarged {
+		t.Errorf("more: %+v", m)
+	}
+	if err := r.Edit(im.ID, EditRequest{Words: "at night"}); err != nil {
+		t.Fatal(err)
+	}
+	if e := latest(6); e.Settings.Width != 512 || e.Enlarged {
+		t.Errorf("changed: %+v", e)
+	}
+	big, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 2000, 500)))
+	id, err := r.Import("wide", big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Upscale(id, 0) == nil || r.Upscale(id, 4) == nil {
+		t.Error("the result would be too large")
+	}
 }

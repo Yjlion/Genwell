@@ -38,7 +38,7 @@ func main() {
 func run() error {
 	data := flag.String("data", "", "folder for pictures and settings (default: genwell-data next to the program)")
 	noWindow := flag.Bool("no-window", false, "do not open a window; print the address instead")
-	port := flag.Int("port", 0, "local port (default: any free one)")
+	port := flag.Int("port", 0, fmt.Sprintf("local port (default: %d, or the next free one)", server.UsualPort))
 	showVersion := flag.Bool("version", false, "print the version")
 	flag.Parse()
 	if *showVersion {
@@ -65,9 +65,21 @@ func run() error {
 		return err
 	}
 	profile := filepath.Join(dir, "window")
-	s := &server.Server{App: a, Token: server.NewToken(), UI: files, Reveal: window.Reveal,
-		Open: func(u string) error { _, err := window.Open(u, profile); return err }}
-	addr, h, err := s.Listen(*port)
+	s := &server.Server{App: a, Token: server.KeptToken(filepath.Join(dir, "access.key")), UI: files, Reveal: window.Reveal}
+	open := func(u string) (<-chan struct{}, error) {
+		if a.OpensTab() {
+			return nil, window.OpenTab(u)
+		}
+		return window.Open(u, profile)
+	}
+	s.Open = func(u string) error { _, err := open(u); return err }
+	var addr string
+	var h *http.Server
+	if *port != 0 {
+		addr, h, err = s.Listen(*port)
+	} else {
+		addr, h, err = s.ListenUsual(server.UsualPort)
+	}
 	if err != nil {
 		return fmt.Errorf("Genwell could not open a local port: %w", err)
 	}
@@ -88,11 +100,12 @@ func run() error {
 		return nil
 	}
 
-	exited, err := window.Open(addr, profile)
+	exited, err := open(addr)
 	if err != nil {
 		return fmt.Errorf("no web browser was found to show the window. Install Edge, Chrome or Chromium, or open this address yourself: %s", addr)
 	}
-	started, tab := time.Now(), false
+	started := time.Now()
+	var ended time.Time // when the browser's first process did
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -100,14 +113,14 @@ func run() error {
 		case <-quit:
 			return nil
 		case <-exited:
-			exited = nil
-			// The browser gave up before showing anything: use a normal tab.
-			time.Sleep(3 * time.Second)
-			if !s.Connected.Load() && !tab {
-				tab = true
+			exited, ended = nil, time.Now()
+		case <-tick.C:
+			// Edge often passes the window on to another process, so its end says
+			// little. Only if nothing appears for a good while, use a normal tab.
+			if !ended.IsZero() && time.Since(ended) > 20*time.Second && !s.Connected.Load() {
+				ended = time.Time{}
 				_ = window.OpenTab(addr)
 			}
-		case <-tick.C:
 			// A few seconds' grace, so that reloading does not quit.
 			if s.Connected.Load() && s.IdleFor() > 6*time.Second {
 				return nil

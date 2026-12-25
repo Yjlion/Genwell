@@ -2,33 +2,33 @@ export type Settings = { width: number; height: number; steps: number; cfg: numb
 export type Override = { steps?: number; cfg?: number; guidance?: number; sampler?: string; scheduler?: string; side?: number }
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean }
 export type Caps = {
-  kind: string; version: string; image: boolean; text: boolean; vision: boolean; imageModel: string; textModel: string
-  models?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null
+  kind: string; version: string; image: boolean; text: boolean; vision: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
+  models?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {
-  status: 'connecting' | 'online' | 'offline' | 'password' | 'error'; url: string; error?: string; caps: Caps
+  status: 'connecting' | 'loading' | 'online' | 'offline' | 'password' | 'error'; url: string; error?: string; caps: Caps
   detection: { family: string; fast: boolean; source: string }; profile: Profile; auto: Settings; active: Settings; override: Override
   why: string; negative: string; usesNegative: boolean; askKind: boolean
 }
 export type Box = { left: number; top: number; right: number; bottom: number }
 export type Issue = { problem: string; kind: string; severity: string; confidence: string; local: boolean; box: Box }
 export type Proposal = {
-  kind: 'edit' | 'area' | 'reprompt'; why: string; instruction?: string; box?: Box; areaPrompt?: string
+  kind: 'edit' | 'area' | 'reprompt' | 'redraw'; why: string; instruction?: string; box?: Box; areaPrompt?: string
   prompt?: string; negative?: string; change?: string; newSeed?: boolean
 }
 export type Check = { status: 'done' | 'failed'; error?: string; summary?: string; issues: Issue[]; proposal?: Proposal }
 export type Picture = {
   id: string; file: string; created: string; batch: string; index: number; mode: string; title: string; request: string
-  prompt: string; negative: string; seed: number; settings: Settings; model: string; parent?: string; fixKind?: string; fixNote?: string; check?: Check
+  prompt: string; negative: string; seed: number; settings: Settings; model: string; parent?: string; fixKind?: string; fixNote?: string; check?: Check; favourite?: boolean
 }
 export type Job = {
   id: string; kind: 'image' | 'check' | 'fix'; batch: string; index: number; title: string; prompt: string
   status: 'queued' | 'running' | 'failed'; error?: string; imageId?: string; width: number; height: number
   progress?: { fraction: number; step: number; steps: number; eta: number; note?: string; preview?: string }
 }
-export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean }
+export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean }
 export type State = {
-  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]
+  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]; draft: unknown
 }
 export type Item = { title: string; prompt: string }
 export type Shape = 'square' | 'portrait' | 'landscape' | 'wide'

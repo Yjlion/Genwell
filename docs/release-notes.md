@@ -5,4 +5,25 @@ It is one file. Put it in any folder or on a USB disk; pictures and settings go 
 
 Windows may warn that the program is unknown, because it is not signed. Choose *More info*, then *Run anyway*. If your antivirus reports a virus instead, do not run it: [follow these steps](https://github.com/yjlion/genwell/blob/main/docs/getting-started.md#if-your-antivirus-reports-a-virus).
 
-This is an early version. It has been tested automatically against a stand-in for koboldcpp, not yet with real image models, so the settings chosen for each model may need tuning. AI Horde support has not been tried against the live service.
+**New**
+
+- **One window, one address:** Genwell opens only its own window, and uses `http://127.0.0.1:28417` each time unless another program has that port. You can choose a browser tab instead.
+- **Generate right away** plans a set and generates it in one go.
+- **LoRAs** can be chosen from a list.
+- **Change models** without leaving Genwell, if koboldcpp runs in admin mode.
+- **Upscale** makes a larger version of a picture.
+- **Your form is kept:** the idea, prompt and planned scenes are still there after closing the window.
+- **Your own pictures:** press **Add a picture**, or drop or paste one, then change, paint, check or fix it.
+- **Gallery:** search, favourites, and selecting several pictures to delete.
+- **Use again** puts an old picture's idea, prompt, shape and seed back in the form. You can also choose a seed yourself.
+
+**Fixed**
+
+- After you changed your idea, the improved prompt for the old idea was still used.
+- Checking forgot earlier changes, so Auto-fix could undo them.
+- The gallery loads faster, because thumbnails are kept.
+- Fixing an area or editing a picture now uses the picture's LoRAs.
+- A single dab of the brush now marks a spot.
+- Files are written more safely, and on Linux other users can no longer read a remembered password.
+
+This is an early version. It works with real image models, but not every supported model has been tried, so some settings may need tuning. AI Horde support has not been tried against the live service.

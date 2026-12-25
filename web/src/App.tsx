@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { attempt, hush, post, useApp, useLive, useToast } from './api'
+import { attempt, hush, post, say, useApp, useLive, useToast } from './api'
 import { Advanced } from './Advanced'
-import { Composer, PlanSheet, type Plan } from './Composer'
+import { Composer, PlanSheet, type Plan, type Reuse } from './Composer'
 import { Connect, modelName } from './Connect'
-import { Gallery, stacks } from './Gallery'
+import { Finder, Gallery, matches, noFilter, stacks } from './Gallery'
+import { Import } from './Import'
 import { Viewer } from './Viewer'
+import type { Picture } from './types'
 
 export function App() {
   const s = useApp()
@@ -14,7 +16,11 @@ export function App() {
   const [advanced, setAdvanced] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [plan, setPlan] = useState<Plan | null>(null)
+  const [reuse, setReuse] = useState<Reuse | null>(null)
   const all = useMemo(() => (s ? stacks(s.images, s.jobs) : []), [s?.images, s?.jobs])
+
+  const [filter, setFilter] = useState(noFilter)
+  const shown = useMemo(() => all.filter((st) => matches(st, filter)), [all, filter])
 
   useEffect(() => {
     if (open && s && !s.images.some((i) => i.id === open)) setOpen(null)
@@ -24,6 +30,17 @@ export function App() {
   const { conn, prefs } = s
   const online = conn.status === 'online'
   const waiting = s.jobs.filter((j) => j.status !== 'failed')
+
+  function again(pic: Picture) {
+    // An edit or a redrawn area cannot be repeated from the prompt. The picture it was made from can.
+    let from: Picture | undefined = pic
+    while (from && ['edit', 'area', 'upscale'].includes(from.fixKind ?? '')) from = s!.images.find((i) => i.id === from!.parent)
+    if (from?.mode === 'import') from = undefined // drawn over a photo, which the form cannot do
+    setReuse({ pic, seed: from?.seed ?? 0 })
+    setOpen(null)
+    if (pic.model !== conn.caps.imageModel) say(`This was made with ${pic.model}, so the result will differ`)
+    else if (from !== pic) say('Later edits to this picture are not included')
+  }
 
   return (
     <div className="app">
@@ -51,15 +68,17 @@ export function App() {
             onChange={(e) => attempt(() => post('auto', { check: prefs.autoCheck, fix: e.target.checked }))} />
           Auto-fix
         </label>
+        <Import onOpen={setOpen} />
         <button className="quiet" onClick={() => attempt(() => post('folder'))}>Open folder</button>
       </header>
 
-      <Composer s={s} plan={plan} onPlan={setPlan} />
+      <Composer s={s} plan={plan} onPlan={setPlan} reuse={reuse} />
 
       <main className="stage">
         {!live && <p className="note bad">Genwell has stopped. Start the program again to continue.</p>}
         {s.dataNote && <p className="note">{s.dataNote}</p>}
-        {!online && conn.status !== 'connecting' && (
+        {conn.status === 'loading' && <p className="note">koboldcpp is loading the other models. This can take a few minutes.</p>}
+        {!online && conn.status !== 'connecting' && conn.status !== 'loading' && (
           <div className="note">
             <span>
               {conn.status === 'password' ? 'This koboldcpp server needs a password.'
@@ -74,10 +93,11 @@ export function App() {
         )}
         {online && conn.askKind && <AskKind s={s} />}
         {plan && <PlanSheet s={s} plan={plan} onChange={setPlan} />}
-        <Gallery s={s} all={all} onOpen={setOpen} empty={!plan} />
+        {s.images.length > 0 && <Finder shown={shown} filter={filter} onFilter={setFilter} />}
+        <Gallery s={s} all={shown} filter={filter} onFilter={setFilter} onOpen={setOpen} empty={!plan && !all.length} />
       </main>
 
-      {open && <Viewer s={s} all={all} id={open} onOpen={setOpen} />}
+      {open && <Viewer s={s} all={all} shown={shown} id={open} onOpen={setOpen} onReuse={again} />}
       {advanced && <Advanced s={s} onClose={() => setAdvanced(false)} />}
       {connecting && <Connect s={s} onClose={() => setConnecting(false)} />}
       {toast && <Toast key={toast.text} {...toast} />}
@@ -97,7 +117,7 @@ function Toast({ text, bad }: { text: string; bad: boolean }) {
 }
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
-const statusText = (st: string) => ({ connecting: 'Connecting…', offline: 'Not connected', password: 'Password needed', error: 'Not connected' })[st] ?? st
+const statusText = (st: string) => ({ connecting: 'Connecting…', loading: 'Loading models…', offline: 'Not connected', password: 'Password needed', error: 'Not connected' })[st] ?? st
 
 function AskKind({ s }: { s: NonNullable<ReturnType<typeof useApp>> }) {
   const [family, setFamily] = useState('other')

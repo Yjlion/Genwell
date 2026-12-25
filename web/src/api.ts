@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { State } from './types'
+import type { Picture, State } from './types'
 
 let state: State | null = null
 let live = false
@@ -14,6 +14,8 @@ function connect() {
   es.onmessage = (e) => {
     const { type, data } = JSON.parse(e.data)
     live = true
+    // A tab left open while Genwell was updated still runs the old page.
+    if (type === 'state' && state && state.version !== data.version) return location.reload()
     if (type === 'state') state = data
     else if (state) {
       if (type === 'conn') state = { ...state, conn: data }
@@ -21,7 +23,14 @@ function connect() {
       if (type === 'job') state = { ...state, jobs: put(state.jobs, data) }
       if (type === 'job-gone') state = { ...state, jobs: state.jobs.filter((j) => j.id !== data) }
       if (type === 'image') state = { ...state, images: put(state.images, data, true) }
-      if (type === 'image-deleted') state = { ...state, images: state.images.filter((i) => i.id !== data) }
+      if (type === 'images') {
+        const changed = new Map((data as Picture[]).map((i) => [i.id, i]))
+        state = { ...state, images: state.images.map((i) => changed.get(i.id) ?? i) }
+      }
+      if (type === 'images-deleted') {
+        const gone = new Set<string>(data)
+        state = { ...state, images: state.images.filter((i) => !gone.has(i.id)) }
+      }
     }
     changed()
   }

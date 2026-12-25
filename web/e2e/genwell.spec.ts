@@ -2,7 +2,7 @@
 // Build both first: see .github/workflows/build.yml.
 import { test as base, expect, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -82,6 +82,143 @@ test('improve, generate, find a problem, fix it, compare', async ({ rig }) => {
   expect((await rig.requests()).images[1].mask).toBeTruthy()
 })
 
+test('an improved prompt is only used for its own idea', async ({ rig }) => {
+  const { page } = rig
+  const generate = async (n: number) => {
+    await page.getByRole('button', { name: 'Generate', exact: true }).click()
+    await expect.poll(async () => (await rig.requests()).images.length).toBe(n)
+    return (await rig.requests()).images[n - 1]
+  }
+  await rig.options({ CleanChecks: true })
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+  expect(await generate(1)).toMatchObject({ prompt: expect.stringContaining('golden'), negative_prompt: expect.stringContaining('crowd') })
+  await page.getByRole('tab', { name: 'My own words' }).click()
+  expect((await generate(2)).negative_prompt).not.toContain('crowd')
+  await page.getByRole('tab', { name: 'Improved' }).click()
+  await idea(page).fill('A blue whale')
+  expect(await generate(3)).toMatchObject({ prompt: 'A blue whale', negative_prompt: expect.not.stringContaining('crowd') })
+  await page.getByRole('button', { name: 'Use it anyway' }).click()
+  expect((await generate(4)).prompt).toContain('A red fox, golden')
+  // What the person typed survives another rewrite.
+  await page.getByText('Keep out of the picture').click()
+  await page.getByLabel('Negative prompt').fill('boats')
+  await page.getByRole('button', { name: 'Improve again' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/blue whale, golden/)
+  expect((await generate(5)).negative_prompt).toBe('boats')
+})
+
+test('use a picture again', async ({ rig }) => {
+  const { page } = rig
+  await rig.options({ CleanChecks: true })
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+  await page.getByRole('button', { name: 'Landscape' }).click()
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByText('No issues found')).toBeVisible({ timeout: 20_000 })
+  await idea(page).fill('Something else')
+  await page.getByRole('button', { name: 'Square' }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).click()
+  await page.getByRole('button', { name: 'Use again' }).click()
+  await expect(idea(page)).toHaveValue('A red fox')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByText('No issues found')).toHaveCount(2, { timeout: 20_000 })
+  const [a, b] = (await rig.requests()).images
+  expect({ ...b, genkey: '' }).toEqual({ ...a, genkey: '' })
+  await page.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect.poll(async () => (await rig.requests()).images.length).toBe(3)
+  expect((await rig.requests()).images[2].seed).not.toBe(a.seed)
+})
+
+test('search, favourites and deleting several', async ({ rig }) => {
+  const { page, shot, data } = rig
+  await rig.options({ CleanChecks: true })
+  const tiles = page.getByRole('button', { name: /^Open (?!folder)/ })
+  for (const [n, text] of ['A red fox', 'A blue whale', 'A green parrot'].entries()) {
+    await idea(page).fill(text)
+    await page.getByRole('button', { name: 'Generate', exact: true }).click()
+    await expect(page.getByText('No issues found')).toHaveCount(n + 1, { timeout: 20_000 })
+  }
+  await page.getByRole('button', { name: 'Open A blue whale' }).click()
+  await page.getByRole('button', { name: 'Favourite', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Favourite', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Favourites', exact: true }).click()
+  await expect(tiles).toHaveCount(1)
+  // Taking the star off does not close the open picture, and Next still works.
+  await tiles.click()
+  await page.getByRole('button', { name: 'Favourite', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'A blue whale' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('No pictures match')).toBeVisible()
+  await page.getByRole('button', { name: 'Show everything' }).click()
+  await page.getByLabel('Search pictures').fill('fox red')
+  await expect(tiles).toHaveCount(1)
+  await page.getByLabel('Search pictures').fill('')
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'Select A red fox' }).click()
+  await page.getByRole('checkbox', { name: 'Select A green parrot' }).click()
+  await page.getByRole('button', { name: 'Add to favourites' }).click()
+  await expect(page.getByRole('img', { name: 'Favourite' })).toHaveCount(2)
+  await shot('select')
+  let asked = ''
+  page.once('dialog', (d) => { asked = d.message(); d.accept() })
+  await page.getByRole('button', { name: 'Delete selected' }).click()
+  await expect(tiles).toHaveCount(1)
+  expect(asked).toContain('Delete 2 pictures?')
+  const day = readdirSync(join(data, 'images'))[0]
+  expect(readdirSync(join(data, 'images', day))).toHaveLength(2)
+})
+
+test('change a photo of your own', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true })
+  // A JPEG stored sideways, as phones do: 800 x 600 with "turn it" in its EXIF data.
+  const jpeg = Buffer.from(await page.evaluate(() => {
+    const c = document.createElement('canvas')
+    c.width = 800
+    c.height = 600
+    const g = c.getContext('2d')!
+    g.fillStyle = '#3a6ea5'
+    g.fillRect(0, 0, 800, 600)
+    g.fillStyle = '#e8c170'
+    g.fillRect(0, 0, 300, 600)
+    return c.toDataURL('image/jpeg').split(',')[1]
+  }), 'base64')
+  const exif = Buffer.from('ffe1002245786966000049492a00080000000100120103000100000006000000' + '00000000', 'hex')
+  await page.getByLabel('Picture files').setInputFiles({ name: 'Harbour.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]) })
+  const viewer = page.getByRole('dialog', { name: 'Harbour' })
+  await expect(viewer).toBeVisible()
+  const img = viewer.getByRole('img', { name: 'Harbour' })
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([600, 800])
+  await expect(viewer.getByRole('button', { name: 'More like this' })).toHaveCount(0)
+  await expect(viewer.getByText('Not checked yet')).toBeVisible()
+  await shot('own')
+  await viewer.getByRole('button', { name: 'Paint an area to redo' }).click()
+  await viewer.getByLabel('What should this area show?').fill('a gull')
+  await viewer.locator('canvas').click()
+  await viewer.getByRole('button', { name: 'Redo this area' }).click()
+  await expect(viewer.getByRole('button', { name: 'Version 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 })
+  await viewer.getByLabel('Change something').fill('Make it night')
+  await viewer.getByRole('button', { name: 'Change', exact: true }).click()
+  await expect(viewer.getByRole('button', { name: 'Version 3' })).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 })
+  const last = (await rig.requests()).images.at(-1)
+  expect(last.prompt).toContain('stone pier')
+  expect(last.init_images).toHaveLength(1)
+  expect(last.height).toBeGreaterThan(last.width)
+  await page.keyboard.press('Escape')
+  // Dropping works too, and nonsense is explained.
+  await page.evaluate(() => {
+    const d = new DataTransfer()
+    d.items.add(new File(['hello'], 'notes.txt'))
+    document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByText('notes.txt could not be read')).toBeVisible()
+})
+
 test('paint an area by hand', async ({ rig }) => {
   const { page } = rig
   await rig.options({ CleanChecks: true })
@@ -119,6 +256,105 @@ test('plan a sequence, change it, generate it', async ({ rig }) => {
   const { images } = await rig.requests()
   expect(images[1].prompt).toBe('He raises a patched sail')
   expect(images[0].seed).toBe(images[2].seed)
+})
+
+test('plan and generate in one go', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true })
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await idea(page).fill('An old lighthouse keeper')
+  await page.getByLabel('Generate right away').click()
+  await shot('extra/right-away')
+  await page.getByRole('button', { name: 'Plan and generate 4 pictures' }).click()
+  await expect(page.getByText('No issues found')).toHaveCount(4, { timeout: 25_000 })
+  await expect(page.getByText('Planned scenes')).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('tab', { name: 'Variations' }).click()
+  await expect(page.getByLabel('Generate right away')).toBeChecked()
+  // Without that, the plan comes first again.
+  await page.getByLabel('Generate right away').click()
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).waitFor()
+})
+
+test('the form survives closing the window', async ({ rig }) => {
+  const { page } = rig
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await page.getByLabel('Improved prompt').fill('A red fox, edited by me')
+  await page.getByText('Keep out of the picture').click()
+  await page.getByLabel('Negative prompt').fill('boats')
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).click()
+  await page.getByLabel('Prompt 2').fill('He raises a patched sail')
+  await page.reload() // at once, before the timer
+  await expect(page.getByLabel('Prompt 2')).toHaveValue('He raises a patched sail')
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await page.getByRole('tab', { name: 'Single' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue('A red fox, edited by me')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect.poll(async () => (await rig.requests()).images[0]).toMatchObject({ prompt: 'A red fox, edited by me', negative_prompt: 'boats' })
+  await expect.poll(() => readFileSync(join(rig.data, 'draft.json'), 'utf8')).toContain('"plan":null')
+  await page.reload()
+  await expect(idea(page)).toHaveValue('A red fox')
+  await expect(page.getByText('Planned scenes')).toHaveCount(0)
+})
+
+test('choose LoRAs', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true })
+  await idea(page).fill('A red fox')
+  await page.getByText('LoRAs', { exact: true }).click()
+  await page.getByLabel('Add a LoRA').selectOption('watercolour')
+  await page.getByLabel('Strength of watercolour').fill('0.7')
+  await shot('extra/loras')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByText('No issues found')).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Remove watercolour' }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).click()
+  await page.getByRole('button', { name: 'Use again' }).click()
+  await expect(idea(page)).toHaveValue('A red fox')
+  await expect(page.getByLabel('Strength of watercolour')).toHaveValue('0.7')
+  // Sets use them as well, and changes after planning count.
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).click()
+  await expect(page.getByLabel('Prompt 1')).toBeVisible()
+  await page.getByLabel('Add a LoRA').selectOption('film_grain')
+  await page.getByRole('button', { name: 'Generate 4 pictures' }).click()
+  await expect.poll(async () => (await rig.requests()).images.length).toBeGreaterThan(1)
+  const { images } = await rig.requests()
+  expect(images[0].prompt).toBe('A red fox <lora:watercolour:0.7>')
+  expect(images[1].prompt).toContain('<lora:watercolour:0.7> <lora:film_grain:1>')
+})
+
+test('change models', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ Configs: { 'flux.kcpps': 'flux1-dev-Q8' }, AdminPassword: 'boss', LoadTime: 1.5e9 })
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Admin password').fill('no')
+  await page.getByRole('button', { name: 'Show', exact: true }).click()
+  await expect(page.getByText('was not accepted')).toBeVisible()
+  await page.getByLabel('Admin password').fill('boss')
+  await page.getByRole('button', { name: 'Show', exact: true }).click()
+  await page.getByLabel('Change models', { exact: true }).selectOption({ label: 'flux' })
+  await shot('extra/models')
+  await page.getByRole('button', { name: 'Load', exact: true }).click()
+  await expect(page.getByTitle('Connection')).toContainText('Loading models')
+  await expect(page.getByTitle('Connection')).toContainText('flux1-dev-Q8', { timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Flux dev settings' })).toBeVisible()
+})
+
+test('upscale', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true, Upscaler: true })
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).first().click()
+  await page.getByRole('button', { name: 'Upscale 2×' }).click({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: 'Version 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 25_000 })
+  await page.getByText('How it was made').click()
+  await expect(page.getByText('2048 × 2048')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Upscale 4×' })).toBeDisabled()
+  await shot('extra/upscale')
 })
 
 test('plan variations', async ({ rig }) => {

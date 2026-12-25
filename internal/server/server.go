@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/yjlion/genwell/internal/app"
 	"github.com/yjlion/genwell/internal/fix"
+	"github.com/yjlion/genwell/internal/library"
 )
 
 type Server struct {
@@ -41,7 +43,35 @@ func NewToken() string {
 	return hex.EncodeToString(b)
 }
 
-// Listen starts serving on a free local port and returns the window's address.
+// KeptToken returns the token from last time, so that a bookmark or an open
+// tab still works after a restart. Without a usable file it makes a new one.
+func KeptToken(file string) string {
+	if b, err := os.ReadFile(file); err == nil && len(b) == 48 {
+		if _, err := hex.DecodeString(string(b)); err == nil {
+			return string(b)
+		}
+	}
+	t := NewToken()
+	_ = library.WriteFile(file, []byte(t), 0o600)
+	return t
+}
+
+// UsualPort is used whenever it is free. It is below the ranges that Windows
+// and Linux hand out to other programs.
+const UsualPort = 28417
+
+// ListenUsual serves on the first free port from first on, or any free one if
+// the next 20 are taken too.
+func (s *Server) ListenUsual(first int) (string, *http.Server, error) {
+	for p := first; p <= first+20; p++ {
+		if u, h, err := s.Listen(p); err == nil {
+			return u, h, nil
+		}
+	}
+	return s.Listen(0)
+}
+
+// Listen starts serving on a local port (0 = any free one) and returns the window's address.
 func (s *Server) Listen(port int) (string, *http.Server, error) {
 	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -88,7 +118,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'")
 	if t := r.URL.Query().Get("t"); t != "" && r.URL.Path == "/" && s.match(t) {
-		http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.Token, Path: "/", MaxAge: 365 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -188,6 +218,16 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		}
 		batch, err := a.Generate(v)
 		return map[string]string{"batch": batch}, err
+	case "import":
+		v, err := read[struct {
+			Name    string
+			Picture []byte
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		id, err := a.Import(v.Name, v.Picture)
+		return map[string]string{"id": id}, err
 	case "cancel":
 		v, err := read[struct{ Job, Batch string }](r)
 		if err != nil {
@@ -215,6 +255,48 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 			return nil, err
 		}
 		a.SetAuto(v.Check, v.Fix)
+		return nil, nil
+	case "delete":
+		v, err := read[struct{ IDs []string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.Delete(v.IDs)
+	case "favourite":
+		v, err := read[struct {
+			IDs []string
+			On  bool
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		a.Favourite(v.IDs, v.On)
+		return nil, nil
+	case "draft":
+		v, err := read[json.RawMessage](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.SaveDraft(v)
+	case "configs":
+		v, err := read[struct{ Password string }](r)
+		if err != nil {
+			return nil, err
+		}
+		list, err := a.Configs(r.Context(), v.Password)
+		return map[string]any{"configs": list}, err
+	case "switch":
+		v, err := read[struct{ Name string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.SwitchTo(r.Context(), v.Name)
+	case "options":
+		v, err := read[app.Options](r)
+		if err != nil {
+			return nil, err
+		}
+		a.SetOptions(v)
 		return nil, nil
 	case "folder":
 		return nil, s.Reveal(a.Lib.Dir)
@@ -247,8 +329,12 @@ func (s *Server) postImage(r *http.Request, id, action string) error {
 			return err
 		}
 		return a.More(id, v.Count)
-	case "delete":
-		return a.Delete(id)
+	case "upscale":
+		v, err := read[struct{ Times int }](r)
+		if err != nil {
+			return err
+		}
+		return a.Upscale(id, v.Times)
 	case "reveal":
 		p, ok := a.Lib.Path(id)
 		if !ok {
@@ -260,21 +346,17 @@ func (s *Server) postImage(r *http.Request, id, action string) error {
 }
 
 func (s *Server) picture(w http.ResponseWriter, r *http.Request, id, kind string) {
-	b, err := s.App.Lib.Bytes(id)
+	get, ct := s.App.Lib.Bytes, "image/png"
+	if kind == "thumb" {
+		get, ct = s.App.Lib.Thumb, "image/jpeg"
+	}
+	b, err := get(id)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	// Pictures never change once saved.
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
-	ct := "image/png"
-	if kind == "thumb" {
-		if b, err = fix.Small(b, 640); err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		ct = "image/jpeg"
-	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	_, _ = w.Write(b)
