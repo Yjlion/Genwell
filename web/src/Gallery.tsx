@@ -111,6 +111,7 @@ export function Gallery({ s, all, filter, onFilter, onOpen, empty }: { s: State;
       <div className="empty">
         <h2>Your pictures appear here</h2>
         <p>Describe an idea on the left and press <b>Generate</b>. <b>Improve my prompt</b> first rewrites it the way {s.conn.caps.image && s.conn.status === 'online' ? s.conn.profile.name : 'your image model'} likes it.</p>
+        <p>To change a photo or drawing of your own, press <b>Add a picture</b>, or drop it here.</p>
       </div>
     ) : null
   }
@@ -120,11 +121,12 @@ export function Gallery({ s, all, filter, onFilter, onOpen, empty }: { s: State;
         const pic = b.find((x) => x.versions.length)?.versions[0]
         const active = b.some((x) => x.making && x.making.status !== 'failed')
         const mode = pic?.mode === 'sequence' ? 'Sequence' : pic?.mode === 'variations' ? 'Variations' : ''
+        const own = pic?.mode === 'import' && 'Your picture'
         return (
           <section className="batch" key={b[0].batch}>
             <header>
-              <h3 title={pic?.request}>{pic?.request ?? b[0].making?.title}</h3>
-              <span>{[mode, pic && when(pic.created)].filter(Boolean).join(', ')}</span>
+              <h3 title={pic?.request || pic?.title}>{pic ? pic.request || pic.title : b[0].making?.title}</h3>
+              <span>{[mode, own, pic && when(pic.created)].filter(Boolean).join(', ')}</span>
               {active && <button className="quiet" onClick={() => attempt(() => post('cancel', { batch: b[0].batch }))}>Stop</button>}
             </header>
             <div className="grid">{b.map((st) => <Tile key={st.key} st={st} titled={!!mode} onOpen={onOpen} picked={picked?.has(st.key)} onPick={toggle} />)}</div>

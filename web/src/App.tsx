@@ -4,6 +4,7 @@ import { Advanced } from './Advanced'
 import { Composer, PlanSheet, type Plan, type Reuse } from './Composer'
 import { Connect, modelName } from './Connect'
 import { Finder, Gallery, matches, noFilter, stacks } from './Gallery'
+import { Import } from './Import'
 import { Viewer } from './Viewer'
 import type { Picture } from './types'
 
@@ -34,6 +35,7 @@ export function App() {
     // An edit or a redrawn area cannot be repeated from the prompt. The picture it was made from can.
     let from: Picture | undefined = pic
     while (from && (from.fixKind === 'edit' || from.fixKind === 'area')) from = s!.images.find((i) => i.id === from!.parent)
+    if (from?.mode === 'import') from = undefined // drawn over a photo, which the form cannot do
     setReuse({ pic, seed: from?.seed ?? 0 })
     setOpen(null)
     if (pic.model !== conn.caps.imageModel) say(`This was made with ${pic.model}, so the result will differ`)
@@ -66,6 +68,7 @@ export function App() {
             onChange={(e) => attempt(() => post('auto', { check: prefs.autoCheck, fix: e.target.checked }))} />
           Auto-fix
         </label>
+        <Import onOpen={setOpen} />
         <button className="quiet" onClick={() => attempt(() => post('folder'))}>Open folder</button>
       </header>
 

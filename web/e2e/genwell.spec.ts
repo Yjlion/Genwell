@@ -173,6 +173,52 @@ test('search, favourites and deleting several', async ({ rig }) => {
   expect(readdirSync(join(data, 'images', day))).toHaveLength(2)
 })
 
+test('change a photo of your own', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true })
+  // A JPEG stored sideways, as phones do: 800 x 600 with "turn it" in its EXIF data.
+  const jpeg = Buffer.from(await page.evaluate(() => {
+    const c = document.createElement('canvas')
+    c.width = 800
+    c.height = 600
+    const g = c.getContext('2d')!
+    g.fillStyle = '#3a6ea5'
+    g.fillRect(0, 0, 800, 600)
+    g.fillStyle = '#e8c170'
+    g.fillRect(0, 0, 300, 600)
+    return c.toDataURL('image/jpeg').split(',')[1]
+  }), 'base64')
+  const exif = Buffer.from('ffe1002245786966000049492a00080000000100120103000100000006000000' + '00000000', 'hex')
+  await page.getByLabel('Picture files').setInputFiles({ name: 'Harbour.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]) })
+  const viewer = page.getByRole('dialog', { name: 'Harbour' })
+  await expect(viewer).toBeVisible()
+  const img = viewer.getByRole('img', { name: 'Harbour' })
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([600, 800])
+  await expect(viewer.getByRole('button', { name: 'More like this' })).toHaveCount(0)
+  await expect(viewer.getByText('Not checked yet')).toBeVisible()
+  await shot('own')
+  await viewer.getByRole('button', { name: 'Paint an area to redo' }).click()
+  await viewer.getByLabel('What should this area show?').fill('a gull')
+  await viewer.locator('canvas').click()
+  await viewer.getByRole('button', { name: 'Redo this area' }).click()
+  await expect(viewer.getByRole('button', { name: 'Version 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 })
+  await viewer.getByLabel('Change something').fill('Make it night')
+  await viewer.getByRole('button', { name: 'Change', exact: true }).click()
+  await expect(viewer.getByRole('button', { name: 'Version 3' })).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 })
+  const last = (await rig.requests()).images.at(-1)
+  expect(last.prompt).toContain('stone pier')
+  expect(last.init_images).toHaveLength(1)
+  expect(last.height).toBeGreaterThan(last.width)
+  await page.keyboard.press('Escape')
+  // Dropping works too, and nonsense is explained.
+  await page.evaluate(() => {
+    const d = new DataTransfer()
+    d.items.add(new File(['hello'], 'notes.txt'))
+    document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByText('notes.txt could not be read')).toBeVisible()
+})
+
 test('paint an area by hand', async ({ rig }) => {
   const { page } = rig
   await rig.options({ CleanChecks: true })

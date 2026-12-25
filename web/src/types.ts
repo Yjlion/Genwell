@@ -13,7 +13,7 @@ export type Conn = {
 export type Box = { left: number; top: number; right: number; bottom: number }
 export type Issue = { problem: string; kind: string; severity: string; confidence: string; local: boolean; box: Box }
 export type Proposal = {
-  kind: 'edit' | 'area' | 'reprompt'; why: string; instruction?: string; box?: Box; areaPrompt?: string
+  kind: 'edit' | 'area' | 'reprompt' | 'redraw'; why: string; instruction?: string; box?: Box; areaPrompt?: string
   prompt?: string; negative?: string; change?: string; newSeed?: boolean
 }
 export type Check = { status: 'done' | 'failed'; error?: string; summary?: string; issues: Issue[]; proposal?: Proposal }

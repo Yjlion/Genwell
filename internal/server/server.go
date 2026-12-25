@@ -188,6 +188,16 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		}
 		batch, err := a.Generate(v)
 		return map[string]string{"batch": batch}, err
+	case "import":
+		v, err := read[struct {
+			Name    string
+			Picture []byte
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		id, err := a.Import(v.Name, v.Picture)
+		return map[string]string{"id": id}, err
 	case "cancel":
 		v, err := read[struct{ Job, Batch string }](r)
 		if err != nil {

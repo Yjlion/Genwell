@@ -69,7 +69,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
         {consent ? (
           <div className="consent">
             <h3>This uses other people's computers</h3>
-            <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, and pictures you check or fix, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
+            <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, and any pictures you check, fix or change, including your own photos, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
             <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>Use AI Horde</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
           </div>
         ) : <div className="row"><button className="primary" disabled={busy || !url.trim()}>{busy ? 'Connecting…' : 'Connect'}</button></div>}

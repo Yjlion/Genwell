@@ -234,6 +234,8 @@ func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
 				"problem": "The left hand has six fingers.", "kind": "anatomy", "severity": "major", "confidence": "high", "local": true,
 				"box": map[string]int{"left": 18, "top": 58, "right": 36, "bottom": 76}, "edit": "Give the left hand five natural fingers", "redraw": "a relaxed left hand with five fingers"}}}
 		}
+	case strings.Contains(format, `"description"`):
+		out = map[string]any{"description": "a photo of a quiet harbour with a stone pier"}
 	case strings.Contains(format, `"items"`):
 		var f struct {
 			JS struct {

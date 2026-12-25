@@ -1,10 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -231,6 +233,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 	s := models.Resolve(conn.Profile, conn.Override, conn.Caps, j.shape)
 	if j.shape == "" {
 		s.Width, s.Height = im.Settings.Width, im.Settings.Height
+		if im.Mode == imported { // it can have any size, but models cannot draw any size
+			s.Width, s.Height = models.FitArea(float64(s.Width)/float64(s.Height), models.Side(conn.Profile, conn.Override))
+		}
 	}
 	im.Model = conn.Caps.ImageModel
 	var parent []byte
@@ -242,8 +247,20 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 	}
 
 	if j.words != "" { // rewrite the prompt first
+		if im.Prompt == "" {
+			if conn.Caps.Vision {
+				a.progress(j, backend.Progress{Note: "Looking at the picture"})
+				var err error
+				if im.Prompt, err = describe(ctx, b, conn, parent); err != nil {
+					return err
+				}
+			}
+			im.Negative = conn.Negative
+		}
 		a.progress(j, backend.Progress{Note: "Rewriting the prompt"})
-		if conn.Caps.Text {
+		if im.Prompt == "" { // nothing to rewrite
+			im.Prompt = ai.Finish(j.words, conn.Profile)
+		} else if conn.Caps.Text {
 			pr, err := ai.Revise(ctx, b, conn.Profile, im.Request, im.Prompt, im.Negative, nil, j.words)
 			if err != nil && !errors.Is(err, ai.ErrUnreadable) {
 				return err
@@ -281,6 +298,12 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 			return fmt.Errorf("the loaded model (%s) cannot edit pictures. Check the picture again for a different fix", conn.Profile.Name)
 		}
 		req.Refs, req.Prompt = [][]byte{parent}, p.Instruction
+	case p.Kind == fix.Redraw:
+		var err error
+		if req.Init, err = fix.Fit(parent, s.Width, s.Height); err != nil {
+			return err
+		}
+		req.Denoise = j.denoise
 	case p.Kind == fix.Area:
 		mask := j.mask
 		if mask == nil {
@@ -302,15 +325,17 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 	if err != nil {
 		return err
 	}
-	png, err := fix.ToPNG(raw)
+	done, err := fix.ToPNG(raw)
 	if err == nil && patch != nil {
-		png, err = patch.Blend(png)
+		done, err = patch.Blend(done)
 	}
 	if err != nil {
 		return err
 	}
-	if patch == nil { // the server may round or limit the size
-		if got, err := fix.Decode(png); err == nil {
+	if patch != nil { // the picture keeps its size
+		s.Width, s.Height = im.Settings.Width, im.Settings.Height
+	} else { // the server may round or limit the size
+		if got, err := fix.Decode(done); err == nil {
 			s.Width, s.Height = got.Rect.Dx(), got.Rect.Dy()
 		}
 	}
@@ -322,7 +347,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	saved, err := a.Lib.Add(im, png)
+	saved, err := a.Lib.Add(im, done)
 	if err != nil {
 		return fmt.Errorf("the picture could not be saved: %w", err)
 	}
@@ -366,7 +391,7 @@ func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn
 		c.Issues = []ai.Issue{}
 	}
 	if len(c.Issues) > 0 {
-		p := a.propose(ctx, b, conn, im, c.Issues)
+		p := a.propose(ctx, b, conn, im, small, c.Issues)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -379,7 +404,7 @@ func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn
 		return nil
 	}
 	a.emit("image", im)
-	if a.prefs.AutoFix && j.auto && c.Proposal != nil && im.Depth < maxAutoFixes && worthFixing(c.Issues) {
+	if a.prefs.AutoFix && j.auto && c.Proposal != nil && !c.Proposal.Empty() && im.Depth < maxAutoFixes && worthFixing(c.Issues) {
 		f := a.fixJob(im, *c.Proposal)
 		f.image.Depth = im.Depth + 1
 		a.enqueue(f)
@@ -419,10 +444,21 @@ func worthFixing(issues []ai.Issue) bool {
 }
 
 // propose chooses a fix and, if that means a new prompt, writes it.
-func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im library.Image, issues []ai.Issue) fix.Proposal {
+func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im library.Image, small []byte, issues []ai.Issue) fix.Proposal {
 	p := fix.Choose(issues, conn.Profile)
 	if p.Kind != fix.Reprompt {
 		return p
+	}
+	if im.Mode == imported {
+		// A new picture from a prompt would have nothing to do with this one.
+		p.Kind, p.Why = fix.Redraw, "Goes over the whole picture with a clearer prompt. Small details will shift."
+		if im.Prompt == "" {
+			im.Prompt, _ = describe(ctx, b, conn, small)
+			im.Negative = conn.Negative
+		}
+		if im.Prompt == "" { // left for the person to fill in
+			return p
+		}
 	}
 	var problems []string
 	for _, is := range issues {
@@ -436,6 +472,49 @@ func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im libr
 	}
 	p.Prompt, p.Negative, p.Change = pr.Prompt, pr.Negative, pr.Notes
 	return p
+}
+
+func describe(ctx context.Context, b backend.Backend, conn Conn, picture []byte) (string, error) {
+	small, err := fix.Small(picture, 1024)
+	if err != nil {
+		return "", err
+	}
+	text, err := ai.Describe(ctx, b, conn.Profile, small)
+	if errors.Is(err, ai.ErrUnreadable) { // the person's own words have to do
+		return "", nil
+	}
+	return ai.Finish(text, conn.Profile), err
+}
+
+// imported marks pictures the person brought in, and everything made from them.
+const imported = "import"
+
+// Import adds the person's own picture. The window sends a PNG, whatever the
+// file was.
+func (a *App) Import(name string, picture []byte) (string, error) {
+	conf, err := png.DecodeConfig(bytes.NewReader(picture))
+	if err != nil {
+		return "", errors.New("that picture could not be read")
+	}
+	if min(conf.Width, conf.Height) < 64 || max(conf.Width, conf.Height) > 4096 {
+		return "", errors.New("pictures must be between 64 and 4096 pixels on each side")
+	}
+	if _, err := fix.Decode(picture); err != nil { // cut off half way?
+		return "", err
+	}
+	name = short(name)
+	if name == "" {
+		name = "My picture"
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	im, err := a.Lib.Add(library.Image{Batch: library.NewID(), Mode: imported, Title: name,
+		Settings: models.Settings{Width: conf.Width, Height: conf.Height}}, picture)
+	if err != nil {
+		return "", fmt.Errorf("the picture could not be saved: %w", err)
+	}
+	a.emit("image", im)
+	return im.ID, nil
 }
 
 // child starts a new picture made from an existing one.
@@ -454,6 +533,9 @@ func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
 		note = "Redrew one area: " + p.AreaPrompt
 	}
 	next := child(im, p.Kind, note)
+	if p.Kind == fix.Redraw {
+		next.Prompt, next.Negative = p.Prompt, p.Negative
+	}
 	if p.Kind == fix.Reprompt {
 		next.Prompt, next.Negative = p.Prompt, p.Negative
 		// Drawn from scratch, so earlier changes are part of the request now.
@@ -572,6 +654,9 @@ func (a *App) More(id string, count int) error {
 	if err != nil {
 		return err
 	}
+	if im.Prompt == "" {
+		return errors.New("this picture was not made from a prompt")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	batch := library.NewID()
@@ -608,11 +693,9 @@ func (a *App) Fix(id string, p fix.Proposal) error {
 		return err
 	}
 	switch {
-	case p.Kind == fix.Edit && trim(p.Instruction) == "",
-		p.Kind == fix.Area && (p.Box == nil || !p.Box.Valid() || trim(p.AreaPrompt) == ""),
-		p.Kind == fix.Reprompt && trim(p.Prompt) == "":
+	case p.Empty():
 		return errors.New("the fix is empty")
-	case p.Kind != fix.Edit && p.Kind != fix.Area && p.Kind != fix.Reprompt:
+	case p.Kind != fix.Edit && p.Kind != fix.Area && p.Kind != fix.Reprompt && p.Kind != fix.Redraw:
 		return errors.New("unknown kind of fix")
 	}
 	a.mu.Lock()
@@ -653,6 +736,10 @@ func (a *App) Edit(id string, r EditRequest) error {
 		}
 	case conn.Profile.Edits:
 		j = a.fixJob(im, fix.Proposal{Kind: fix.Edit, Instruction: r.Words})
+		j.image.Changes = append(j.image.Changes, r.Words)
+	case im.Mode == imported:
+		j = a.fixJob(im, fix.Proposal{Kind: fix.Redraw, Prompt: im.Prompt, Negative: im.Negative})
+		j.words, j.image.FixNote = r.Words, r.Words
 		j.image.Changes = append(j.image.Changes, r.Words)
 	default:
 		j = a.fixJob(im, fix.Proposal{Kind: fix.Reprompt, Prompt: im.Prompt, Negative: im.Negative})

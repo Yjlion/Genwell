@@ -123,6 +123,7 @@ figcaption { margin-top: 6px; font-size: 13px; color: var(--soft); overflow: hid
 .failed { display: grid; gap: 10px; align-content: center; font-size: 13px; }
 .failed p { color: var(--warn); }
 .frame .failed { position: absolute; inset: 0; padding: 12px; background: var(--panel); overflow: auto; }
+.dropping { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: #0b0c0dc4; color: #e9eae7; font-size: 20px; font-weight: 600; pointer-events: none; }
 .finder { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 20px; }
 .finder input[type='search'] { width: 260px; }
 .star { position: absolute; top: 8px; right: 8px; color: #f2c14e; pointer-events: none; }

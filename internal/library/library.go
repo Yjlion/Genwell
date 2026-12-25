@@ -36,7 +36,7 @@ type Image struct {
 	Batch     string          `json:"batch"`
 	Index     int             `json:"index"`
 	Favourite bool            `json:"favourite,omitempty"`
-	Mode      string          `json:"mode"` // single, variations, sequence, fix, edit
+	Mode      string          `json:"mode"` // single, variations, sequence, or import for the person's own
 	Title     string          `json:"title"`
 	Request   string          `json:"request"` // the person's own words
 	Prompt    string          `json:"prompt"`

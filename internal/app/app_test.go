@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yjlion/genwell/internal/ai"
 	"github.com/yjlion/genwell/internal/backend"
 	"github.com/yjlion/genwell/internal/backend/horde"
 	"github.com/yjlion/genwell/internal/fakekobold"
@@ -464,5 +465,78 @@ func TestManyAtOnce(t *testing.T) {
 	}
 	if n := len(a.Lib.List()); n != 0 {
 		t.Errorf("%d left", n)
+	}
+}
+
+func TestOwnPicture(t *testing.T) {
+	t.Parallel()
+	photo, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 1500, 1000)))
+	for _, model := range []string{"juggernautXL_v9", "flux1-kontext-dev"} {
+		r := start(t, fakekobold.Options{Model: model, CleanChecks: true}, nil).connect()
+		id, err := r.Import("Harbour", photo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if im, _ := r.Lib.Get(id); im.Mode != "import" || im.Settings.Width != 1500 || !r.idle() {
+			t.Fatalf("%+v", im)
+		}
+		if err := r.More(id, 1); err == nil {
+			t.Error("there is no prompt to repeat")
+		}
+		if err := r.CheckNow(id); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("check", func() bool { im, _ := r.Lib.Get(id); return im.Check != nil })
+		if text := r.lastCheck(); !strings.Contains(text, "own picture") || strings.Contains(text, "asked for:") {
+			t.Errorf("check: %q", text)
+		}
+		im := r.edit("make it night")
+		if im.Parent != id || im.Settings.Width != 1280 || im.Settings.Height != 832 {
+			t.Errorf("%s: %+v", model, im)
+		}
+		if text := r.lastCheck(); !strings.Contains(text, "make it night") {
+			t.Errorf("check: %q", text)
+		}
+		imgs, _ := r.fake.Requests()
+		req := imgs[0]
+		if model == "flux1-kontext-dev" {
+			if req["extra_images"] == nil || !strings.HasPrefix(req["prompt"].(string), "make it night") {
+				t.Errorf("edit: %v", req["prompt"])
+			}
+		} else if req["init_images"] == nil || req["denoising_strength"] != 0.6 || !strings.Contains(req["prompt"].(string), "stone pier") || req["negative_prompt"] == "" {
+			t.Errorf("redraw: %v %v %v", req["prompt"], req["denoising_strength"], req["negative_prompt"])
+		}
+		// An area of the photo itself keeps its full size.
+		if err := r.Fix(id, fix.Proposal{Kind: fix.Area, AreaPrompt: "a gull", Box: &ai.Box{Left: 10, Top: 10, Right: 20, Bottom: 20}}); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("area", func() bool { return r.idle() && len(r.Lib.List()) == 3 })
+		b, _ := r.Lib.Bytes(r.Lib.List()[0].ID)
+		if img, err := fix.Decode(b); err != nil || img.Rect.Dx() != 1500 || r.Lib.List()[0].Settings.Width != 1500 {
+			t.Errorf("area: %v %+v", err, r.Lib.List()[0].Settings)
+		}
+	}
+}
+
+func TestOwnPictureWithoutTextModel(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{NoText: true}, nil).connect()
+	photo, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 300, 300)))
+	id, err := r.Import("", photo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Edit(id, EditRequest{Words: "a snowy harbour"}); err != nil {
+		t.Fatal(err)
+	}
+	r.wait("redraw", func() bool { return r.idle() && len(r.Lib.List()) == 2 })
+	if im := r.Lib.List()[0]; im.Prompt != "a snowy harbour" || im.FixKind != fix.Redraw {
+		t.Errorf("%+v", im)
+	}
+	tiny, _ := fix.PNG(image.NewNRGBA(image.Rect(0, 0, 20, 20)))
+	for _, bad := range [][]byte{nil, []byte("GIF89a"), tiny, photo[:len(photo)/2]} {
+		if _, err := r.Import("x", bad); err == nil {
+			t.Errorf("accepted %d bytes", len(bad))
+		}
 	}
 }
