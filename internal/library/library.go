@@ -46,8 +46,11 @@ type Image struct {
 	Parent   string          `json:"parent,omitempty"`
 	FixKind  string          `json:"fixKind,omitempty"`
 	FixNote  string          `json:"fixNote,omitempty"`
-	Depth    int             `json:"depth"` // automatic fixes so far
-	Check    *Check          `json:"check,omitempty"`
+	// Changes the person asked for that were drawn onto the picture, oldest
+	// first. The prompt does not mention them.
+	Changes []string `json:"changes,omitempty"`
+	Depth   int      `json:"depth"` // automatic fixes so far
+	Check   *Check   `json:"check,omitempty"`
 }
 
 type Library struct {

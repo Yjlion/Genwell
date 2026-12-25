@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"image"
 	"math/rand/v2"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/yjlion/genwell/internal/ai"
@@ -239,7 +241,6 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 
 	if j.words != "" { // rewrite the prompt first
 		a.progress(j, backend.Progress{Note: "Rewriting the prompt"})
-		im.FixNote = j.words
 		if conn.Caps.Text {
 			pr, err := ai.Revise(ctx, b, conn.Profile, im.Request, im.Prompt, im.Negative, nil, j.words)
 			if err != nil && !errors.Is(err, ai.ErrUnreadable) {
@@ -358,15 +359,7 @@ func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn
 	if err != nil {
 		return err
 	}
-	asked := im.Request
-	if im.Mode == "variations" || im.Mode == "sequence" {
-		// One picture of a set should only be held to its own part.
-		asked = im.Title + ": " + im.Prompt
-	}
-	if im.FixNote != "" && im.FixKind != "" {
-		asked += "\nLatest change that was requested: " + im.FixNote
-	}
-	rev, err := ai.Check(ctx, b, small, asked, im.Prompt)
+	rev, err := ai.Check(ctx, b, small, asked(im), im.Prompt)
 	if err != nil {
 		return err
 	}
@@ -396,6 +389,28 @@ func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn
 	return nil
 }
 
+// withChanges adds what the person asked for later to what they asked first.
+func withChanges(request string, changes []string) string {
+	for _, c := range changes {
+		request += "\nThen changed to: " + c
+	}
+	return trim(request)
+}
+
+// asked is everything a picture should be held to.
+func asked(im library.Image) string {
+	request := im.Request
+	if im.Mode == "variations" || im.Mode == "sequence" {
+		// One picture of a set should only be held to its own part.
+		request = im.Title + ": " + im.Prompt
+	}
+	out := withChanges(request, im.Changes)
+	if im.FixNote != "" && im.FixKind != "" && !strings.HasSuffix(out, im.FixNote) {
+		out += "\nLatest change that was requested: " + im.FixNote
+	}
+	return out
+}
+
 func worthFixing(issues []ai.Issue) bool {
 	for _, is := range issues {
 		if is.Severity == "major" && is.Confidence == "high" {
@@ -415,7 +430,7 @@ func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im libr
 	for _, is := range issues {
 		problems = append(problems, is.Problem)
 	}
-	pr, err := ai.Revise(ctx, b, conn.Profile, im.Request, im.Prompt, im.Negative, problems, "")
+	pr, err := ai.Revise(ctx, b, conn.Profile, withChanges(im.Request, im.Changes), im.Prompt, im.Negative, problems, "")
 	if err != nil || (pr.Prompt == im.Prompt && pr.Negative == im.Negative) {
 		p.Prompt, p.Negative, p.NewSeed = im.Prompt, im.Negative, true
 		p.Why = "Tries the same prompt again with a different seed."
@@ -428,7 +443,8 @@ func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im libr
 // child starts a new picture made from an existing one.
 func child(im library.Image, kind, note string) library.Image {
 	return library.Image{Batch: im.Batch, Index: im.Index, Mode: im.Mode, Title: im.Title, Request: im.Request,
-		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Parent: im.ID, FixKind: kind, FixNote: note}
+		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Parent: im.ID, FixKind: kind, FixNote: note,
+		Changes: slices.Clone(im.Changes)}
 }
 
 func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
@@ -442,6 +458,8 @@ func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
 	next := child(im, p.Kind, note)
 	if p.Kind == fix.Reprompt {
 		next.Prompt, next.Negative = p.Prompt, p.Negative
+		// Drawn from scratch, so earlier changes are part of the request now.
+		next.Request, next.Changes = withChanges(im.Request, im.Changes), nil
 		if !p.NewSeed {
 			next.Seed = im.Seed
 		}
@@ -620,14 +638,18 @@ func (a *App) Edit(id string, r EditRequest) error {
 		}
 		j = a.fixJob(im, fix.Proposal{Kind: fix.Area, AreaPrompt: r.Words, Box: &ai.Box{Right: 100, Bottom: 100}})
 		j.mask, j.denoise = mask, 0.55
+		j.image.Changes = append(j.image.Changes, r.Words)
 		if r.Alot {
 			j.denoise = 0.85
 		}
 	case conn.Profile.Edits:
 		j = a.fixJob(im, fix.Proposal{Kind: fix.Edit, Instruction: r.Words})
+		j.image.Changes = append(j.image.Changes, r.Words)
 	default:
 		j = a.fixJob(im, fix.Proposal{Kind: fix.Reprompt, Prompt: im.Prompt, Negative: im.Negative})
-		j.words = r.Words
+		j.words = strings.Join(append(slices.Clone(im.Changes), r.Words), ", ")
+		j.image.FixNote = r.Words
+		j.image.Request = withChanges(j.image.Request, []string{r.Words})
 	}
 	j.prio = prioPerson
 	a.mu.Lock()

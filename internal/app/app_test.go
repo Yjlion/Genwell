@@ -348,3 +348,55 @@ func TestHorde(t *testing.T) {
 	r.Cancel("", "")
 	r.wait("withdrawal", func() (ok bool) { h.Look(func(h *fakekobold.Horde) { ok = h.Deleted }); return })
 }
+
+// lastCheck is the text of the latest request to the vision model.
+func (r *rig) lastCheck() string {
+	_, chats := r.fake.Requests()
+	for i := len(chats) - 1; i >= 0; i-- {
+		if b, _ := json.Marshal(chats[i]); strings.Contains(string(b), "data:image/jpeg") {
+			var c struct {
+				Messages []struct{ Content any }
+			}
+			_ = json.Unmarshal(b, &c)
+			return c.Messages[1].Content.([]any)[0].(map[string]any)["text"].(string)
+		}
+	}
+	return ""
+}
+
+func (r *rig) edit(words string) library.Image {
+	r.t.Helper()
+	n := len(r.Lib.List())
+	if err := r.Edit(r.Lib.List()[0].ID, EditRequest{Words: words}); err != nil {
+		r.t.Fatal(err)
+	}
+	r.wait("edit", func() bool { l := r.Lib.List(); return r.idle() && len(l) == n+1 && l[0].Check != nil })
+	return r.Lib.List()[0]
+}
+
+func TestChecksRememberEarlierChanges(t *testing.T) {
+	t.Parallel()
+	for model, drawnOn := range map[string]bool{"flux1-kontext-dev": true, "juggernautXL_v9": false} {
+		r := start(t, fakekobold.Options{Model: model, CleanChecks: true}, nil).connect()
+		r.generate(one("a red fox"))
+		r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+		r.edit("make it night")
+		im := r.edit("add a hat")
+		if (len(im.Changes) == 2) != drawnOn {
+			t.Errorf("%s: changes %q, request %q", model, im.Changes, im.Request)
+		}
+		text := r.lastCheck()
+		night, hat := strings.Index(text, "make it night"), strings.Index(text, "add a hat")
+		if night < 0 || hat < night || strings.Count(text, "add a hat") != 1 {
+			t.Errorf("%s: the check should name both changes in order, once: %q", model, text)
+		}
+		// An automatic or suggested fix keeps them too.
+		if err := r.Fix(im.ID, fix.Proposal{Kind: fix.Reprompt, Prompt: "a fox at night in a hat"}); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("fix", func() bool { l := r.Lib.List(); return r.idle() && len(l) == 4 && l[0].Check != nil })
+		if text := r.lastCheck(); !strings.Contains(text, "make it night") || !strings.Contains(text, "add a hat") {
+			t.Errorf("%s: a new prompt lost the changes: %q", model, text)
+		}
+	}
+}
