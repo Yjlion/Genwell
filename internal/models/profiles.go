@@ -158,6 +158,9 @@ func Resolve(p Profile, o Override, caps backend.Caps, shape string) Settings {
 	if o.Scheduler != nil && has(caps.Schedulers, *o.Scheduler) {
 		s.Scheduler = *o.Scheduler
 	}
+	if s.Steps == 1 && (s.Scheduler == "karras" || s.Scheduler == "exponential") {
+		s.Scheduler = "" // koboldcpp returns an empty picture for these with one step
+	}
 	s.Width, s.Height = Size(side, shape)
 	return s
 }

@@ -23,7 +23,8 @@ type Detection struct {
 var (
 	sepRe   = regexp.MustCompile(`[^a-z0-9]+`)
 	stepsRe = regexp.MustCompile(`\b(\d{1,2}) ?steps?\b`)
-	fastRe  = regexp.MustCompile(`\b(turbo|lightning|hyper|hypersd|lcm|dmd2?|rapid|flash|schnell|lightx2v|\d{1,2} ?steps?)\b`)
+	sdxsRe  = regexp.MustCompile(`\bsdxs\b`)
+	fastRe  = regexp.MustCompile(`\b(turbo|lightning|hyper|hypersd|lcm|dmd2?|rapid|flash|schnell|lightx2v|sdxs|\d{1,2} ?steps?)\b`)
 	xlRe    = regexp.MustCompile(`(sdxl|\bxl\b|xl\b|\bxl)`)
 	sd1Re   = regexp.MustCompile(`\b(sd ?v?1 ?[45]|v1 ?5|sd ?1|1 5|15pruned|deliberate|realistic ?vision\w*|dreamshaper|anything\w*|counterfeit\w*|meina\w*|epicrealism|absolutereality)\b`)
 	animeRe = regexp.MustCompile(`(illustrious|\billu|noob|\bwai|animagine|hassaku|\bil\b)`)
@@ -39,6 +40,8 @@ func DetectName(name string) Detection {
 	d := Detection{Source: "name", Fast: fastRe.MatchString(n)}
 	if m := stepsRe.FindStringSubmatch(n); m != nil {
 		d.Steps, _ = strconv.Atoi(m[1])
+	} else if sdxsRe.MatchString(n) { // always distilled to a single step
+		d.Steps = 1
 	}
 	has := func(subs ...string) bool {
 		for _, s := range subs {
@@ -86,7 +89,7 @@ func DetectName(name string) Detection {
 		d.Family = "sdxl"
 	case has("sd2", "sd 2", "v2 1", "stable diffusion 2"):
 		d.Family = "sd2"
-	case sd1Re.MatchString(n):
+	case sd1Re.MatchString(n), sdxsRe.MatchString(n):
 		d.Family = "sd15"
 	default:
 		d.Family, d.Source = "other", "unknown"
