@@ -299,6 +299,33 @@ test('the form survives closing the window', async ({ rig }) => {
   await expect(page.getByText('Planned scenes')).toHaveCount(0)
 })
 
+test('choose LoRAs', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ CleanChecks: true })
+  await idea(page).fill('A red fox')
+  await page.getByText('LoRAs', { exact: true }).click()
+  await page.getByLabel('Add a LoRA').selectOption('watercolour')
+  await page.getByLabel('Strength of watercolour').fill('0.7')
+  await shot('extra/loras')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByText('No issues found')).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Remove watercolour' }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).click()
+  await page.getByRole('button', { name: 'Use again' }).click()
+  await expect(idea(page)).toHaveValue('A red fox')
+  await expect(page.getByLabel('Strength of watercolour')).toHaveValue('0.7')
+  // Sets use them as well, and changes after planning count.
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await page.getByRole('button', { name: 'Plan 4 pictures' }).click()
+  await expect(page.getByLabel('Prompt 1')).toBeVisible()
+  await page.getByLabel('Add a LoRA').selectOption('film_grain')
+  await page.getByRole('button', { name: 'Generate 4 pictures' }).click()
+  await expect.poll(async () => (await rig.requests()).images.length).toBeGreaterThan(1)
+  const { images } = await rig.requests()
+  expect(images[0].prompt).toBe('A red fox <lora:watercolour:0.7>')
+  expect(images[1].prompt).toContain('<lora:watercolour:0.7> <lora:film_grain:1>')
+})
+
 test('plan variations', async ({ rig }) => {
   const { page } = rig
   await page.getByRole('tab', { name: 'Variations' }).click()

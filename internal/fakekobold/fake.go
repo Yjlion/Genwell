@@ -98,6 +98,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"name": "DPM++ 2M", "aliases": []string{"dpm++2m", "dpmpp_2m"}}})
 	case "/sdapi/v1/schedulers":
 		send(w, 200, []any{map[string]any{"name": "discrete"}, map[string]any{"name": "karras"}, map[string]any{"name": "sgm_uniform"}})
+	case "/sdapi/v1/loras":
+		send(w, 200, []any{map[string]any{"name": "watercolour", "path": "/loras/watercolour.safetensors"}, map[string]any{"name": "film_grain", "path": "/loras/film_grain.safetensors"}})
 	case "/sdapi/v1/progress":
 		if !secure() {
 			return

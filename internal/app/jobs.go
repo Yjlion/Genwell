@@ -297,7 +297,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		if !conn.Profile.Edits {
 			return fmt.Errorf("the loaded model (%s) cannot edit pictures. Check the picture again for a different fix", conn.Profile.Name)
 		}
-		req.Refs, req.Prompt = [][]byte{parent}, p.Instruction
+		req.Refs, req.Prompt = [][]byte{parent}, ai.SameLoras(p.Instruction, im.Prompt)
 	case p.Kind == fix.Redraw:
 		var err error
 		if req.Init, err = fix.Fit(parent, s.Width, s.Height); err != nil {
@@ -318,7 +318,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 			req.Mask = patch.Mask
 		}
 		req.Width, req.Height = patch.Width, patch.Height
-		req.Prompt = ai.Finish(p.AreaPrompt, conn.Profile)
+		req.Prompt = ai.SameLoras(ai.Finish(p.AreaPrompt, conn.Profile), im.Prompt)
 	}
 
 	raw, err := b.Generate(ctx, req, func(p backend.Progress) { a.progress(j, p) })

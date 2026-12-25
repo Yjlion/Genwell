@@ -201,6 +201,15 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 		for _, s := range sch {
 			caps.Schedulers = append(caps.Schedulers, s.Name)
 		}
+		var loras []struct {
+			Name string `json:"name"`
+		}
+		_ = c.do(ctx, "GET", "/sdapi/v1/loras", nil, &loras) // older versions have none
+		for _, l := range loras {
+			if l.Name != "" && !strings.ContainsAny(l.Name, ":>") { // would break the tag
+				caps.Loras = append(caps.Loras, l.Name)
+			}
+		}
 	}
 	return caps, nil
 }

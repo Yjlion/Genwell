@@ -3,7 +3,7 @@ export type Override = { steps?: number; cfg?: number; guidance?: number; sample
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean }
 export type Caps = {
   kind: string; version: string; image: boolean; text: boolean; vision: boolean; imageModel: string; textModel: string
-  models?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null
+  models?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {
   status: 'connecting' | 'online' | 'offline' | 'password' | 'error'; url: string; error?: string; caps: Caps

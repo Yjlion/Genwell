@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { attempt, post } from './api'
 import type { Item, Mode, Picture, Shape, State } from './types'
 
-export type Plan = { mode: Mode; request: string; shape: Shape; negative: string; seed: number; items: (Item & { key: number })[] }
+export type Plan = { mode: Mode; request: string; shape: Shape; negative: string; seed: number; loras?: Lora[]; items: (Item & { key: number })[] }
+export type Lora = { name: string; strength: number }
 
 const modes: [Mode, string, string][] = [
   ['single', 'Single', 'One idea, as many tries as you like.'],
@@ -23,10 +24,10 @@ type Better = { model: string; from: string; prompt: string; negative: string; n
 
 /** Everything in the form, kept so that closing the window loses nothing. */
 type Draft = {
-  mode: Mode; idea: string; vary: string; shape: Shape; counts: Record<Mode, number>; seed: number
+  mode: Mode; idea: string; vary: string; shape: Shape; counts: Record<Mode, number>; seed: number; loras: Lora[]
   better: Better | null; useBetter: boolean; typed: { model: string; text: string } | null; plan: Plan | null
 }
-const blank: Draft = { mode: 'single', idea: '', vary: '', shape: 'square', counts: { single: 1, variations: 4, sequence: 4 }, seed: 0, better: null, useBetter: true, typed: null, plan: null }
+const blank: Draft = { mode: 'single', idea: '', vary: '', shape: 'square', counts: { single: 1, variations: 4, sequence: 4 }, seed: 0, loras: [], better: null, useBetter: true, typed: null, plan: null }
 
 /** Saves the draft a moment after the last change, and at once when the window closes. */
 function useDraft(draft: Draft) {
@@ -47,9 +48,15 @@ function useDraft(draft: Draft) {
   }, [text])
 }
 
-const sendPlan = (p: Plan) => attempt(() => post('generate', {
+// koboldcpp reads LoRAs from tags in the prompt.
+const loraTag = /<lora:([^:>]+):([^>]+)>/g
+const withLoras = (prompt: string, loras: Lora[] | undefined, offered: string[] | undefined) =>
+  [prompt, ...(loras ?? []).filter((l) => offered?.includes(l.name)).map((l) => `<lora:${l.name}:${l.strength}>`)].join(' ')
+const withoutTags = (text: string) => text.replace(loraTag, '').trim()
+
+const sendPlan = (p: Plan, offered?: string[]) => attempt(() => post('generate', {
   mode: p.mode, request: p.request, shape: p.shape, seed: p.seed, negative: p.negative, count: 1,
-  items: p.items.filter((i) => i.prompt.trim()).map(({ title, prompt }) => ({ title, prompt })),
+  items: p.items.filter((i) => i.prompt.trim()).map(({ title, prompt }) => ({ title, prompt: withLoras(prompt, p.loras, offered) })),
 }))
 
 export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | null; onPlan: (p: Plan | null) => void; reuse: Reuse | null }) {
@@ -64,6 +71,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   const [useBetter, setUseBetter] = useState(kept.useBetter)
   const [typed, setTyped] = useState(kept.typed) // the negative prompt, if the person changed it
   const [seed, setSeedValue] = useState(kept.seed) // 0 = new every time
+  const [loras, setLorasValue] = useState(kept.loras)
   const [busy, setBusy] = useState(false)
   const abort = useRef<AbortController | null>(null)
 
@@ -84,22 +92,28 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   const drawing = s.jobs.some((j) => j.status === 'running')
 
   useEffect(() => { if (kept.plan) onPlan({ ...kept.plan, items: kept.plan.items.map((i) => ({ ...i, key: keys++ })) }) }, [])
-  useDraft({ mode, idea, vary, shape, counts, seed, better: anyBetter, useBetter, typed, plan })
+  useDraft({ mode, idea, vary, shape, counts, seed, loras, better: anyBetter, useBetter, typed, plan })
 
   useEffect(() => {
     if (!reuse) return
     const { pic } = reuse
-    const own = pic.mode === 'single' && pic.request ? pic.request : `${pic.title}: ${pic.prompt}`
+    const prompt = withoutTags(pic.prompt)
+    const own = pic.mode === 'single' && pic.request ? withoutTags(pic.request) : `${pic.title}: ${prompt}`
     setMode('single')
     setIdea(own)
-    setBetter(pic.prompt === own ? null : { from: own, prompt: pic.prompt, negative: '', notes: 'The prompt this picture was made with.' })
+    setBetter(prompt === own ? null : { from: own, prompt, negative: '', notes: 'The prompt this picture was made with.' })
     setUseBetter(true)
     setNegative(pic.model === conn.caps.imageModel ? pic.negative : pic.negative || null)
     setShape(nearest(pic.settings.width, pic.settings.height))
     setCounts((c) => ({ ...c, single: 1 }))
     setSeed(reuse.seed)
+    setLoras([...pic.prompt.matchAll(loraTag)].map((m) => ({ name: m[1], strength: parseFloat(m[2]) || 1 })))
   }, [reuse])
 
+  function setLoras(v: Lora[]) {
+    setLorasValue(v)
+    if (plan) onPlan({ ...plan, loras: v })
+  }
   function setSeed(v: number) {
     setSeedValue(v)
     if (plan) onPlan({ ...plan, seed: v })
@@ -117,13 +131,13 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   })
   const makePlan = () => think(async (signal) => {
     const r = await post<{ items: Item[]; negative: string }>('plan', { mode, idea, vary, count }, signal)
-    const made: Plan = { mode, request: idea, shape, seed, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) }
+    const made: Plan = { mode, request: idea, shape, seed, loras, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) }
     // If it cannot be generated after all, the plan is still there to try again.
-    onPlan(rightAway && (await sendPlan(made)) ? null : made)
+    onPlan(rightAway && (await sendPlan(made, conn.caps.loras)) ? null : made)
   })
   const generate = () => attempt(() => post('generate', {
     mode: 'single', request: idea, shape, count, seed, negative: keepOut,
-    items: [{ title: '', prompt: improved ? improved.prompt : idea }],
+    items: [{ title: '', prompt: withLoras(improved ? improved.prompt : idea, loras, conn.caps.loras) }],
   }))
   const main = () => {
     if (!idea.trim() || busy) return
@@ -198,6 +212,8 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
         </details>
       )}
 
+      <Loras offered={conn.caps.loras ?? []} chosen={loras} onChange={setLoras} />
+
       <details open={seed > 0 || undefined}>
         <summary>More options</summary>
         <div className="field">
@@ -206,6 +222,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
             <input id="seed" inputMode="numeric" value={seed || ''} placeholder="New every time" onChange={(e) => setSeed(Math.min(maxSeed, parseInt(e.target.value.replace(/\D/g, '')) || 0))} />
             <button disabled={!seed} onClick={() => setSeed(0)}>Clear</button>
           </div>
+          {conn.status === 'online' && conn.caps.kind === 'kobold' && !conn.caps.loras?.length && <small>To choose LoRAs here, give koboldcpp a folder of them as its image LoRA.</small>}
           <small>{seed && mode !== 'sequence' && count > 1 ? 'The first picture uses this seed, and each one after it the next number.' : 'The same seed, prompt and settings give the same picture.'}</small>
         </div>
       </details>
@@ -233,6 +250,37 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   )
 }
 
+function Loras({ offered, chosen, onChange }: { offered: string[]; chosen: Lora[]; onChange: (l: Lora[]) => void }) {
+  if (!offered.length && !chosen.length) return null
+  const set = (name: string, strength: number) => onChange(chosen.map((l) => (l.name === name ? { name, strength } : l)))
+  const free = offered.filter((n) => !chosen.some((l) => l.name === n))
+  return (
+    <details open={chosen.length > 0 || undefined}>
+      <summary>LoRAs{chosen.length > 0 && ` (${chosen.length})`}</summary>
+      <div className="field">
+        {chosen.map((l) => {
+          const there = offered.includes(l.name)
+          return (
+            <div className="lora" key={l.name}>
+              <span title={l.name}>{l.name}{!there && <small> not in koboldcpp, so not used</small>}</span>
+              <input type="number" step={0.1} min={-2} max={2} aria-label={`Strength of ${l.name}`} defaultValue={l.strength} disabled={!there}
+                onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) set(l.name, Math.max(-2, Math.min(2, v))) }} />
+              <button className="quiet" aria-label={`Remove ${l.name}`} onClick={() => onChange(chosen.filter((x) => x !== l))}>Remove</button>
+            </div>
+          )
+        })}
+        {free.length > 0 && chosen.length < 10 && (
+          <select aria-label="Add a LoRA" value="" onChange={(e) => onChange([...chosen, { name: e.target.value, strength: 1 }])}>
+            <option value="" disabled>Add a LoRA…</option>
+            {free.map((n) => <option key={n}>{n}</option>)}
+          </select>
+        )}
+        <small>A LoRA only works with the kind of model it was made for.</small>
+      </div>
+    </details>
+  )
+}
+
 export function PlanSheet({ s, plan, onChange }: { s: State; plan: Plan; onChange: (p: Plan | null) => void }) {
   const ref = useRef<HTMLElement>(null)
   useEffect(() => { ref.current?.scrollIntoView({ block: 'start' }) }, [plan.request])
@@ -241,7 +289,7 @@ export function PlanSheet({ s, plan, onChange }: { s: State; plan: Plan; onChang
   const online = s.conn.status === 'online' && s.conn.caps.image
 
   async function go() {
-    if (await sendPlan(plan)) onChange(null)
+    if (await sendPlan(plan, s.conn.caps.loras)) onChange(null)
   }
   return (
     <section className="plan" ref={ref}>

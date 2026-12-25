@@ -568,3 +568,29 @@ func TestDraftAndOptionsAreKept(t *testing.T) {
 		t.Errorf("%.300s", s)
 	}
 }
+
+func TestFixesKeepLoras(t *testing.T) {
+	t.Parallel()
+	for _, model := range []string{"juggernautXL_v9", "flux1-kontext-dev"} {
+		r := start(t, fakekobold.Options{Model: model, NoText: true}, nil).connect()
+		if l := r.conn.Caps.Loras; len(l) != 2 || l[0] != "watercolour" {
+			t.Errorf("loras: %v", l)
+		}
+		r.generate(one("a fox <lora:watercolour:0.8>"))
+		r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+		id := r.Lib.List()[0].ID
+		if err := r.Fix(id, fix.Proposal{Kind: fix.Area, AreaPrompt: "a gull", Box: &ai.Box{Left: 10, Top: 10, Right: 20, Bottom: 20}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Edit(id, EditRequest{Words: "at night"}); err != nil {
+			t.Fatal(err)
+		}
+		r.wait("fixes", func() bool { return r.idle() && len(r.Lib.List()) == 3 })
+		imgs, _ := r.fake.Requests()
+		for _, im := range imgs {
+			if p := im["prompt"].(string); strings.Count(p, "<lora:watercolour:0.8>") != 1 {
+				t.Errorf("%s: %q", model, p)
+			}
+		}
+	}
+}

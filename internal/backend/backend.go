@@ -37,6 +37,7 @@ type Caps struct {
 	Models     []string  `json:"models,omitempty"` // image models to choose from (AI Horde)
 	Samplers   []Sampler `json:"samplers"`
 	Schedulers []string  `json:"schedulers"`
+	Loras      []string  `json:"loras,omitempty"` // names for <lora:name:strength>
 }
 
 // ImageRequest is one picture to make. Zero values mean "leave it to the server".

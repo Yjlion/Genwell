@@ -74,6 +74,8 @@ details[open] > summary { margin-bottom: 8px; }
 .stepper { display: flex; gap: 4px; }
 .stepper input { width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 .stepper button { width: 36px; padding: 0; font-size: 17px; }
+.lora { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 8px; align-items: center; }
+.lora span { overflow-wrap: anywhere; }
 .better { display: grid; gap: 8px; }
 .better.stale textarea { opacity: .5; }
 .actions { display: grid; gap: 8px; position: sticky; bottom: -16px; margin: auto -16px -16px; padding: 12px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }

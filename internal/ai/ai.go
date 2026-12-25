@@ -106,6 +106,15 @@ func withLoras(prompt, loras string) string {
 	return prompt + " " + loras
 }
 
+// SameLoras gives a prompt the LoRAs of another, unless it names its own.
+func SameLoras(prompt, other string) string {
+	if loraRe.MatchString(prompt) {
+		return prompt
+	}
+	_, loras := splitLoras(other)
+	return withLoras(prompt, loras)
+}
+
 // Finish adds the quality tags a family expects, without repeating any.
 func Finish(prompt string, p models.Profile) string {
 	prompt = strings.TrimSpace(strings.Trim(strings.TrimSpace(prompt), ","))
