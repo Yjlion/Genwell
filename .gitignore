@@ -5,6 +5,7 @@ web/dist/*
 genwell-data/
 /genwell
 /genwell.exe
+/rsrc_windows_*.syso
 test-results/
 /docs/screenshots/extra/
 /docs/_site/

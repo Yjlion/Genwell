@@ -7,6 +7,12 @@ cd web && npm ci && npm run build && cd ..
 go build -o genwell .
 ```
 
+On Windows, run this before `go build` to give the program its icon and version details:
+
+```bash
+go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64
+```
+
 ## Try it without a graphics card
 
 `go run ./cmd/fakekobold` starts a stand-in koboldcpp, which answers with test patterns.

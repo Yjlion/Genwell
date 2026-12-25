@@ -11,6 +11,14 @@ There is nothing to install. It runs from any folder or a USB disk, and keeps pi
 
 The window uses Edge, Chrome, Chromium or Brave, whichever you have. Without one, Genwell opens in a tab of your default browser.
 
+### If your antivirus reports a virus
+
+This is different from the "unknown" warning above. New, unsigned programs are sometimes reported by mistake, but do not assume so, and do not allow the file yet:
+
+1. Check that you have the original file. In PowerShell, run `Get-FileHash .\genwell.exe` in its folder and compare the result with `SHA256SUMS.txt` on the [release page](https://github.com/yjlion/genwell/releases). If they differ, delete the file.
+2. If they match, [send the file to Microsoft](https://www.microsoft.com/wdsi/filesubmission) as incorrectly detected, and [open an issue](https://github.com/yjlion/genwell/issues) with the name of the detection.
+3. Wait for Microsoft's answer before running it.
+
 ## Set up koboldcpp
 
 1. Choose an image model under **Image Gen**.

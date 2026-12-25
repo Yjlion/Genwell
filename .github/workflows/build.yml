@@ -63,7 +63,12 @@ jobs:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
         run: |
           GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o dist/genwell-linux-x64 .
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$VERSION" -o dist/genwell.exe .
+          # The icon and version details. Windows wants a plain number.
+          number=0.0.0
+          if [[ "$VERSION" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then number=${BASH_REMATCH[1]}; fi
+          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --file-version "$number" --product-version "$number"
+          # Not stripped (-s -w): virus scanners distrust stripped, unsigned programs more.
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -X main.version=$VERSION" -o dist/genwell.exe .
           cd dist && sha256sum genwell-linux-x64 genwell.exe > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -90,6 +95,29 @@ jobs:
         with:
           name: genwell
           path: dist
+      # A clean result does not prove that Defender on a PC, which also asks
+      # Microsoft's cloud, will agree. A detection here does stop the release.
+      - name: Scan with Microsoft Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          if (-not (Test-Path $scanner)) {
+            Write-Output '::warning::Defender was not found, so genwell.exe was NOT scanned.'
+            exit 0
+          }
+          & $scanner -SignatureUpdate
+          # -DisableRemediation also makes it ignore the runner's excluded folders.
+          $out = & $scanner -Scan -ScanType 3 -File (Resolve-Path dist/genwell.exe).Path -DisableRemediation | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $out
+          if ($code -eq 0 -and $out -match 'found no threats') { exit 0 }
+          if ($out -match 'found \d+ threat|Threat\s*:') {
+            Write-Output '::error::Defender detected a threat in genwell.exe.'
+            exit 1
+          }
+          Write-Output "::warning::Defender could not finish (exit code $code), so genwell.exe was NOT scanned."
+          exit 0
       - run: ${{ matrix.run }}
 
   release:
