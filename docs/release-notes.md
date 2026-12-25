@@ -19,6 +19,7 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 **Fixed**
 
+- Pictures failed with SD 1.5 models such as picx_real if the prompt had an accent, a degree sign or an emoji.
 - After you changed your idea, the improved prompt for the old idea was still used.
 - Checking forgot earlier changes, so Auto-fix could undo them.
 - The gallery loads faster, because thumbnails are kept.

@@ -25,6 +25,7 @@ type Options struct {
 	BadJSON                   bool // text model rambles
 	CleanChecks               bool // vision model never finds a problem
 	FailImages                bool
+	FailAccents               bool // like CLIP models: no picture if the prompt has an é
 	StepTime                  time.Duration
 	Configs                   map[string]string // admin mode: setups and their image models
 	AdminPassword             string
@@ -250,7 +251,7 @@ func (s *Server) image(w http.ResponseWriter, body map[string]any, o Options) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		img := ""
-		if !s.abort && !o.FailImages {
+		if !s.abort && !o.FailImages && !(o.FailAccents && strings.ContainsAny(fmt.Sprint(body["prompt"], body["negative_prompt"]), "éж")) {
 			img = Picture(num(body["width"]), num(body["height"]), int64(num(body["seed"])), 0)
 			s.last[key] = img
 		}
