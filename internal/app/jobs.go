@@ -219,7 +219,9 @@ func (a *App) progress(j *job, p backend.Progress) {
 	}
 }
 
-func newSeed() int64 { return rand.Int64N(1<<31-2) + 1 }
+const maxSeed = 1<<31 - 1
+
+func newSeed() int64 { return rand.Int64N(maxSeed) + 1 }
 
 func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn) error {
 	if !conn.Caps.Image {
@@ -477,6 +479,7 @@ type GenerateRequest struct {
 	Shape    string `json:"shape"`
 	Count    int    `json:"count"`
 	Items    []Item `json:"items"`
+	Seed     int64  `json:"seed"` // 0 = a new one for every picture
 }
 
 // Generate queues pictures and returns the batch ID.
@@ -513,12 +516,22 @@ func (a *App) Generate(r GenerateRequest) (string, error) {
 	if trim(r.Request) == "" {
 		r.Request = items[0].Prompt
 	}
-	batch, seed := library.NewID(), newSeed()
+	if r.Seed < 0 || r.Seed > maxSeed {
+		return "", fmt.Errorf("the seed must be a whole number up to %d", maxSeed)
+	}
+	batch, seed := library.NewID(), r.Seed
+	if seed == 0 {
+		seed = newSeed()
+	}
 	size := models.Resolve(conn.Profile, conn.Override, conn.Caps, r.Shape)
 	var js []*job
 	for i, it := range items {
 		if r.Mode != "sequence" { // a shared seed keeps a sequence's look steadier
-			seed = newSeed()
+			if r.Seed == 0 {
+				seed = newSeed()
+			} else if i > 0 {
+				seed = seed%maxSeed + 1
+			}
 		}
 		title := trim(it.Title)
 		if title == "" {

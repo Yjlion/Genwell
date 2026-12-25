@@ -109,6 +109,30 @@ test('an improved prompt is only used for its own idea', async ({ rig }) => {
   expect((await generate(5)).negative_prompt).toBe('boats')
 })
 
+test('use a picture again', async ({ rig }) => {
+  const { page } = rig
+  await rig.options({ CleanChecks: true })
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+  await page.getByRole('button', { name: 'Landscape' }).click()
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByText('No issues found')).toBeVisible({ timeout: 20_000 })
+  await idea(page).fill('Something else')
+  await page.getByRole('button', { name: 'Square' }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).click()
+  await page.getByRole('button', { name: 'Use again' }).click()
+  await expect(idea(page)).toHaveValue('A red fox')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByText('No issues found')).toHaveCount(2, { timeout: 20_000 })
+  const [a, b] = (await rig.requests()).images
+  expect({ ...b, genkey: '' }).toEqual({ ...a, genkey: '' })
+  await page.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect.poll(async () => (await rig.requests()).images.length).toBe(3)
+  expect((await rig.requests()).images[2].seed).not.toBe(a.seed)
+})
+
 test('paint an area by hand', async ({ rig }) => {
   const { page } = rig
   await rig.options({ CleanChecks: true })

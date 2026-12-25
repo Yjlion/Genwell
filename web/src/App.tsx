@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { attempt, hush, post, useApp, useLive, useToast } from './api'
+import { attempt, hush, post, say, useApp, useLive, useToast } from './api'
 import { Advanced } from './Advanced'
-import { Composer, PlanSheet, type Plan } from './Composer'
+import { Composer, PlanSheet, type Plan, type Reuse } from './Composer'
 import { Connect, modelName } from './Connect'
 import { Gallery, stacks } from './Gallery'
 import { Viewer } from './Viewer'
+import type { Picture } from './types'
 
 export function App() {
   const s = useApp()
@@ -14,6 +15,7 @@ export function App() {
   const [advanced, setAdvanced] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [plan, setPlan] = useState<Plan | null>(null)
+  const [reuse, setReuse] = useState<Reuse | null>(null)
   const all = useMemo(() => (s ? stacks(s.images, s.jobs) : []), [s?.images, s?.jobs])
 
   useEffect(() => {
@@ -24,6 +26,16 @@ export function App() {
   const { conn, prefs } = s
   const online = conn.status === 'online'
   const waiting = s.jobs.filter((j) => j.status !== 'failed')
+
+  function useAgain(pic: Picture) {
+    // An edit or a redrawn area cannot be repeated from the prompt. The picture it was made from can.
+    let from: Picture | undefined = pic
+    while (from && (from.fixKind === 'edit' || from.fixKind === 'area')) from = s!.images.find((i) => i.id === from!.parent)
+    setReuse({ pic, seed: from?.seed ?? 0 })
+    setOpen(null)
+    if (pic.model !== conn.caps.imageModel) say(`This was made with ${pic.model}, so the result will differ`)
+    else if (from !== pic) say('Later edits to this picture are not included')
+  }
 
   return (
     <div className="app">
@@ -54,7 +66,7 @@ export function App() {
         <button className="quiet" onClick={() => attempt(() => post('folder'))}>Open folder</button>
       </header>
 
-      <Composer s={s} plan={plan} onPlan={setPlan} />
+      <Composer s={s} plan={plan} onPlan={setPlan} reuse={reuse} />
 
       <main className="stage">
         {!live && <p className="note bad">Genwell has stopped. Start the program again to continue.</p>}
@@ -77,7 +89,7 @@ export function App() {
         <Gallery s={s} all={all} onOpen={setOpen} empty={!plan} />
       </main>
 
-      {open && <Viewer s={s} all={all} id={open} onOpen={setOpen} />}
+      {open && <Viewer s={s} all={all} id={open} onOpen={setOpen} onReuse={useAgain} />}
       {advanced && <Advanced s={s} onClose={() => setAdvanced(false)} />}
       {connecting && <Connect s={s} onClose={() => setConnecting(false)} />}
       {toast && <Toast key={toast.text} {...toast} />}

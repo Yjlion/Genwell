@@ -411,3 +411,24 @@ func TestChecksRememberEarlierChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestChosenSeed(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{NoText: true}, nil).connect()
+	g := one("a fox")
+	g.Count, g.Seed = 3, maxSeed-1
+	r.generate(g)
+	g.Mode, g.Seed, g.Items = "sequence", 7, []Item{{Prompt: "a"}, {Prompt: "b"}}
+	r.generate(g)
+	r.wait("pictures", func() bool { return r.idle() && len(r.Lib.List()) == 5 })
+	imgs, _ := r.fake.Requests()
+	for i, want := range []float64{maxSeed - 1, maxSeed, 1, 7, 7} {
+		if imgs[i]["seed"] != want {
+			t.Errorf("picture %d has seed %v, not %v", i, imgs[i]["seed"], want)
+		}
+	}
+	g.Seed = maxSeed + 1
+	if _, err := r.Generate(g); err == nil {
+		t.Error("a seed that is too large should be refused")
+	}
+}

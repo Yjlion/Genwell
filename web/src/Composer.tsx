@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { attempt, post } from './api'
-import type { Item, Mode, Shape, State } from './types'
+import type { Item, Mode, Picture, Shape, State } from './types'
 
-export type Plan = { mode: Mode; request: string; shape: Shape; negative: string; items: (Item & { key: number })[] }
+export type Plan = { mode: Mode; request: string; shape: Shape; negative: string; seed: number; items: (Item & { key: number })[] }
 
 const modes: [Mode, string, string][] = [
   ['single', 'Single', 'One idea, as many tries as you like.'],
@@ -13,7 +13,13 @@ const shapes: [Shape, string, number, number][] = [['square', 'Square', 16, 16],
 const aspects = ['lighting', 'camera angle', 'setting', 'outfit', 'art style', 'mood']
 let keys = 0
 
-export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onPlan: (p: Plan | null) => void }) {
+const maxSeed = 2 ** 31 - 1
+const nearest = (w: number, h: number) => shapes.reduce((a, b) => (Math.abs(Math.log((b[2] * h) / (b[3] * w))) < Math.abs(Math.log((a[2] * h) / (a[3] * w))) ? b : a))[0]
+
+/** A picture to fill the form from. seed is 0 if drawing it again could not repeat it. */
+export type Reuse = { pic: Picture; seed: number }
+
+export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | null; onPlan: (p: Plan | null) => void; reuse: Reuse | null }) {
   const { conn } = s
   const [mode, setMode] = useState<Mode>('single')
   const [idea, setIdea] = useState('')
@@ -23,6 +29,7 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
   const [better, setBetter] = useState<{ from: string; prompt: string; negative: string; notes: string } | null>(null)
   const [useBetter, setUseBetter] = useState(true)
   const [negative, setNegative] = useState<string | null>(null) // only what the person typed
+  const [seed, setSeedValue] = useState(0) // 0 = new every time
   const [busy, setBusy] = useState(false)
   const abort = useRef<AbortController | null>(null)
 
@@ -38,6 +45,24 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
   // Suggestions written for one model do not suit another.
   useEffect(() => { setBetter(null); setNegative(null) }, [conn.caps.imageModel, conn.profile.id])
 
+  useEffect(() => {
+    if (!reuse) return
+    const { pic } = reuse
+    const own = pic.mode === 'single' && pic.request ? pic.request : `${pic.title}: ${pic.prompt}`
+    setMode('single')
+    setIdea(own)
+    setBetter(pic.prompt === own ? null : { from: own, prompt: pic.prompt, negative: '', notes: 'The prompt this picture was made with.' })
+    setUseBetter(true)
+    setNegative(pic.model === conn.caps.imageModel ? pic.negative : pic.negative || null)
+    setShape(nearest(pic.settings.width, pic.settings.height))
+    setCounts((c) => ({ ...c, single: 1 }))
+    setSeed(reuse.seed)
+  }, [reuse])
+
+  function setSeed(v: number) {
+    setSeedValue(v)
+    if (plan) onPlan({ ...plan, seed: v })
+  }
   async function think(f: (signal: AbortSignal) => Promise<void>) {
     abort.current = new AbortController()
     setBusy(true)
@@ -51,10 +76,10 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
   })
   const makePlan = () => think(async (signal) => {
     const r = await post<{ items: Item[]; negative: string }>('plan', { mode, idea, vary, count }, signal)
-    onPlan({ mode, request: idea, shape, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) })
+    onPlan({ mode, request: idea, shape, seed, negative: r.negative, items: r.items.map((i) => ({ ...i, key: keys++ })) })
   })
   const generate = () => attempt(() => post('generate', {
-    mode: 'single', request: idea, shape, count, negative: keepOut,
+    mode: 'single', request: idea, shape, count, seed, negative: keepOut,
     items: [{ title: '', prompt: improved ? improved.prompt : idea }],
   }))
   const main = () => {
@@ -130,6 +155,18 @@ export function Composer({ s, plan, onPlan }: { s: State; plan: Plan | null; onP
         </details>
       )}
 
+      <details open={seed > 0 || undefined}>
+        <summary>More options</summary>
+        <div className="field">
+          <label htmlFor="seed">Seed</label>
+          <div className="row">
+            <input id="seed" inputMode="numeric" value={seed || ''} placeholder="New every time" onChange={(e) => setSeed(Math.min(maxSeed, parseInt(e.target.value.replace(/\D/g, '')) || 0))} />
+            <button disabled={!seed} onClick={() => setSeed(0)}>Clear</button>
+          </div>
+          <small>{seed && mode !== 'sequence' && count > 1 ? 'The first picture uses this seed, and each one after it the next number.' : 'The same seed, prompt and settings give the same picture.'}</small>
+        </div>
+      </details>
+
       <div className="actions">
         {busy ? (
           <button className="wide" onClick={() => abort.current?.abort()}>
@@ -155,7 +192,7 @@ export function PlanSheet({ s, plan, onChange }: { s: State; plan: Plan; onChang
   const online = s.conn.status === 'online' && s.conn.caps.image
 
   async function go() {
-    const r = await attempt(() => post('generate', { mode: plan.mode, request: plan.request, shape: plan.shape, negative: plan.negative, count: 1, items: ready.map(({ title, prompt }) => ({ title, prompt })) }))
+    const r = await attempt(() => post('generate', { mode: plan.mode, request: plan.request, shape: plan.shape, seed: plan.seed, negative: plan.negative, count: 1, items: ready.map(({ title, prompt }) => ({ title, prompt })) }))
     if (r) onChange(null)
   }
   return (
