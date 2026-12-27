@@ -237,7 +237,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		if j.larger() {
 			s.Width, s.Height = enlarged(s.Width), enlarged(s.Height)
 		} else if im.Mode == imported || im.Enlarged { // it can have any size, but models cannot draw any size
-			s.Width, s.Height = models.FitArea(float64(s.Width)/float64(s.Height), models.Side(conn.Profile, conn.Override))
+			s.Width, s.Height = conn.Profile.FitArea(float64(s.Width)/float64(s.Height), models.Side(conn.Profile, conn.Override))
 		}
 	}
 	im.Model = conn.Caps.ImageModel
@@ -336,7 +336,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 			mask = fix.MaskFromBox(*p.Box, s.Width, s.Height)
 		}
 		var err error
-		if patch, err = fix.Prepare(parent, mask, models.Side(conn.Profile, conn.Override)); err != nil {
+		if patch, err = fix.Prepare(parent, mask, conn.Profile, models.Side(conn.Profile, conn.Override)); err != nil {
 			return err
 		}
 		req.Init, req.Denoise = patch.Init, j.denoise
@@ -617,6 +617,8 @@ func (a *App) Upscale(id string, times int) error {
 		return errors.New("AI Horde cannot make pictures larger")
 	case times == 0 && enlarged(long) > maxRedrawn:
 		return fmt.Errorf("this picture is too large for the image model to redraw. Load an upscaler in koboldcpp to go past %d pixels", maxRedrawn)
+	case times == 0 && conn.Profile.MaxSide > 0 && enlarged(long) > conn.Profile.MaxSide:
+		return fmt.Errorf("%s draws larger pictures badly. Load an upscaler in koboldcpp to make this one larger", conn.Profile.Name)
 	case times == 0:
 	case times != 2 && times != 4:
 		return errors.New("choose 2 or 4 times")

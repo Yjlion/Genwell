@@ -17,11 +17,13 @@ async function until(what, seconds, f) {
   throw new Error('timed out: ' + what)
 }
 
-async function status(data) {
+async function call(data, path, body) {
   const { Addr, Token } = JSON.parse(readFileSync(join(data, 'running.json'), 'utf8'))
   const hello = await fetch(`http://${Addr}/?t=${Token}`, { redirect: 'manual' })
-  return (await fetch(`http://${Addr}/api/status`, { headers: { cookie: hello.headers.get('set-cookie').split(';')[0] } })).json()
+  const headers = { cookie: hello.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' }
+  return (await fetch(`http://${Addr}/api/${path}`, { headers, method: body ? 'POST' : 'GET', body: body && JSON.stringify(body) })).json()
 }
+const status = (data) => call(data, 'status')
 
 // Only the browser that uses this test's own profile folder.
 function closeWindow(profile) {
@@ -58,6 +60,15 @@ async function run(readOnly) {
     }
     const again = spawnSync(exe, [], { env, timeout: 15_000 })
     if (again.status !== 0) throw new Error('a second start should hand over and quit')
+    if (st.tray) {
+      closeWindow(join(data, 'window'))
+      await until('the window to close', 25, async () => (await status(data)).windows === 0)
+      await sleep(9000) // longer than the grace after which it would quit
+      if (code !== null) throw new Error('quit instead of staying in the tray')
+      if (spawnSync(exe, [], { env, timeout: 15_000 }).status !== 0) throw new Error('a second start should reopen the window')
+      await until('the window to reopen', 45, async () => (await status(data)).windows > 0)
+      await call(data, 'options', { quitOnClose: true })
+    } else if (win) console.log('warning: no tray icon here, so staying in the tray was NOT tested')
     closeWindow(join(data, 'window'))
     await until('Genwell to quit after its window closed', 25, () => code !== null)
     if (code !== 0) throw new Error('exit code ' + code)

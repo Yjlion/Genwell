@@ -39,8 +39,10 @@ export function Advanced({ s, onClose }: { s: State; onClose: () => void }) {
         <small>{how} Change it if <b>{conn.caps.imageModel}</b> is something else.</small>
       </label>
       {canFast && <label className="switch"><input type="checkbox" checked={d.fast} onChange={(e) => save(o, d.family, e.target.checked)} />Fast version (Turbo, Lightning, Hyper, DMD)</label>}
+      {!conn.profile.oneStep && <>
       {num('steps', 'Steps', auto.steps, 'More steps take longer. Past the recommended number, little improves.')}
       {num('cfg', 'CFG', auto.cfg, 'How strictly the prompt is followed. At 1, the negative prompt has no effect.', 0.5)}
+      </>}
       {num('guidance', 'Guidance', auto.guidance ?? 0, 'Only used by the Flux family.', 0.5)}
       {num('side', 'Size', conn.profile.side, 'Side of a square picture in pixels. Lower it if you run out of video memory.', 64)}
       {pick('sampler', 'Sampler', auto.sampler, (conn.caps.samplers ?? []).map((x) => [x.aliases?.[0] ?? x.name, x.name]))}

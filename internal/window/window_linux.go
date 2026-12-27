@@ -21,6 +21,9 @@ func find() string {
 // OpenTab shows url in the default browser.
 func OpenTab(url string) error { return exec.Command("xdg-open", url).Start() }
 
+// Focus is only needed for the tray icon, which Linux does not have.
+func Focus() bool { return false }
+
 // Reveal opens the file manager at a file or folder.
 func Reveal(path string) error {
 	if st, err := os.Stat(path); err == nil && !st.IsDir() {

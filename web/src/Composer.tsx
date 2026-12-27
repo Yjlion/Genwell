@@ -73,7 +73,9 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   const [seed, setSeedValue] = useState(kept.seed) // 0 = new every time
   const [loras, setLorasValue] = useState(kept.loras)
   const [busy, setBusy] = useState(false)
+  const [undo, setUndo] = useState<(() => void) | null>(null) // brings back what Start over cleared
   const abort = useRef<AbortController | null>(null)
+  const ideaBox = useRef<HTMLTextAreaElement>(null)
 
   const online = conn.status === 'online' && conn.caps.image
   const canThink = conn.status === 'online' && conn.caps.text
@@ -110,6 +112,16 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
     setLoras([...pic.prompt.matchAll(loraTag)].map((m) => ({ name: m[1], strength: parseFloat(m[2]) || 1 })))
   }, [reuse])
 
+  const empty = !idea && !vary && !anyBetter && !typed && !seed && !plan
+  useEffect(() => { if (!empty) setUndo(null) }, [empty])
+  function startOver() {
+    abort.current?.abort()
+    setUndo(() => () => {
+      setIdea(idea); setVary(vary); setAnyBetter(anyBetter); setUseBetter(useBetter); setTyped(typed); setSeedValue(seed); onPlan(plan)
+    })
+    setIdea(''); setVary(''); setAnyBetter(null); setUseBetter(true); setTyped(null); setSeedValue(0); onPlan(null)
+    ideaBox.current?.focus()
+  }
   function setLoras(v: Lora[]) {
     setLorasValue(v)
     if (plan) onPlan({ ...plan, loras: v })
@@ -152,11 +164,15 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
       </div>
       <p className="hint">{modes.find((m) => m[0] === mode)![2]}</p>
 
-      <label className="field">
-        <span>Your idea</span>
-        <textarea value={idea} rows={5} onChange={(e) => setIdea(e.target.value)} autoFocus
+      <div className="field">
+        <div className="row">
+          <label htmlFor="idea" className="grow">Your idea</label>
+          {empty && undo ? <button className="quiet small" onClick={undo}>Undo</button>
+            : <button className="quiet small" disabled={empty} title="Empty the idea, prompts, seed and planned pictures" onClick={startOver}>Start over</button>}
+        </div>
+        <textarea id="idea" ref={ideaBox} value={idea} rows={5} onChange={(e) => setIdea(e.target.value)} autoFocus
           placeholder={mode === 'sequence' ? 'An old lighthouse keeper sails out in a storm and finds an island' : 'A red fox asleep in the snow at sunset'} />
-      </label>
+      </div>
 
       {mode === 'variations' && (
         <div className="field">

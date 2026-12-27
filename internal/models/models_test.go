@@ -40,7 +40,7 @@ func TestDetectName(t *testing.T) {
 		"Qwen-Image-Edit-2511-Lightning-8steps": {"qwen-edit", true, 8},
 		"sd3.5_medium":                          {"sd3", false, 0},
 		"mysteryModel_v2":                       {"other", false, 0},
-		"sdxs-512-tinySDdistilled_Q8_0":         {"sd15", true, 1},
+		"sdxs-512-tinySDdistilled_Q8_0":         {"sdxs", true, 1},
 	} {
 		d := DetectName(name)
 		if d.Family != want.family || d.Fast != want.fast || d.Steps != want.steps {
@@ -107,6 +107,7 @@ func TestDetectFile(t *testing.T) {
 	for _, c := range []struct{ name, path, want string }{
 		{"mystery", safetensors(t, unet), "sd15"},
 		{"mystery", safetensors(t, unet, "conditioner.embedders.1.model.ln_final.weight"), "sdxl"},
+		{"sdxs-512-tinySDdistilled_Q8_0", safetensors(t, unet), "sdxs"},
 		{"myPonyMix", safetensors(t, unet, "conditioner.embedders.1.model.ln_final.weight"), "pony"},
 		{"dreamshaper_8", safetensors(t, unet, "model.diffusion_model.label_emb.0.0.weight"), "sdxl"}, // the file beats the name
 		{"mystery", gguf(t, "flux", "double_blocks.0.img_mod.lin.weight", "guidance_in.in_layer.weight"), "flux-dev"},
@@ -141,7 +142,7 @@ func TestProfilesAreSane(t *testing.T) {
 				if s.Width%64 != 0 || s.Height%64 != 0 || s.Steps < 1 || s.Steps > 80 || s.CFG < 1 || s.Sampler == "" {
 					t.Errorf("%s %s: %+v", p.ID, shape, s)
 				}
-				if a, want := float64(s.Width*s.Height), float64(p.Side*p.Side); a < want*0.8 || a > want*1.8 {
+				if a, want := float64(s.Width*s.Height), float64(p.Side*p.Side); a < want*0.8 && p.MaxSide == 0 || a > want*1.8 {
 					t.Errorf("%s %s: odd pixel count %dx%d", p.ID, shape, s.Width, s.Height)
 				}
 			}
@@ -164,6 +165,26 @@ func TestProfilesAreSane(t *testing.T) {
 	// Samplers the server does not list are never sent.
 	if s := Resolve(Get("sdxl", false, 0), Override{}, backend.Caps{}, ""); s.Sampler != "" || s.Scheduler != "" {
 		t.Errorf("sent unlisted sampler: %+v", s)
+	}
+}
+
+func TestSDXS(t *testing.T) {
+	caps := backend.Caps{Samplers: []backend.Sampler{{Name: "Euler"}}, Schedulers: []string{"karras", "sgm_uniform"}}
+	p := Get("sdxs", true, 1)
+	for shape, want := range map[string][2]int{"square": {512, 512}, "portrait": {384, 576}, "landscape": {576, 384}, "wide": {576, 320}} {
+		if s := Resolve(p, Override{}, caps, shape); s.Width != want[0] || s.Height != want[1] || s.Steps != 1 || s.CFG != 1 || s.Scheduler != "sgm_uniform" {
+			t.Errorf("%s: %+v", shape, s)
+		}
+	}
+	// koboldcpp draws one step whatever is asked, and nothing at all with karras.
+	steps, cfg, sched := 20, 7.0, "karras"
+	if s := Resolve(p, Override{Steps: &steps, CFG: &cfg, Scheduler: &sched}, caps, "square"); s.Steps != 1 || s.CFG != 1 || s.Scheduler != "" {
+		t.Errorf("overrides: %+v", s)
+	}
+	for _, ratio := range []float64{0.3, 0.66, 1, 1.5, 3} {
+		if w, h := p.FitArea(ratio, 512); max(w, h) > 576 {
+			t.Errorf("ratio %v: %dx%d", ratio, w, h)
+		}
 	}
 }
 

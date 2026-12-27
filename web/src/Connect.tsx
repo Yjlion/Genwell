@@ -99,6 +99,9 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
         </select>
       </label>
       <small>From the next start. Its address is {location.origin}, which works while it is running, in any browser Genwell has opened before.</small>
+      {s.tray && (
+        <label className="switch"><input type="checkbox" checked={!prefs.quitOnClose} onChange={(e) => attempt(() => post('options', { quitOnClose: !e.target.checked }))} />Keep running in the tray when the window is closed</label>
+      )}
       <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
     </Dialog>
   )

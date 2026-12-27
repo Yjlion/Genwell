@@ -33,8 +33,9 @@ type Prefs struct {
 	HordeModel    string            `json:"hordeModel,omitempty"`
 	AutoCheck     bool              `json:"autoCheck"`
 	AutoFix       bool              `json:"autoFix"`
-	OpenTab       bool              `json:"openTab,omitempty"`   // a browser tab instead of a window
-	RightAway     bool              `json:"rightAway,omitempty"` // generate a plan without showing it first
+	OpenTab       bool              `json:"openTab,omitempty"`     // a browser tab instead of a window
+	RightAway     bool              `json:"rightAway,omitempty"`   // generate a plan without showing it first
+	QuitOnClose   bool              `json:"quitOnClose,omitempty"` // instead of staying in the tray
 	Models        map[string]Choice `json:"models"`
 }
 
@@ -74,6 +75,7 @@ type App struct {
 	adminPassword string
 	loading       loading
 	draft         json.RawMessage // the unfinished form, in the window's own format
+	tray          bool            // there is a tray icon
 	b             backend.Backend
 	conn          Conn
 	jobs          []*job
@@ -392,8 +394,9 @@ func (a *App) SetAuto(check, fix bool) {
 // Options are switches that only change how Genwell itself behaves. Nil means
 // unchanged.
 type Options struct {
-	OpenTab   *bool `json:"openTab"`
-	RightAway *bool `json:"rightAway"`
+	OpenTab     *bool `json:"openTab"`
+	RightAway   *bool `json:"rightAway"`
+	QuitOnClose *bool `json:"quitOnClose"`
 }
 
 // SetOptions stores them.
@@ -406,6 +409,9 @@ func (a *App) SetOptions(o Options) {
 	if o.RightAway != nil {
 		a.prefs.RightAway = *o.RightAway
 	}
+	if o.QuitOnClose != nil {
+		a.prefs.QuitOnClose = *o.QuitOnClose
+	}
 	a.savePrefs()
 	a.emit("prefs", a.publicPrefs())
 }
@@ -417,6 +423,28 @@ func (a *App) OpensTab() bool {
 	return a.prefs.OpenTab
 }
 
+// SetTray records that Genwell has an icon in the system tray.
+func (a *App) SetTray() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.tray = true
+}
+
+// InTray reports whether there is a tray icon.
+func (a *App) InTray() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.tray
+}
+
+// StaysOpen reports whether to keep running without a window. Without a tray
+// icon there would be no way to see that.
+func (a *App) StaysOpen() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.tray && !a.prefs.QuitOnClose
+}
+
 type publicPrefs struct {
 	Recent      []string `json:"recent"`
 	Remember    bool     `json:"remember"`
@@ -426,10 +454,11 @@ type publicPrefs struct {
 	AutoFix     bool     `json:"autoFix"`
 	OpenTab     bool     `json:"openTab"`
 	RightAway   bool     `json:"rightAway"`
+	QuitOnClose bool     `json:"quitOnClose"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway}
+	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose}
 }
 
 // Subscribe returns a stream of events, starting with the full state.
@@ -443,7 +472,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	}
 	ch <- event("state", map[string]any{
 		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
-		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(), "draft": a.draft,
+		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
 	})
 	a.subs[ch] = true
 	return ch, func() {

@@ -20,11 +20,15 @@ import (
 
 	"github.com/yjlion/genwell/internal/app"
 	"github.com/yjlion/genwell/internal/server"
+	"github.com/yjlion/genwell/internal/tray"
 	"github.com/yjlion/genwell/internal/window"
 )
 
 //go:embed all:web/dist
 var ui embed.FS
+
+//go:embed winres/icon.png
+var icon []byte
 
 var version = "dev"
 
@@ -100,6 +104,27 @@ func run() error {
 		return nil
 	}
 
+	show := func() {
+		if s.IdleFor() == 0 && !a.OpensTab() && window.Focus() {
+			return
+		}
+		_, _ = open(s.URL())
+	}
+	leave := make(chan struct{}, 1)
+	if stop, err := tray.Start(icon, filepath.Join(dir, "tray.ico"), tray.Actions{
+		Open:   show,
+		Folder: func() { _ = window.Reveal(a.Lib.Dir) },
+		Quit: func() {
+			select {
+			case leave <- struct{}{}:
+			default:
+			}
+		},
+	}); err == nil {
+		a.SetTray()
+		defer stop()
+	}
+
 	exited, err := open(addr)
 	if err != nil {
 		return fmt.Errorf("no web browser was found to show the window. Install Edge, Chrome or Chromium, or open this address yourself: %s", addr)
@@ -112,6 +137,8 @@ func run() error {
 		select {
 		case <-quit:
 			return nil
+		case <-leave:
+			return nil
 		case <-exited:
 			exited, ended = nil, time.Now()
 		case <-tick.C:
@@ -120,6 +147,9 @@ func run() error {
 			if !ended.IsZero() && time.Since(ended) > 20*time.Second && !s.Connected.Load() {
 				ended = time.Time{}
 				_ = window.OpenTab(addr)
+			}
+			if a.StaysOpen() {
+				continue
 			}
 			// A few seconds' grace, so that reloading does not quit.
 			if s.Connected.Load() && s.IdleFor() > 6*time.Second {

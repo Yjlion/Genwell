@@ -2,7 +2,7 @@
 
 ## Supported models
 
-SD 1.5, SD 2, SD 3, SDXL, Pony, Illustrious and NoobAI, Flux 1, Flux Kontext, Flux 2, Chroma, Z-Image, Qwen Image and Qwen Image Edit, with their Turbo and Lightning versions.
+SD 1.5, SDXS, SD 2, SD 3, SDXL, Pony, Illustrious and NoobAI, Flux 1, Flux Kontext, Flux 2, Chroma, Z-Image, Qwen Image and Qwen Image Edit, with their Turbo and Lightning versions.
 
 Genwell recognises them from the model file when koboldcpp runs on the same PC, and otherwise from the file name. For anything else it asks.
 
@@ -11,6 +11,16 @@ Genwell recognises them from the model file when koboldcpp runs on the same PC, 
 **… settings** in the top bar shows what was chosen and lets you change it. Changes are remembered for that model only, and **Back to automatic** undoes them.
 
 ![The settings chosen for an SDXL model](screenshots/settings.png)
+
+## SDXS
+
+SDXS is a very small and fast model that draws in a single step. On koboldcpp 1.127, `sdxs-512-tinySDdistilled` makes clean pictures at 512×512 and below, but draws heads and bodies twice at larger sizes. Genwell therefore uses 512×512, 384×576, 576×384 and 576×320.
+
+- Steps and CFG are not offered, because koboldcpp gave the same picture whatever they were.
+- The prompt matters most, and another seed changes little. **Improve my prompt** writes short prompts for this model, with a large subject. It asks for a photo unless you name an art style.
+- To choose between several pictures, use **Variations**, which changes the prompt itself.
+- Hands are often wrong, and two or more subjects can be miscounted or mixed up. One clear subject works best.
+- To get larger pictures, load an upscaler in koboldcpp. **Upscale 1.5×** is switched off, because the model would redraw the picture with mistakes.
 
 ## Try your model
 

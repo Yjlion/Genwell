@@ -63,7 +63,28 @@ func decode(text string, out any) error {
 	return errors.New("no JSON in reply")
 }
 
-func styleRules(p models.Profile) string {
+// artRe finds a request for something other than a photo.
+var artRe = regexp.MustCompile(`(?i)\b(anime|manga|cartoons?|comics?|draw(n|ing)|paint(ed|ing)|watercolou?r|illustrat(ed|ion)|sketch(ed)?|engraving|poster|logo|pixel|render(ed)?|3d|clay|origami|style|art|artwork)\b`)
+
+// sdxsRules suit a tiny model that draws in one step: small subjects lose their
+// faces, long prompts are half ignored, and an art style takes over everything.
+// Small text models use whatever style a rule mentions, so only the rule that
+// applies is given.
+func sdxsRules(request string) string {
+	kind := `Start with the word "photo", unless another kind of picture is asked for or shown.`
+	if artRe.MatchString(request) {
+		kind = `Start with exactly the art style that is asked for, and add no other.`
+	}
+	return `Write the prompt as short comma-separated phrases, 12 to 25 words in total. ` + kind + ` Then the view, the main subject with one or two details, the setting, and the lighting.
+The main subject must be large and fill most of the picture. Use a close-up or portrait view for one person, animal or object. For two or more subjects, or if the action or the whole body matters, use a full view with the entire subject in the frame. Never use a wide or distant view unless it is asked for.
+Use plain, concrete words for things that can be seen. No mood words, and no praise such as "majestic", "stunning" or "hyperdetailed".`
+}
+
+// styleRules says how to write for a model. request is what the person wants.
+func styleRules(p models.Profile, request string) string {
+	if p.ID == "sdxs" {
+		return sdxsRules(request)
+	}
 	switch p.Style {
 	case models.Booru:
 		return `Write the prompt as comma-separated Danbooru-style tags in lower case. Start with the subject count (such as "1girl, solo" or "no humans"), then character details, clothing, pose, expression, setting, lighting and framing. 15 to 35 tags. No sentences. Do not add quality or score tags.`
@@ -156,7 +177,7 @@ func Improve(ctx context.Context, c Chatter, p models.Profile, idea string) (Pro
 	text, loras := splitLoras(idea)
 	var out Prompt
 	err := ask(ctx, c, backend.ChatRequest{
-		System: "You write prompts for the image generation model " + p.Name + ". " + styleRules(p) + " " + keep + " " + negRules(p) +
+		System: "You write prompts for the image generation model " + p.Name + ". " + styleRules(p, text) + " " + keep + " " + negRules(p) +
 			` In "notes", say in one short sentence what you added.`,
 		User:      "Rewrite this idea as a prompt:\n\n" + text,
 		Schema:    schema(`{"type":"object","properties":{"prompt":{"type":"string"},"negative":{"type":"string"},"notes":{"type":"string"}},"required":["prompt","negative","notes"]}`),
@@ -193,9 +214,13 @@ func MakePlan(ctx context.Context, c Chatter, p models.Profile, mode, idea, vary
 	text, loras := splitLoras(idea)
 	var task string
 	if mode == "sequence" {
+		look := "each recurring character's exact appearance (age, build, hair, face, clothing with colours) and the art style"
+		if p.ID == "sdxs" {
+			look = "the main character's age, hair and clothing with colours"
+		}
 		task = fmt.Sprintf(`Plan a sequence of exactly %d pictures that tell the idea in order, like a storyboard.
-"shared": describe what stays the same in every picture: each recurring character's exact appearance (age, build, hair, face, clothing with colours) and the art style. Do not mention actions or places here.
-"items": exactly %d scenes in order. Each "title" is 2 to 5 words. Each "prompt" describes only that scene: action, setting, framing, lighting. Each scene must move the story on. Do not refer to other scenes.`, count, count)
+"shared": describe what stays the same in every picture: %s. Do not mention actions or places here.
+"items": exactly %d scenes in order. Each "title" is 2 to 5 words. Each "prompt" describes only that scene: action, setting, framing, lighting. Each scene must move the story on. Do not refer to other scenes.`, count, look, count)
 	} else {
 		aspects := "whatever makes the set most interesting while keeping the subject"
 		if strings.TrimSpace(vary) != "" {
@@ -205,10 +230,17 @@ func MakePlan(ctx context.Context, c Chatter, p models.Profile, mode, idea, vary
 "shared": describe what stays the same in every picture. Leave out anything that varies.
 "items": exactly %d variations. Each "title" is 2 to 5 words naming what is different. Each "prompt" describes only what is specific to that variation, in concrete visual terms.`, count, aspects, count)
 	}
+	rules := styleRules(p, text)
+	if p.ID == "sdxs" { // two long halves would be more than it can follow
+		rules += ` In a set, "shared" is only the main subject with two or three details such as hair, colours or clothing, at most 10 words, and nothing about the kind of picture, view, action or place. Each "prompt" is 8 to 16 words: the kind of picture, the view, then the action and any object that matters.`
+		if mode != "sequence" && artRe.MatchString(vary) {
+			rules += ` Here the art style is what varies: start each "prompt" with a different art style, and do not use "photo" more than once.`
+		}
+	}
 	var out Plan
 	err := ask(ctx, c, backend.ChatRequest{
 		System: "You plan sets of pictures for the image generation model " + p.Name + ". " + task +
-			"\n\"shared\" and each \"prompt\" are joined to make the final prompt, so together they must read as one. " + styleRules(p) + " " + keep + " " + negRules(p),
+			"\n\"shared\" and each \"prompt\" are joined to make the final prompt, so together they must read as one. " + rules + " " + keep + " " + negRules(p),
 		User:      "The idea:\n\n" + text,
 		Schema:    schema(fmt.Sprintf(`{"type":"object","properties":{"shared":{"type":"string"},"items":{"type":"array","minItems":%d,"maxItems":%d,"items":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"}},"required":["title","prompt"]}},"negative":{"type":"string"}},"required":["shared","items","negative"]}`, count, count)),
 		MaxTokens: 700 + 220*count, Temperature: 0.8,
@@ -239,7 +271,14 @@ func MakePlan(ctx context.Context, c Chatter, p models.Profile, mode, idea, vary
 	for i := range out.Items {
 		full := strings.TrimSpace(out.Items[i].Prompt)
 		if shared != "" {
-			full = shared + join + full
+			if p.ID == "sdxs" { // what comes first counts most
+				full = strings.TrimRight(full, ".,") + join + shared
+				if !artRe.MatchString(text+" "+vary+" "+full) && !strings.Contains(strings.ToLower(full), "photo") {
+					full = "photo, " + full
+				}
+			} else {
+				full = shared + join + full
+			}
 		}
 		out.Items[i].Prompt = withLoras(Finish(full, p), loras)
 		if strings.TrimSpace(out.Items[i].Title) == "" {
@@ -296,7 +335,7 @@ func Describe(ctx context.Context, c Chatter, p models.Profile, image []byte) (s
 		Description string `json:"description"`
 	}
 	err := ask(ctx, c, backend.ChatRequest{
-		System: "You describe pictures as prompts for the image generation model " + p.Name + ". " + styleRules(p) +
+		System: "You describe pictures as prompts for the image generation model " + p.Name + ". " + styleRules(p, "") +
 			` Describe only what you can see, including the medium, such as photo, drawing or painting. Put the prompt in "description".`,
 		User:      "Describe the attached picture.",
 		Image:     image,
@@ -378,7 +417,7 @@ func Revise(ctx context.Context, c Chatter, p models.Profile, request, prompt, n
 	err := ask(ctx, c, backend.ChatRequest{
 		System: "You improve prompts for the image generation model " + p.Name + " after looking at the result. Change only what is needed and keep the rest word for word, so the next picture stays similar. " +
 			"To fix a missing or wrong element, name it earlier and describe it more concretely. To fix anatomy, describe the correct pose simply or choose an easier one. " +
-			styleRules(p) + " " + keep + " " + negRules(p) + ` In "notes", say in one short sentence what you changed.`,
+			styleRules(p, request+" "+prompt+" "+instruction) + " " + keep + " " + negRules(p) + ` In "notes", say in one short sentence what you changed.`,
 		User:      "The person asked for:\n" + request + "\n\nCurrent prompt:\n" + clean + "\n\nCurrent negative prompt:\n" + negative + "\n\n" + why,
 		Schema:    schema(`{"type":"object","properties":{"prompt":{"type":"string"},"negative":{"type":"string"},"notes":{"type":"string"}},"required":["prompt","negative","notes"]}`),
 		MaxTokens: 900, Temperature: 0.4,

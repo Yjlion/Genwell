@@ -89,7 +89,9 @@ func DetectName(name string) Detection {
 		d.Family = "sdxl"
 	case has("sd2", "sd 2", "v2 1", "stable diffusion 2"):
 		d.Family = "sd2"
-	case sd1Re.MatchString(n), sdxsRe.MatchString(n):
+	case sdxsRe.MatchString(n):
+		d.Family = "sdxs"
+	case sd1Re.MatchString(n):
 		d.Family = "sd15"
 	default:
 		d.Family, d.Source = "other", "unknown"
@@ -100,6 +102,7 @@ func DetectName(name string) Detection {
 // Families that share an architecture, so only the name tells them apart.
 // The first entry is the fallback.
 var groups = map[string][]string{
+	"sd15":   {"sd15", "sdxs"},
 	"sdxl":   {"sdxl", "pony", "illustrious"},
 	"flux":   {"flux-dev", "kontext"},
 	"flux2":  {"flux2-dev"},

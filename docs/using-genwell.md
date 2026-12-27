@@ -10,6 +10,8 @@ You can edit the rewrite, or switch back to **My own words**. **Keep out of the 
 
 ![An idea and its improved prompt](screenshots/improve.png)
 
+**Start over**, above your idea, empties the idea, the improved prompt, the negative prompt, the seed and any planned pictures. Shape, number of pictures and LoRAs stay. **Undo** brings everything back until you type something new.
+
 ## Choose LoRAs
 
 Open **LoRAs** in the form, choose one and set its strength. This works if [koboldcpp has a folder of them](getting-started.md#loras-upscaler-and-changing-models). A LoRA only works with the kind of model it was made for.
@@ -82,3 +84,11 @@ With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and
 Every fix makes a new version, and earlier ones are always kept. **Before and after** shows the two with a line you can drag.
 
 ![Before and after, side by side](screenshots/before-after.png)
+
+## Close the window
+
+On Windows, Genwell keeps running in the system tray when you close its window, and finishes pictures that are waiting. Click its icon to open it again. Right-click the icon for the pictures folder or to **Quit**. Windows may hide the icon behind the **^** arrow on the taskbar.
+
+To quit whenever the window closes, open **Connection** (the model name in the top bar) and switch off **Keep running in the tray when the window is closed**.
+
+On Linux, closing the window always quits.
