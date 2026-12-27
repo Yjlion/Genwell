@@ -21,9 +21,11 @@ func main() {
 	http.HandleFunc("/_test/options", func(w http.ResponseWriter, r *http.Request) {
 		s.SetOptions(func(o *fakekobold.Options) { _ = json.NewDecoder(r.Body).Decode(o) })
 	})
+	cloud := fakekobold.NewCloud()
+	http.Handle("/cloud/", http.StripPrefix("/cloud", cloud))
 	http.HandleFunc("/_test/requests", func(w http.ResponseWriter, r *http.Request) {
 		images, chats := s.Requests()
-		_ = json.NewEncoder(w).Encode(map[string]any{"images": images, "chats": chats})
+		_ = json.NewEncoder(w).Encode(map[string]any{"images": images, "chats": chats, "cloud": cloud.Requests("")})
 	})
 	http.Handle("/", s)
 	log.Println("fake koboldcpp on http://" + *addr)

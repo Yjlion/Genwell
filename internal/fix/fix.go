@@ -147,6 +147,19 @@ func Small(b []byte, side int) ([]byte, error) {
 	return out.Bytes(), err
 }
 
+// Limit shrinks a picture whose longest side is over side pixels.
+func Limit(b []byte, side int) ([]byte, error) {
+	conf, _, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		return nil, errors.New("the picture could not be read")
+	}
+	m := max(conf.Width, conf.Height)
+	if m <= side {
+		return b, nil
+	}
+	return Fit(b, max(1, conf.Width*side/m), max(1, conf.Height*side/m))
+}
+
 // Fit resizes a picture to exactly w x h.
 func Fit(b []byte, w, h int) ([]byte, error) {
 	img, err := Decode(b)

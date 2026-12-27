@@ -3,12 +3,19 @@ export type Override = { steps?: number; cfg?: number; guidance?: number; sample
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean; oneStep: boolean; maxSide: number }
 export type Caps = {
   kind: string; version: string; image: boolean; text: boolean; vision: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
-  models?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
+  models?: string[]; textModels?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {
   status: 'connecting' | 'loading' | 'online' | 'offline' | 'password' | 'error'; url: string; error?: string; caps: Caps
   detection: { family: string; fast: boolean; source: string }; profile: Profile; auto: Settings; active: Settings; override: Override
   why: string; negative: string; usesNegative: boolean; askKind: boolean
+  service?: string // the paid service that draws, instead of url
+  thinker?: { service: string; name: string; model: string; models?: string[]; error?: string } // writes and checks, if that is not left to whatever draws
+}
+/** A paid service, and what was chosen for it. */
+export type Service = {
+  id: string; name: string; regions?: { id: string; name: string }[]
+  ok: boolean; hasKey: boolean; kept: boolean; region: string; imageModel: string; chatModel: string
 }
 export type Box = { left: number; top: number; right: number; bottom: number }
 export type Issue = { problem: string; kind: string; severity: string; confidence: string; local: boolean; box: Box }
@@ -26,7 +33,7 @@ export type Job = {
   status: 'queued' | 'running' | 'failed'; error?: string; imageId?: string; width: number; height: number
   progress?: { fraction: number; step: number; steps: number; eta: number; note?: string; preview?: string }
 }
-export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean }
+export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[] }
 export type State = {
   version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]; draft: unknown; tray: boolean
 }

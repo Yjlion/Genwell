@@ -75,6 +75,10 @@ var profiles = []Profile{
 		Samplers: []string{"euler"}, Edits: true, Fast: true},
 	{ID: "flux2-klein-base", Name: "Flux 2 klein base", Examples: "FLUX.2 klein base 4B, 9B", Style: Sentences, Side: 1024, Steps: 28, CFG: 4,
 		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted", Edits: true, FastSteps: 4},
+	{ID: "flux3-klein", Name: "Flux 3 klein", Examples: "FLUX.3 Image Klein", Style: Sentences, Side: 1024, Steps: 16, CFG: 1,
+		Samplers: []string{"euler"}, Edits: true, Fast: true},
+	{ID: "flux3-klein-base", Name: "Flux 3 klein base", Examples: "FLUX.3 Image Klein Base", Style: Sentences, Side: 1024, Steps: 28, CFG: 3.5,
+		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted", Edits: true, FastSteps: 8},
 	{ID: "chroma", Name: "Chroma", Examples: "Chroma1 HD, Chroma Radiance", Style: Sentences, Side: 1024, Steps: 26, CFG: 4,
 		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted, deformed, extra limbs, watermark, text", FastSteps: 8},
 	{ID: "zimage-turbo", Name: "Z-Image Turbo", Examples: "Z-Image Turbo and its mixes", Style: Sentences, Side: 1024, Steps: 9, CFG: 1,
@@ -85,8 +89,17 @@ var profiles = []Profile{
 		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted, deformed, extra limbs", FastSteps: 8},
 	{ID: "qwen-edit", Name: "Qwen Image Edit", Examples: "Qwen Image Edit 2509, 2511", Style: Sentences, Side: 1024, Steps: 25, CFG: 2.5,
 		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted", Edits: true, FastSteps: 8},
+	// It can edit too, but only with a separate LoRA, which cannot be detected.
+	{ID: "moss", Name: "MOSS-Image", Examples: "MOSS-Image SFT, MOSS-Image Base", Style: Sentences, Side: 1024, Steps: 30, CFG: 3,
+		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted", FastSteps: 8},
 	{ID: "other", Name: "Something else", Examples: "Any other recent model", Style: Sentences, Side: 1024, Steps: 25, CFG: 4,
 		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted", FastSteps: 8},
+}
+
+// Cloud is the profile for a paid service, which chooses its own steps and
+// understands plain language. It is not in All, as nobody can load it.
+func Cloud(name string) Profile {
+	return Profile{ID: "cloud", Name: name, Style: Sentences, Side: 1024, CFG: 1, Edits: true}
 }
 
 // All lists every family, for the "what kind of model is this?" question.
@@ -258,6 +271,9 @@ func (p Profile) FitArea(ratio float64, side int) (int, int) {
 
 // Why explains the chosen settings in a sentence or two.
 func (p Profile) Why() string {
+	if p.ID == "cloud" {
+		return p.Name + " draws the pictures and chooses its own settings. It understands plain sentences, and ignores negative prompts."
+	}
 	style := map[Style]string{
 		Phrases:   "It responds best to short descriptive phrases.",
 		Booru:     "It was trained on anime-board tags, so prompts are written as tags.",

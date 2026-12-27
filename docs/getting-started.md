@@ -54,6 +54,26 @@ If you tick **Remember the password**, it and any admin password are stored unen
 
 `https://lite.koboldai.net/` also works, but it has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts and pictures sent there are **not private**, so Genwell asks first.
 
+## Paid services
+
+Instead of a model on your own PC, Genwell can use **OpenAI**, **Gemini**, **Grok** or **Qwen**. Click the model name at the top left and choose:
+
+- **Draw with:** what makes and edits the pictures.
+- **Improve and check with:** what writes prompts, plans sets and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
+
+You need an **API key** from your account with the service. Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
+
+**Cost.** The service charges your account for every picture, improved prompt, plan and check. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
+
+- **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
+- A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
+
+**Privacy.** Your prompts, and the pictures you edit, fix or check, are sent to the service. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
+
+**Your key** is sent only to that service. If you tick **Remember the key**, it is stored unencrypted in Genwell's folder. Otherwise Genwell asks for it again after a restart.
+
+**Limits.** Services ignore LoRAs and negative prompts, and Genwell cannot upscale with them. Only Qwen uses the seed. Gemini and Grok have a few fixed shapes and sizes.
+
 ## Options
 
 ```

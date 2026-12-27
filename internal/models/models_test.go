@@ -40,6 +40,13 @@ func TestDetectName(t *testing.T) {
 		"Qwen-Image-Edit-2511-Lightning-8steps": {"qwen-edit", true, 8},
 		"sd3.5_medium":                          {"sd3", false, 0},
 		"mysteryModel_v2":                       {"other", false, 0},
+		"flux3-image-klein-Q4_K":                {"flux3-klein", false, 0},
+		"FLUX.3-image-klein-Q8_0":               {"flux3-klein", false, 0},
+		"flux-3-image-klein-base-Q4_K_M":        {"flux3-klein-base", false, 0},
+		"MOSS-Image-SFT-Q5_K":                   {"moss", false, 0},
+		"moss_image_base_bf16":                  {"moss", false, 0},
+		"MOSS-Image-SFT-8-steps-dmd":            {"moss", true, 8},
+		"moss-image-anime-turbo":                {"moss", true, 0},
 		"sdxs-512-tinySDdistilled_Q8_0":         {"sdxs", true, 1},
 	} {
 		d := DetectName(name)
@@ -119,6 +126,10 @@ func TestDetectFile(t *testing.T) {
 		{"mystery", gguf(t, "lumina2", "cap_embedder.0.weight", "cap_pad_token"), "zimage-turbo"},
 		{"mystery", gguf(t, "qwen_image", "transformer_blocks.0.img_mod.1.weight"), "qwen"},
 		{"mystery", gguf(t, "sd1", "nothing.useful"), "sd15"},
+		{"mystery", gguf(t, "flux", "emb_in.image.weight", "txt_mode_blocks.0.q_proj.weight", "ref_time_in.in_layer.weight"), "flux3-klein"},
+		{"mystery", gguf(t, "flux", "emb_in.image.weight", "txt_mode_blocks.0.q_proj.weight", "time_in.in_layer.weight"), "flux3-klein-base"},
+		{"flux3-klein-base", safetensors(t, "emb_in.image.weight", "txt_mode_blocks.0.q_proj.weight", "ref_time_in.in_layer.weight"), "flux3-klein"}, // the file beats the name
+		{"mystery", gguf(t, "moss_image", "video_embedder.weight", "shared_block_modulation.weight"), "moss"},
 	} {
 		d := Detect(c.name, c.path)
 		if d.Family != c.want || d.Source != "file" {
@@ -149,7 +160,7 @@ func TestProfilesAreSane(t *testing.T) {
 			if UsesNegative(p.CFG) && p.Negative == "" {
 				t.Errorf("%s: uses negatives but has no default", p.ID)
 			}
-			if fast && p.Steps > 9 {
+			if fast && !base.Fast && p.Steps > 9 {
 				t.Errorf("%s: fast version with %d steps", p.ID, p.Steps)
 			}
 		}

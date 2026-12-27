@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yjlion/genwell/internal/ai"
 	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/backend/cloud"
 	"github.com/yjlion/genwell/internal/backend/horde"
 	"github.com/yjlion/genwell/internal/backend/kobold"
 	"github.com/yjlion/genwell/internal/library"
@@ -37,6 +39,9 @@ type Prefs struct {
 	RightAway     bool              `json:"rightAway,omitempty"`   // generate a plan without showing it first
 	QuitOnClose   bool              `json:"quitOnClose,omitempty"` // instead of staying in the tray
 	Models        map[string]Choice `json:"models"`
+	Draw          string            `json:"draw,omitempty"`  // paid service that draws, instead of URL
+	Think         string            `json:"think,omitempty"` // paid service that writes and checks; empty = whatever draws
+	Services      map[string]Saved  `json:"services,omitempty"`
 }
 
 // Choice is what a person decided about one image model.
@@ -50,6 +55,8 @@ type Choice struct {
 type Conn struct {
 	Status    string           `json:"status"` // connecting, loading, online, offline, password, error
 	URL       string           `json:"url"`
+	Service   string           `json:"service,omitempty"` // paid service that draws, instead of URL
+	Thinker   *Thinker         `json:"thinker,omitempty"`
 	Error     string           `json:"error,omitempty"`
 	Caps      backend.Caps     `json:"caps"`
 	Detection models.Detection `json:"detection"`
@@ -77,6 +84,9 @@ type App struct {
 	draft         json.RawMessage // the unfinished form, in the window's own format
 	tray          bool            // there is a tray icon
 	b             backend.Backend
+	thinker       ai.Chatter        // nil = b
+	keys          map[string]string // of paid services
+	caps          backend.Caps      // what b itself can do
 	conn          Conn
 	jobs          []*job
 	seq           int64
@@ -89,6 +99,8 @@ type App struct {
 
 	// NewHorde can be replaced in tests.
 	NewHorde func(key, model string) *horde.Client
+	// NewCloud can be replaced in tests.
+	NewCloud func(cloud.Service, cloud.Config) *cloud.Client
 	// ProbeEvery is how often the connection is checked.
 	ProbeEvery time.Duration
 }
@@ -99,7 +111,7 @@ func New(dataDir, version string) (*App, error) {
 		return nil, err
 	}
 	a := &App{Version: version, DataDir: dataDir, Lib: lib, wake: make(chan struct{}, 1), subs: map[chan []byte]bool{},
-		NewHorde: horde.New, ProbeEvery: 4 * time.Second,
+		NewHorde: horde.New, NewCloud: cloud.New, ProbeEvery: 4 * time.Second, keys: map[string]string{},
 		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
 	if b, err := os.ReadFile(a.prefsFile()); err == nil {
 		_ = json.Unmarshal(b, &a.prefs)
@@ -110,6 +122,12 @@ func New(dataDir, version string) (*App, error) {
 	}
 	if a.prefs.Models == nil {
 		a.prefs.Models = map[string]Choice{}
+	}
+	if a.prefs.Services == nil {
+		a.prefs.Services = map[string]Saved{}
+	}
+	for id, s := range a.prefs.Services {
+		a.keys[id] = s.Key
 	}
 	a.password, a.adminPassword = a.prefs.Password, a.prefs.AdminPassword
 	a.ctx, a.stop = context.WithCancel(context.Background())
@@ -148,6 +166,15 @@ func (a *App) Start() {
 			a.conn.URL = DefaultURL
 		}
 		a.b = a.makeBackend(t, 0)
+	}
+	if c := a.client(a.prefs.Draw); c != nil {
+		a.b, a.conn = c, Conn{Status: "connecting", Service: a.prefs.Draw}
+	} else {
+		a.prefs.Draw = ""
+	}
+	a.useThinker(nil, backend.Caps{})
+	if t, ok := a.thinker.(thinker); ok {
+		go a.lookAtThinker(t)
 	}
 	a.mu.Unlock()
 	a.wg.Add(2)
@@ -191,8 +218,10 @@ func (a *App) monitor() {
 			}
 		}
 		wait := a.ProbeEvery
-		if kind == "horde" {
+		if _, paid := b.(*cloud.Client); kind == "horde" || (paid && status == "online") {
 			wait *= 15
+		} else if paid {
+			wait *= 5
 		}
 		select {
 		case <-a.ctx.Done():
@@ -212,12 +241,15 @@ func (a *App) setConn(b backend.Backend, caps backend.Caps, err error) {
 	if a.b != b {
 		return
 	}
+	raw := caps
+	caps = a.overlay(caps)
 	if a.conn.Status == "loading" && a.loading.wait(a.conn.Caps, caps, err) {
 		return
 	}
 	before, _ := json.Marshal(a.conn)
 	switch {
 	case err == nil:
+		a.caps = raw
 		a.conn.Status, a.conn.Error = "online", ""
 		if caps.ImageModel != a.conn.Caps.ImageModel || caps.ModelPath != a.conn.Caps.ModelPath || a.conn.Detection.Family == "" {
 			a.conn.Caps = caps
@@ -244,6 +276,9 @@ func (a *App) describe(detect bool) {
 	c := &a.conn
 	choice := a.prefs.Models[c.Caps.ImageModel]
 	switch {
+	case c.Service != "":
+		c.Detection = models.Detection{Family: "cloud", Source: "service"}
+		choice.Override = models.Override{Side: choice.Override.Side} // the rest is up to the service
 	case choice.Family != "":
 		c.Detection = models.Detection{Family: choice.Family, Fast: choice.Fast, Source: "saved", Steps: models.DetectName(c.Caps.ImageModel).Steps}
 	case detect || c.Detection.Source == "saved":
@@ -254,6 +289,9 @@ func (a *App) describe(detect bool) {
 		c.Detection = models.Detect(c.Caps.ImageModel, path)
 	}
 	c.Profile = models.Get(c.Detection.Family, c.Detection.Fast, c.Detection.Steps)
+	if c.Service != "" {
+		c.Profile = models.Cloud(c.server())
+	}
 	c.Override = choice.Override
 	c.Auto = models.Resolve(c.Profile, models.Override{}, c.Caps, "square")
 	c.Active = models.Resolve(c.Profile, choice.Override, c.Caps, "square")
@@ -348,9 +386,11 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 		a.adminPassword, a.prefs.AdminPassword = "", "" // it belongs to the other server
 		a.cancelLocked(func(*job) bool { return true })
 	}
+	before := a.checker()
 	a.b = b
-	a.conn = Conn{Status: "connecting", URL: url}
-	a.prefs.URL = url
+	a.conn = Conn{Status: "connecting", URL: url, Thinker: a.conn.Thinker}
+	a.prefs.URL, a.prefs.Draw = url, ""
+	a.checkerChanged(before)
 	a.prefs.HordeOK = a.prefs.HordeOK || (t.Horde && r.Consent)
 	a.prefs.Remember = r.Remember
 	a.prefs.Password = ""
@@ -446,19 +486,21 @@ func (a *App) StaysOpen() bool {
 }
 
 type publicPrefs struct {
-	Recent      []string `json:"recent"`
-	Remember    bool     `json:"remember"`
-	HasPassword bool     `json:"hasPassword"`
-	HordeOK     bool     `json:"hordeOK"`
-	AutoCheck   bool     `json:"autoCheck"`
-	AutoFix     bool     `json:"autoFix"`
-	OpenTab     bool     `json:"openTab"`
-	RightAway   bool     `json:"rightAway"`
-	QuitOnClose bool     `json:"quitOnClose"`
+	URL         string          `json:"url"` // the last server that was not a paid service
+	Recent      []string        `json:"recent"`
+	Remember    bool            `json:"remember"`
+	HasPassword bool            `json:"hasPassword"`
+	HordeOK     bool            `json:"hordeOK"`
+	AutoCheck   bool            `json:"autoCheck"`
+	AutoFix     bool            `json:"autoFix"`
+	OpenTab     bool            `json:"openTab"`
+	RightAway   bool            `json:"rightAway"`
+	QuitOnClose bool            `json:"quitOnClose"`
+	Services    []publicService `json:"services"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose}
+	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices()}
 }
 
 // Subscribe returns a stream of events, starting with the full state.
@@ -543,7 +585,7 @@ func (a *App) online() (backend.Backend, Conn, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.conn.Status != "online" {
-		return nil, a.conn, errors.New("not connected to koboldcpp")
+		return nil, a.conn, errors.New("not connected to " + a.conn.server())
 	}
 	return a.b, a.conn, nil
 }

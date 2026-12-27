@@ -2,9 +2,11 @@
 
 ## Supported models
 
-SD 1.5, SDXS, SD 2, SD 3, SDXL, Pony, Illustrious and NoobAI, Flux 1, Flux Kontext, Flux 2, Chroma, Z-Image, Qwen Image and Qwen Image Edit, with their Turbo and Lightning versions.
+SD 1.5, SDXS, SD 2, SD 3, SDXL, Pony, Illustrious and NoobAI, Flux 1, Flux Kontext, Flux 2, Flux 3 klein, Chroma, Z-Image, Qwen Image, Qwen Image Edit and MOSS-Image, with their Turbo and Lightning versions.
 
 Genwell recognises them from the model file when koboldcpp runs on the same PC, and otherwise from the file name. For anything else it asks.
+
+Genwell can also use [paid services](getting-started.md#paid-services) instead of a model on your PC. They choose their own settings, so only the size can be changed.
 
 ## Change the settings
 
@@ -25,6 +27,15 @@ SDXS is a very small and fast model that draws in a single step. On koboldcpp 1.
 - To choose between several pictures, use **Variations**, which changes the prompt itself.
 - Hands are often wrong, and two or more subjects can be miscounted or mixed up. One clear subject works best.
 - To get larger pictures, load an upscaler in koboldcpp. **Upscale 1.5×** is switched off, because the model would redraw the picture with mistakes.
+
+## Flux 3 klein and MOSS-Image
+
+Both need koboldcpp 1.124 or later.
+
+- **Flux 3 klein** uses 16 steps, and **Flux 3 klein base** 28 steps with CFG 3.5. Both can edit pictures.
+- **MOSS-Image** uses 30 steps with CFG 3. For the best quality, set **Steps** to 50. It needs a separate LoRA to edit pictures, so Genwell does not treat it as a model that can.
+
+These values come from the models' documentation and have not been tried on real pictures yet.
 
 ## Try your model
 
