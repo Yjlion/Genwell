@@ -35,7 +35,19 @@ Both need koboldcpp 1.124 or later.
 - **Flux 3 klein** uses 16 steps, and **Flux 3 klein base** 28 steps with CFG 3.5. Both can edit pictures.
 - **MOSS-Image** uses 30 steps with CFG 3. For the best quality, set **Steps** to 50. It needs a separate LoRA to edit pictures, so Genwell does not treat it as a model that can.
 
-These values come from the models' documentation and have not been tried on real pictures yet.
+These values come from the models' documentation. Flux 3 klein and MOSS-Image SFT gave clean pictures with them in a small test. Flux 3 klein base, MOSS-Image Base and 50 steps have not been tried yet.
+
+## How long a picture takes
+
+Rough times for one 1024×1024 picture on a laptop with an RTX 4060 (8 GB), using Q4 model files:
+
+| Model | Steps | New picture | Edit |
+|---|---|---|---|
+| Flux 2 klein 4B | 4 | 14 seconds | 25 seconds |
+| Flux 3 klein | 16 | 39 seconds | 1½ minutes |
+| MOSS-Image SFT | 30 | 2¾ minutes | – |
+
+Your times depend on your graphics card and the model file.
 
 ## Try your model
 
