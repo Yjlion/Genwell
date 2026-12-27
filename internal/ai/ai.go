@@ -173,24 +173,44 @@ func MergeNegative(neg string, p models.Profile) string {
 	return strings.Join(out, ", ")
 }
 
-// Improve rewrites an idea the way this image model likes it.
+// Improve rewrites an idea the way this image model likes it. Small text models
+// tend to drop details, so if any are missing it asks once more, naming them.
 func Improve(ctx context.Context, c Chatter, p models.Profile, idea string) (Prompt, error) {
 	text, loras := splitLoras(idea)
-	var out Prompt
-	err := ask(ctx, c, backend.ChatRequest{
-		System: "You write prompts for the image generation model " + p.Name + ". " + styleRules(p, text) + " " + keep + " " + negRules(p) +
-			` In "notes", say in one short sentence what you added.`,
-		User:      "Rewrite this idea as a prompt:\n\n" + text,
-		Schema:    schema(`{"type":"object","properties":{"prompt":{"type":"string"},"negative":{"type":"string"},"notes":{"type":"string"}},"required":["prompt","negative","notes"]}`),
-		MaxTokens: 900, Temperature: 0.6,
-	}, &out, func() error {
-		if len(strings.TrimSpace(out.Prompt)) < 3 {
-			return errors.New("empty prompt")
-		}
-		return nil
-	})
+	rewrite := func(more string) (Prompt, error) {
+		var out Prompt
+		err := ask(ctx, c, backend.ChatRequest{
+			System: "You write prompts for the image generation model " + p.Name + ". " + styleRules(p, text) + " " + keep + " " + negRules(p) +
+				` In "notes", say in one short sentence what you added.`,
+			User:      "Rewrite this idea as a prompt:\n\n" + text + more,
+			Schema:    schema(`{"type":"object","properties":{"prompt":{"type":"string"},"negative":{"type":"string"},"notes":{"type":"string"}},"required":["prompt","negative","notes"]}`),
+			MaxTokens: 900, Temperature: 0.6,
+		}, &out, func() error {
+			if len(strings.TrimSpace(out.Prompt)) < 3 {
+				return errors.New("empty prompt")
+			}
+			return nil
+		})
+		return out, err
+	}
+	out, err := rewrite("")
 	if err != nil {
 		return Prompt{}, err
+	}
+	if lost, comparable := missing(text, out.Prompt, p); len(lost) > 0 {
+		again, err := rewrite("\n\nYour last prompt was:\n" + out.Prompt + "\n\nIt left out: " + strings.Join(lost, ", ") +
+			". Write it again and include everything from the idea, with these details where they belong.")
+		if ctx.Err() != nil {
+			return Prompt{}, ctx.Err()
+		}
+		if err == nil { // otherwise the first answer is still usable
+			if still, ok := missing(text, again.Prompt, p); (ok || !comparable) && len(still) < len(lost) {
+				out, lost = again, still
+			}
+		}
+		if len(lost) > 0 {
+			out.Notes = strings.TrimSpace(out.Notes + " Possibly left out: " + strings.Join(lost, ", ") + ".")
+		}
 	}
 	out.Prompt = withLoras(Finish(out.Prompt, p), loras)
 	out.Negative = MergeNegative(out.Negative, p)
