@@ -188,6 +188,15 @@ func TestSDXS(t *testing.T) {
 	}
 }
 
+func TestSD15Sizes(t *testing.T) {
+	p := Get("sd15", false, 0)
+	for shape, want := range map[string][2]int{"square": {512, 512}, "portrait": {512, 768}, "landscape": {768, 512}, "wide": {768, 448}} {
+		if w, h := p.Size(512, shape); w != want[0] || h != want[1] {
+			t.Errorf("%s: %dx%d", shape, w, h)
+		}
+	}
+}
+
 func TestSideIsLimited(t *testing.T) {
 	for want, side := range map[int]int{256: 0, 2048: 100000, 768: 768} {
 		if got := Side(Get("sdxl", false, 0), Override{Side: &side}); got != want {

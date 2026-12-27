@@ -12,6 +12,10 @@ Genwell recognises them from the model file when koboldcpp runs on the same PC, 
 
 ![The settings chosen for an SDXL model](screenshots/settings.png)
 
+## SD 1.5
+
+These models learned from 512×512 pictures, and can draw their subject twice in much wider ones. Genwell uses 512×512, 512×768, 768×512 and, for Wide, 768×448.
+
 ## SDXS
 
 SDXS is a very small and fast model that draws in a single step. On koboldcpp 1.127, `sdxs-512-tinySDdistilled` makes clean pictures at 512×512 and below, but draws heads and bodies twice at larger sizes. Genwell therefore uses 512×512, 384×576, 576×384 and 576×320.

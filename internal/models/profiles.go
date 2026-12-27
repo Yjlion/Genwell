@@ -237,8 +237,8 @@ func (p Profile) Size(side int, shape string) (int, int) {
 			return 512, 768
 		case "landscape":
 			return 768, 512
-		case "wide":
-			return 896, 512
+		case "wide": // at 896x512 it sometimes draws its subject twice
+			return 768, 448
 		}
 	}
 	return p.FitArea(ratio, side)
