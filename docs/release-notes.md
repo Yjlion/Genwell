@@ -7,6 +7,7 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 **New**
 
+- **Flux 3 klein and MOSS-Image** are recognised and get their own settings. They need koboldcpp 1.124 or later.
 - **Tray icon (Windows):** Genwell keeps running when you close its window, and finishes waiting pictures. Click the icon to reopen it, or right-click it to quit. You can switch this off under **Connection**.
 - **Start over** empties the prompt in one click, and **Undo** brings it back.
 - **One window, one address:** Genwell opens only its own window, and uses `http://127.0.0.1:28417` each time unless another program has that port. You can choose a browser tab instead.

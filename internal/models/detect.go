@@ -27,6 +27,8 @@ var (
 	fastRe  = regexp.MustCompile(`\b(turbo|lightning|hyper|hypersd|lcm|dmd2?|rapid|flash|schnell|lightx2v|sdxs|\d{1,2} ?steps?)\b`)
 	xlRe    = regexp.MustCompile(`(sdxl|\bxl\b|xl\b|\bxl)`)
 	sd1Re   = regexp.MustCompile(`\b(sd ?v?1 ?[45]|v1 ?5|sd ?1|1 5|15pruned|deliberate|realistic ?vision\w*|dreamshaper|anything\w*|counterfeit\w*|meina\w*|epicrealism|absolutereality)\b`)
+	flux3Re = regexp.MustCompile(`\bflux ?3\b`)
+	mossRe  = regexp.MustCompile(`(\bmoss\b|\bmossimage|\bkromoss)`)
 	animeRe = regexp.MustCompile(`(illustrious|\billu|noob|\bwai|animagine|hassaku|\bil\b)`)
 )
 
@@ -54,6 +56,13 @@ func DetectName(name string) Detection {
 	switch {
 	case has("kontext"):
 		d.Family = "kontext"
+	case mossRe.MatchString(n):
+		d.Family = "moss"
+	case flux3Re.MatchString(n): // before Flux 2, which has a klein too
+		d.Family = "flux3-klein"
+		if has("base") {
+			d.Family = "flux3-klein-base"
+		}
 	case has("flux 2", "flux2", "klein"):
 		d.Family = "flux2-dev"
 		if has("klein") {
@@ -202,6 +211,13 @@ func archOf(names []string) string {
 			return "flux2"
 		}
 		return "klein"
+	case has("emb_in.image.weight") && has("txt_mode_blocks."):
+		if has("ref_time_in.") { // only the distilled version has it
+			return "flux3-klein"
+		}
+		return "flux3-klein-base"
+	case has("video_embedder.weight") && has("shared_block_modulation.weight"):
+		return "moss"
 	case has("distilled_guidance_layer"):
 		return "chroma"
 	case has("joint_blocks."):

@@ -388,7 +388,7 @@ func (r *rig) edit(words string) library.Image {
 
 func TestChecksRememberEarlierChanges(t *testing.T) {
 	t.Parallel()
-	for model, drawnOn := range map[string]bool{"flux1-kontext-dev": true, "juggernautXL_v9": false} {
+	for model, drawnOn := range map[string]bool{"flux1-kontext-dev": true, "flux3-image-klein": true, "moss-image-sft": false, "juggernautXL_v9": false} {
 		r := start(t, fakekobold.Options{Model: model, CleanChecks: true}, nil).connect()
 		r.generate(one("a red fox"))
 		r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })

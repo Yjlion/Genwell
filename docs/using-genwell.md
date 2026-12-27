@@ -63,7 +63,7 @@ Press **Fix** to use the suggestion. You can edit it first.
 
 | Situation | What Fix does |
 |---|---|
-| The model can edit pictures (Kontext, Qwen Image Edit, Flux 2) | Tells it what to change |
+| The model can edit pictures (Kontext, Qwen Image Edit, Flux 2, Flux 3 klein) | Tells it what to change |
 | A small flaw in one place | Redraws only that area, enlarged, and blends it in |
 | Something missing or wrong overall | Rewrites the prompt and tries again with the same seed |
 
