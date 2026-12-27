@@ -196,6 +196,15 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 			return nil, err
 		}
 		return nil, a.Connect(r.Context(), v)
+	case "cloud", "think":
+		v, err := read[app.CloudRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		if p[0] == "cloud" {
+			return nil, a.ConnectCloud(r.Context(), v)
+		}
+		return nil, a.SetThinker(r.Context(), v)
 	case "improve":
 		v, err := read[struct{ Idea string }](r)
 		if err != nil {

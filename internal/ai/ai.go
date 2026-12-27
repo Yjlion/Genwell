@@ -26,7 +26,8 @@ func ask(ctx context.Context, c Chatter, r backend.ChatRequest, out any, valid f
 	for try := 0; try < 2; try++ {
 		text, err := c.Chat(ctx, r)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, backend.ErrOffline) || errors.Is(err, backend.ErrPassword) {
+			var final backend.FinalError
+			if ctx.Err() != nil || errors.Is(err, backend.ErrOffline) || errors.Is(err, backend.ErrPassword) || errors.As(err, &final) {
 				return err
 			}
 			if try == 1 {

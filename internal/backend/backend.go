@@ -1,5 +1,5 @@
 // Package backend defines what Genwell needs from an image server, so that
-// koboldcpp and AI Horde can be used interchangeably.
+// koboldcpp, AI Horde and paid services can be used interchangeably.
 package backend
 
 import (
@@ -18,6 +18,12 @@ var (
 	ErrNotKobold = errors.New("something answered at this address, but it is not koboldcpp")
 )
 
+// FinalError is a failure that must not be tried again by itself, because it
+// would only repeat or cost money twice.
+type FinalError string
+
+func (e FinalError) Error() string { return string(e) }
+
 // Sampler is a sampler the server offers, with its alternative names.
 type Sampler struct {
 	Name    string   `json:"name"`
@@ -26,7 +32,7 @@ type Sampler struct {
 
 // Caps describes what the connected server can do right now.
 type Caps struct {
-	Kind       string    `json:"kind"` // "kobold" or "horde"
+	Kind       string    `json:"kind"` // "kobold", "horde" or "cloud"
 	Version    string    `json:"version"`
 	Image      bool      `json:"image"`
 	Text       bool      `json:"text"`
@@ -35,8 +41,9 @@ type Caps struct {
 	ImageModel string    `json:"imageModel"`
 	ModelPath  string    `json:"-"`
 	TextModel  string    `json:"textModel"`
-	Models     []string  `json:"models,omitempty"` // image models to choose from (AI Horde)
-	Upscaler   bool      `json:"upscaler"`         // it has a model just for enlarging
+	Models     []string  `json:"models,omitempty"`     // image models to choose from (AI Horde, paid services)
+	TextModels []string  `json:"textModels,omitempty"` // the same for text (paid services)
+	Upscaler   bool      `json:"upscaler"`             // it has a model just for enlarging
 	Samplers   []Sampler `json:"samplers"`
 	Schedulers []string  `json:"schedulers"`
 	Loras      []string  `json:"loras,omitempty"` // names for <lora:name:strength>

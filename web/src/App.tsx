@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { attempt, hush, post, say, useApp, useLive, useToast } from './api'
 import { Advanced } from './Advanced'
 import { Composer, PlanSheet, type Plan, type Reuse } from './Composer'
-import { Connect, modelName } from './Connect'
+import { Connect, checker, modelName } from './Connect'
 import { Finder, Gallery, matches, noFilter, stacks } from './Gallery'
 import { Import } from './Import'
 import { Viewer } from './Viewer'
@@ -30,6 +30,8 @@ export function App() {
   const { conn, prefs } = s
   const online = conn.status === 'online'
   const waiting = s.jobs.filter((j) => j.status !== 'failed')
+  const paid = prefs.services.find((x) => x.id === conn.service)?.name
+  const looks = checker(s)
 
   function again(pic: Picture) {
     // An edit or a redrawn area cannot be repeated from the prompt. The picture it was made from can.
@@ -58,7 +60,7 @@ export function App() {
         {waiting.length > 0 && (
           <button className="quiet" onClick={() => attempt(() => post('cancel'))}>Stop everything ({waiting.length})</button>
         )}
-        <label className="switch" title={conn.caps.vision ? 'Look at each new picture for mistakes' : 'Needs a vision model in koboldcpp'}>
+        <label className="switch" title={!conn.caps.vision ? 'Needs a vision model in koboldcpp, or a paid service' : 'Look at each new picture for mistakes' + (looks ? `. ${looks} charges for every check` : '')}>
           <input type="checkbox" checked={prefs.autoCheck} disabled={online && !conn.caps.vision}
             onChange={(e) => attempt(() => post('auto', { check: e.target.checked, fix: prefs.autoFix }))} />
           Check pictures
@@ -81,12 +83,17 @@ export function App() {
         {!online && conn.status !== 'connecting' && conn.status !== 'loading' && (
           <div className="note">
             <span>
-              {conn.status === 'password' ? 'This koboldcpp server needs a password.'
+              {paid && conn.status === 'password' ? `${paid} needs your API key${prefs.services.find((x) => x.id === conn.service)!.hasKey ? ', and did not accept the last one' : ' again, because it was not remembered'}.`
+                : paid && conn.status === 'offline' ? `${paid} cannot be reached. Check your internet connection. Genwell keeps trying.`
+                : conn.status === 'password' ? 'This koboldcpp server needs a password.'
                 : conn.status === 'error' ? cap(conn.error ?? '') + '.'
                 : <>No answer from <b>{conn.url}</b>. Start koboldcpp with an image model, and Genwell connects by itself.</>}
             </span>
-            <button onClick={() => setConnecting(true)}>{conn.status === 'password' ? 'Enter password' : 'Change address'}</button>
+            <button onClick={() => setConnecting(true)}>{conn.status === 'password' ? (paid ? 'Enter key' : 'Enter password') : paid ? 'Change connection' : 'Change address'}</button>
           </div>
+        )}
+        {conn.thinker?.error && (
+          <div className="note"><span>{conn.thinker.name} cannot improve or check: {conn.thinker.error}.</span><button onClick={() => setConnecting(true)}>Enter key</button></div>
         )}
         {online && !conn.caps.image && (
           <div className="note"><span>koboldcpp is running without an image model.</span><button onClick={() => setConnecting(true)}>What to load</button></div>

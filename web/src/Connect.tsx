@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post, say } from './api'
-import type { Conn, State } from './types'
+import type { Conn, Service, State } from './types'
+
+/** The paid service that looks at pictures, if any. */
+export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service))?.name
 
 export const modelName = (c: Conn) => c.caps.imageModel || (c.caps.image ? 'Image model' : 'No image model')
 
@@ -24,7 +27,10 @@ export function Dialog({ title, onClose, children, side }: { title: string; onCl
 export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   const { conn, prefs } = s
   const horde = conn.caps.kind === 'horde'
-  const [url, setUrl] = useState(conn.url)
+  const home = conn.url || prefs.url // the last server that was not a paid service
+  const [draw, setDraw] = useState(conn.service ?? '')
+  const [think, setThink] = useState(conn.thinker?.service ?? '')
+  const [url, setUrl] = useState(home)
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(prefs.remember)
   const [consent, setConsent] = useState(false)
@@ -35,7 +41,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
     setBusy(true)
     setError('')
     try {
-      const keepPassword = password === '' && to === conn.url && prefs.hasPassword
+      const keepPassword = password === '' && to === home && prefs.hasPassword
       await post('connect', { url: to, password, keepPassword, remember, ...extra })
       setConsent(false)
       say('Connected')
@@ -49,9 +55,19 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
 
   const c = conn.caps
   const online = conn.status === 'online'
+  const service = (id: string) => prefs.services.find((x) => x.id === id)
+  const choices = prefs.services.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)
   return (
     <Dialog title="Connection" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); go() }}>
+      <label className="field">
+        <span>Draw with</span>
+        <select value={draw} onChange={(e) => setDraw(e.target.value)}>
+          <option value="">koboldcpp or AI Horde</option>
+          <optgroup label="Paid services">{choices}</optgroup>
+        </select>
+      </label>
+      {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} model={c.imageModel} models={c.models} checks={!conn.thinker} />}
+      {!draw && <form onSubmit={(e) => { e.preventDefault(); go() }}>
         <label className="field">
           <span>Address</span>
           <input value={url} list="recent" autoFocus spellCheck={false} onChange={(e) => { setUrl(e.target.value); setConsent(false) }} placeholder="http://127.0.0.1:5001" />
@@ -73,16 +89,29 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
             <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>Use AI Horde</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
           </div>
         ) : <div className="row"><button className="primary" disabled={busy || !url.trim()}>{busy ? 'Connecting…' : 'Connect'}</button></div>}
-      </form>
+      </form>}
+
+      <label className="field">
+        <span>Improve and check with</span>
+        <select value={think} onChange={(e) => {
+          setThink(e.target.value)
+          if (!e.target.value && conn.thinker) attempt(() => post('think', {}))
+        }}>
+          <option value="">The same as drawing</option>
+          <optgroup label="Paid services">{choices}</optgroup>
+        </select>
+        <small>Writes prompts, plans sets and looks for mistakes.</small>
+      </label>
+      {service(think) && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} model={conn.thinker?.model ?? ''} models={conn.thinker?.models} checks />}
 
       {online && (
         <ul className="checks">
           <Row ok={c.image} name="Image model" value={c.imageModel} help="In koboldcpp's launcher, open Image Gen and choose an image model, then launch again." />
-          <Row ok={c.text} name="Text model" value={c.textModel} help={horde ? 'No volunteer offers one right now.' : 'Needed to improve prompts and plan sets. Choose a GGUF text model on koboldcpp’s first page.'} />
-          <Row ok={c.vision} name="Vision" value={c.vision ? 'Can look at pictures' : ''} help={horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
+          <Row ok={c.text} name="Text model" value={c.textModel} help={conn.thinker?.error ? 'Needs your API key again.' : horde ? 'No volunteer offers one right now.' : 'Needed to improve prompts and plan sets. Choose a GGUF text model on koboldcpp’s first page.'} />
+          <Row ok={c.vision} name="Vision" value={c.vision ? 'Can look at pictures' : ''} help={conn.thinker?.error ? 'Needs your API key again.' : horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
         </ul>
       )}
-      {online && !horde && (c.admin ? <Switch onDone={onClose} />
+      {online && !horde && !conn.service && !draw && (c.admin ? <Switch onDone={onClose} />
         : <small>To change models from here, turn on admin mode in koboldcpp and choose a folder with your saved settings files (.kcpps).</small>)}
       {online && horde && c.models && (
         <label className="field">
@@ -104,6 +133,69 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
       )}
       <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
     </Dialog>
+  )
+}
+
+/** Chooses a paid service, for drawing ("cloud") or for writing and checking ("think"). */
+function Paid({ service, path, active, model, models, checks }: { service: Service; path: 'cloud' | 'think'; active: boolean; model: string; models?: string[]; checks: boolean }) {
+  const { id, name, regions } = service
+  const [key, setKey] = useState('')
+  const [region, setRegion] = useState(service.region || regions?.[0].id || '')
+  const [remember, setRemember] = useState(service.kept)
+  const [consent, setConsent] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function go(extra: object = {}) {
+    setBusy(true)
+    setError('')
+    try {
+      await post(path, { service: id, key, region, remember, ...extra })
+      setConsent(false)
+      setKey('')
+      say(path === 'cloud' ? `${name} draws your pictures now` : `${name} improves and checks now`)
+    } catch (e) {
+      const m = (e as Error).message
+      if (m === 'cloud-consent') setConsent(true)
+      else setError(m.charAt(0).toUpperCase() + m.slice(1) + '.')
+    }
+    setBusy(false)
+  }
+  const changed = key.trim() !== '' || region !== (service.region || regions?.[0].id || '') || remember !== service.kept
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); go() }}>
+      <label className="field">
+        <span>{name} API key</span>
+        <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off"
+          placeholder={service.hasKey ? 'Leave empty to keep the current one' : 'From your account with ' + name} />
+        <small>{name} charges your account for API use. A subscription to its app normally does not cover it.</small>
+      </label>
+      {regions && (
+        <label className="field">
+          <span>Region</span>
+          <select value={region} onChange={(e) => setRegion(e.target.value)}>{regions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+          <small>A key only works in the region it was made in.</small>
+        </label>
+      )}
+      <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Remember the key</label>
+      {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it and spend your money.</small>}
+      {active && models && models.length > 0 && (
+        <label className="field">
+          <span>{path === 'cloud' ? 'Image model' : 'Text and vision model'}</span>
+          <select value={model} disabled={busy} onChange={(e) => go({ [path === 'cloud' ? 'imageModel' : 'chatModel']: e.target.value, remember: service.kept })}>{models.map((m) => <option key={m}>{m}</option>)}</select>
+        </label>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {consent ? (
+        <div className="consent">
+          <h3>This sends your work to {name} and costs money</h3>
+          <p>Your prompts, and any pictures you {path === 'think' ? 'check' : checks ? 'edit, fix or check' : 'edit or fix'}, including your own photos, are sent to {name}, whose terms and privacy policy apply. Every {path === 'cloud' ? checks ? 'picture, improved prompt and check' : 'picture' : 'improved prompt, plan and check'} is charged to your account there.</p>
+          {checks && <p>Automatic checks will be switched off, so pictures are only checked when you ask. You can switch them back on at the top of the window.</p>}
+          <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>{busy ? 'Connecting…' : `Agree and use ${name}`}</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
+        </div>
+      ) : (!active || changed) && <div className="row"><button className="primary" disabled={busy || (!key.trim() && !service.hasKey)}>{busy ? 'Connecting…' : active ? 'Save' : `Use ${name}`}</button></div>}
+    </form>
   )
 }
 

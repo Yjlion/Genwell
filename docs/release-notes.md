@@ -7,6 +7,7 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 **New**
 
+- **Paid services:** draw with OpenAI, Gemini, Grok or Qwen, or let one of them improve prompts and check pictures while koboldcpp draws. You need your own API key, and [the service charges you](https://github.com/yjlion/genwell/blob/main/docs/getting-started.md#paid-services). This has only been tested against imitations of the services, so please [report](https://github.com/yjlion/genwell/issues) what does not work.
 - **Flux 3 klein and MOSS-Image** are recognised and get their own settings. They need koboldcpp 1.124 or later.
 - **Tray icon (Windows):** Genwell keeps running when you close its window, and finishes waiting pictures. Click the icon to reopen it, or right-click it to quit. You can switch this off under **Connection**.
 - **Start over** empties the prompt in one click, and **Undo** brings it back.

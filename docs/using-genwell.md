@@ -41,13 +41,15 @@ Press **Add a picture** at the top, or drop or paste one into the window. Genwel
 - **Change something** edits the picture if the model can do that. Other models redraw all of it, so details everywhere shift a little.
 - **Check** looks for flaws. Your own pictures are only checked when you ask.
 
+If AI Horde or a [paid service](getting-started.md#paid-services) does the work, the picture is sent there.
+
 ## Find and repeat pictures
 
 Search looks at titles, ideas, prompts and model names. Press **Favourite** in an open picture to keep it under **Favourites**. **Select** lets you mark or delete several at once, with all their versions.
 
 ![Two pictures selected](screenshots/select.png)
 
-**Use again**, in an open picture, puts its idea, prompt, shape and seed back in the form. With the same model and settings you get the same picture again, so you can change one thing at a time. To choose a seed yourself, open **More options**.
+**Use again**, in an open picture, puts its idea, prompt, shape and seed back in the form. With the same model and settings you get the same picture again, so you can change one thing at a time. Most paid services ignore the seed and draw a new one. To choose a seed yourself, open **More options**.
 
 ## Check pictures
 
@@ -63,7 +65,7 @@ Press **Fix** to use the suggestion. You can edit it first.
 
 | Situation | What Fix does |
 |---|---|
-| The model can edit pictures (Kontext, Qwen Image Edit, Flux 2, Flux 3 klein) | Tells it what to change |
+| The model can edit pictures (Kontext, Qwen Image Edit, Flux 2, Flux 3 klein, paid services) | Tells it what to change |
 | A small flaw in one place | Redraws only that area, enlarged, and blends it in |
 | Something missing or wrong overall | Rewrites the prompt and tries again with the same seed |
 
@@ -77,7 +79,7 @@ If a flaw was missed, press **Paint an area to redo**, paint over it, and descri
 
 ### Upscale
 
-With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and keep its details. Without one, **Upscale 1.5×** lets the image model redraw it larger, so small details may change. Both make a new version. AI Horde cannot do this.
+With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and keep its details. Without one, **Upscale 1.5×** lets the image model redraw it larger, so small details may change. Both make a new version. AI Horde and paid services cannot do this.
 
 ### Compare versions
 

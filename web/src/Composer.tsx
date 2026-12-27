@@ -78,6 +78,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   const ideaBox = useRef<HTMLTextAreaElement>(null)
 
   const online = conn.status === 'online' && conn.caps.image
+  const paid = s.prefs.services.find((x) => x.id === conn.service)?.name
   const canThink = conn.status === 'online' && conn.caps.text
   const rightAway = online && s.prefs.rightAway
   // What was written for one model does not suit another. It returns with its model.
@@ -239,7 +240,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
             <button disabled={!seed} onClick={() => setSeed(0)}>Clear</button>
           </div>
           {conn.status === 'online' && conn.caps.kind === 'kobold' && !conn.caps.loras?.length && <small>To choose LoRAs here, give koboldcpp a folder of them as its image LoRA.</small>}
-          <small>{seed && mode !== 'sequence' && count > 1 ? 'The first picture uses this seed, and each one after it the next number.' : 'The same seed, prompt and settings give the same picture.'}</small>
+          <small>{paid && conn.service !== 'qwen' ? `${paid} does not use seeds, so every picture is different.` : seed && mode !== 'sequence' && count > 1 ? 'The first picture uses this seed, and each one after it the next number.' : 'The same seed, prompt and settings give the same picture.'}</small>
         </div>
       </details>
 
@@ -261,7 +262,8 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
           </label>
         )}
       </div>
-      {conn.status === 'online' && !conn.caps.text && <small>Improving and planning need a text model in koboldcpp.</small>}
+      {online && paid && (mode === 'single' || rightAway) && <small>{count === 1 ? '1 picture' : `${count} pictures`}, charged by {paid}.</small>}
+      {conn.status === 'online' && !conn.caps.text && !conn.thinker && <small>Improving and planning need a text model in koboldcpp, or a paid service under Connection.</small>}
     </aside>
   )
 }
@@ -316,7 +318,7 @@ export function PlanSheet({ s, plan, onChange }: { s: State; plan: Plan; onChang
         <button className="quiet" onClick={() => onChange(null)}>Discard</button>
         <button className="primary" disabled={!online || !ready.length} onClick={go}>Generate {ready.length} pictures</button>
       </header>
-      <p className="hint">Change anything you like. Nothing is generated until you press the button.</p>
+      <p className="hint">Change anything you like. Nothing is generated until you press the button.{s.conn.service && ` ${s.conn.profile.name} charges for each picture.`}</p>
       <ol>
         {plan.items.map((it, n) => (
           <li key={it.key}>

@@ -6,6 +6,8 @@ SD 1.5, SDXS, SD 2, SD 3, SDXL, Pony, Illustrious and NoobAI, Flux 1, Flux Konte
 
 Genwell recognises them from the model file when koboldcpp runs on the same PC, and otherwise from the file name. For anything else it asks.
 
+Genwell can also use [paid services](getting-started.md#paid-services) instead of a model on your PC. They choose their own settings, so only the size can be changed.
+
 ## Change the settings
 
 **… settings** in the top bar shows what was chosen and lets you change it. Changes are remembered for that model only, and **Back to automatic** undoes them.

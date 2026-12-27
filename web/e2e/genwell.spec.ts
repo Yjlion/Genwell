@@ -12,7 +12,7 @@ const bin = resolve('..', 'dist', 'genwell-test' + exe)
 const fakeBin = resolve('..', 'dist', 'fakekobold' + exe)
 const shots = process.env.SHOTS
 
-type Rig = { page: Page; data: string; fake: string; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[] }>; shot: (name: string) => Promise<void> }
+type Rig = { page: Page; data: string; fake: string; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null }>; shot: (name: string) => Promise<void> }
 
 const freePort = () => new Promise<number>((ok) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)) })
@@ -31,7 +31,7 @@ const test = base.extend<{ model: string; step: string; rig: Rig }>({
     const kobold = spawn(fakeBin, ['-addr', `127.0.0.1:${port}`, '-model', model, '-step', step])
     const data = mkdtempSync(join(tmpdir(), 'genwell-'))
     writeFileSync(join(data, 'settings.json'), JSON.stringify({ url: fake, autoCheck: true }))
-    const app = spawn(bin, ['-no-window', '-data', data])
+    const app = spawn(bin, ['-no-window', '-data', data], { env: { ...process.env, GENWELL_TEST_CLOUD: fake + '/cloud' } })
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     page.on('console', (m) => m.type() === 'error' && !/status of 422/.test(m.text()) && errors.push(m.text()))
@@ -460,6 +460,84 @@ test('AI Horde asks before sending anything', async ({ rig }) => {
   await page.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByTitle('Connection')).toContainText('juggernaut')
+})
+
+test('a paid service draws, edits, checks and hands back', async ({ rig }) => {
+  const { page, shot, data } = rig
+  const paid = async () => (await rig.requests()).cloud ?? []
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Draw with').selectOption('OpenAI')
+  await expect(page.getByRole('button', { name: 'Use OpenAI' })).toBeDisabled()
+  await page.getByLabel('OpenAI API key').fill('wrong')
+  await page.getByRole('button', { name: 'Use OpenAI' }).click()
+  await expect(page.getByText('costs money')).toBeVisible()
+  await shot('extra/paid')
+  await page.getByRole('button', { name: 'Agree and use OpenAI' }).click()
+  await expect(page.getByText('did not accept the API key')).toBeVisible()
+  await page.getByLabel('OpenAI API key').fill('test-key')
+  await page.getByRole('button', { name: 'Agree and use OpenAI' }).click()
+  await expect(page.getByLabel('Image model')).toHaveValue('gpt-image-2.6-flare')
+  await page.getByLabel('Image model').selectOption('gpt-image-2.6-sunburst')
+  await expect(page.getByTitle('Connection')).toContainText('sunburst')
+  await shot('extra/paid-on')
+  await page.getByRole('button', { name: 'Close' }).click()
+  expect(readFileSync(join(data, 'settings.json'), 'utf8')).not.toContain('test-key')
+  await expect(page.getByLabel('Check pictures')).not.toBeChecked()
+
+  await page.getByRole('button', { name: 'OpenAI settings' }).click()
+  await expect(page.getByLabel('Size')).toBeVisible()
+  await expect(page.getByLabel('Steps')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+  await expect(page.getByText('1 picture, charged by OpenAI')).toBeVisible()
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await page.getByRole('button', { name: /^Open (?!folder)/ }).first().click({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: /Upscale/ })).toHaveCount(0)
+  await page.getByText('How it was made').click()
+  await expect(page.getByText('1024 × 1024')).toBeVisible()
+  expect((await paid()).map((r) => r.path)).toEqual(['openai/v1/responses', 'openai/v1/images/generations'])
+  await page.getByRole('button', { name: 'Check', exact: true }).click()
+  await expect(page.getByText('The left hand has six fingers.')).toBeVisible()
+  await page.getByRole('button', { name: 'Fix', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Version 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 })
+  expect((await paid()).at(-1)!.path).toBe('openai/v1/images/edits')
+  await page.keyboard.press('Escape')
+
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Draw with').selectOption('koboldcpp or AI Horde')
+  await expect(page.getByLabel('Address')).toHaveValue(rig.fake)
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(page.getByTitle('Connection')).toContainText('juggernaut')
+})
+
+test('a paid service only improves and checks', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ NoText: true })
+  await expect(page.getByText('Improving and planning need a text model')).toBeVisible({ timeout: 15_000 })
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Improve and check with').selectOption('Qwen')
+  await page.getByLabel('Region').selectOption('United States')
+  await page.getByLabel('Qwen API key').fill('test-key')
+  await page.getByRole('button', { name: 'Use Qwen' }).click()
+  await page.getByRole('button', { name: 'Agree and use Qwen' }).click()
+  await expect(page.getByLabel('Text and vision model')).toHaveValue('qwen3.8-flash')
+  await shot('extra/paid-thinker')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+  await expect(page.getByText('charged by')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^Open (?!folder)/ })).toBeVisible({ timeout: 15_000 })
+  const seen = await rig.requests()
+  expect([seen.images.length, seen.chats?.length ?? 0, seen.cloud!.length]).toEqual([1, 0, 1])
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Improve and check with').selectOption('The same as drawing')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByText('Improving and planning need a text model')).toBeVisible()
 })
 
 test.describe('unknown model', () => {

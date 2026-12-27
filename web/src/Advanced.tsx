@@ -9,6 +9,7 @@ export function Advanced({ s, onClose }: { s: State; onClose: () => void }) {
   const save = (override: Override, family = saved ? d.family : '', fast = saved ? d.fast : false) => attempt(() => post('model', { family, fast, override }))
   const how = { saved: 'You chose this.', file: 'Recognised from the model file.', name: 'Recognised from the file name.', unknown: 'Not recognised, so these are safe general settings.' }[d.source]
   const canFast = !s.families.find((f) => f.id === d.family)?.fast
+  const paid = !!conn.service // chooses everything but the size itself
 
   const num = (key: 'steps' | 'cfg' | 'guidance' | 'side', label: string, autoValue: number, help: string, step = 1) => (
     <label className="field">
@@ -33,6 +34,7 @@ export function Advanced({ s, onClose }: { s: State; onClose: () => void }) {
   return (
     <Dialog title="Model settings" onClose={onClose} side>
       <p>{conn.why}</p>
+      {paid ? num('side', 'Size', conn.profile.side, 'Side of a square picture in pixels. Larger pictures cost more, and some services only have a few sizes.', 64) : <>
       <label className="field">
         <span>Kind of model</span>
         <select value={d.family} onChange={(e) => save(o, e.target.value, d.fast)}>{s.families.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
@@ -47,6 +49,7 @@ export function Advanced({ s, onClose }: { s: State; onClose: () => void }) {
       {num('side', 'Size', conn.profile.side, 'Side of a square picture in pixels. Lower it if you run out of video memory.', 64)}
       {pick('sampler', 'Sampler', auto.sampler, (conn.caps.samplers ?? []).map((x) => [x.aliases?.[0] ?? x.name, x.name]))}
       {pick('scheduler', 'Scheduler', auto.scheduler, (conn.caps.schedulers ?? []).map((x) => [x, x]))}
+      </>}
       <p className="hint">Remembered for this model only.</p>
       {changed && <button onClick={() => save({}, '', false)}>Back to automatic</button>}
     </Dialog>

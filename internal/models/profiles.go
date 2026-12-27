@@ -96,6 +96,12 @@ var profiles = []Profile{
 		Samplers: []string{"euler"}, Negative: "low quality, blurry, distorted", FastSteps: 8},
 }
 
+// Cloud is the profile for a paid service, which chooses its own steps and
+// understands plain language. It is not in All, as nobody can load it.
+func Cloud(name string) Profile {
+	return Profile{ID: "cloud", Name: name, Style: Sentences, Side: 1024, CFG: 1, Edits: true}
+}
+
 // All lists every family, for the "what kind of model is this?" question.
 func All() []Profile { return profiles }
 
@@ -265,6 +271,9 @@ func (p Profile) FitArea(ratio float64, side int) (int, int) {
 
 // Why explains the chosen settings in a sentence or two.
 func (p Profile) Why() string {
+	if p.ID == "cloud" {
+		return p.Name + " draws the pictures and chooses its own settings. It understands plain sentences, and ignores negative prompts."
+	}
 	style := map[Style]string{
 		Phrases:   "It responds best to short descriptive phrases.",
 		Booru:     "It was trained on anime-board tags, so prompts are written as tags.",

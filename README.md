@@ -1,6 +1,6 @@
 # Genwell
 
-A simple desktop app for generating images with local AI models. It runs entirely on your own machine, with no cloud or account needed.
+A simple desktop app for generating images with local AI models. It can run entirely on your own machine, with no cloud or account needed. If you prefer, it can also use OpenAI, Gemini, Grok or Qwen with your own API key.
 
 ![A picture in Genwell with one issue found and a Fix button](docs/screenshots/problem.png)
 

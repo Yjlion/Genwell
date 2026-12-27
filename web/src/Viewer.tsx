@@ -101,13 +101,13 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse }: { s: State; all: 
             <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post('delete', { ids: [pic.id] }))}>Delete</button>
           </div>
 
-          {pic.settings.steps > 0 && <details>
+          {(pic.settings.steps > 0 || pic.model) && <details>
             <summary>How it was made</summary>
             <dl>
               {pic.prompt && <><dt>Prompt</dt><dd>{pic.prompt}</dd></>}
               {pic.negative && <><dt>Kept out</dt><dd>{pic.negative}</dd></>}
               <dt>Model</dt><dd>{pic.model}</dd>
-              <dt>Settings</dt><dd>{pic.settings.width} × {pic.settings.height}, {pic.settings.steps} steps, CFG {pic.settings.cfg}{pic.settings.guidance ? `, guidance ${pic.settings.guidance}` : ''}{pic.settings.sampler ? `, ${pic.settings.sampler}` : ''}</dd>
+              <dt>Settings</dt><dd>{pic.settings.width} × {pic.settings.height}{pic.settings.steps > 0 && `, ${pic.settings.steps} steps, CFG ${pic.settings.cfg}`}{pic.settings.guidance ? `, guidance ${pic.settings.guidance}` : ''}{pic.settings.sampler ? `, ${pic.settings.sampler}` : ''}</dd>
               <dt>Seed</dt><dd>{pic.seed}</dd>
             </dl>
             {pic.prompt && <button className="quiet" onClick={() => navigator.clipboard.writeText(pic.prompt).then(() => say('Prompt copied'))}>Copy prompt</button>}
@@ -155,7 +155,7 @@ function CheckPanel({ s, st, pic, onAdjust }: { s: State; st: Stack; pic: Pictur
       <div className="row">
         {c || checking ? <Badge pic={pic} checking={st.checking} /> : <span className="hint">Not checked yet</span>}
         <span className="grow" />
-        <button className="quiet" disabled={!vision || checking} title={vision ? '' : 'Needs a vision model in koboldcpp'} onClick={() => attempt(() => post(`images/${pic.id}/check`))}>{c ? 'Check again' : 'Check'}</button>
+        <button className="quiet" disabled={!vision || checking} title={vision ? '' : 'Needs a vision model in koboldcpp, or a paid service'} onClick={() => attempt(() => post(`images/${pic.id}/check`))}>{c ? 'Check again' : 'Check'}</button>
       </div>
       {c?.status === 'failed' && <p className="hint">{c.error}.</p>}
       {c?.summary && <p>{c.summary}</p>}

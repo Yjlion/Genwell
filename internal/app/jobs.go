@@ -120,11 +120,11 @@ func (a *App) Retry(id string) {
 	a.poke()
 }
 
-func (a *App) next() (*job, context.Context, backend.Backend, Conn) {
+func (a *App) next() (*job, context.Context, backend.Backend, ai.Chatter, Conn) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.conn.Status != "online" {
-		return nil, nil, nil, Conn{}
+		return nil, nil, nil, nil, Conn{}
 	}
 	var queued []*job
 	for _, j := range a.jobs {
@@ -133,7 +133,7 @@ func (a *App) next() (*job, context.Context, backend.Backend, Conn) {
 		}
 	}
 	if len(queued) == 0 {
-		return nil, nil, nil, Conn{}
+		return nil, nil, nil, nil, Conn{}
 	}
 	sort.SliceStable(queued, func(i, k int) bool {
 		if queued[i].prio != queued[k].prio {
@@ -146,13 +146,13 @@ func (a *App) next() (*job, context.Context, backend.Backend, Conn) {
 	j.cancel, j.Status, j.Progress = cancel, "running", nil
 	j.tries++
 	a.emit("job", j.jobView)
-	return j, ctx, a.b, a.conn
+	return j, ctx, a.b, a.think(), a.conn
 }
 
 func (a *App) work() {
 	defer a.wg.Done()
 	for {
-		j, ctx, b, conn := a.next()
+		j, ctx, b, t, conn := a.next()
 		if j == nil {
 			select {
 			case <-a.ctx.Done():
@@ -164,9 +164,9 @@ func (a *App) work() {
 		err := a.gate.acquire(ctx, j.prio)
 		if err == nil {
 			if j.Kind == "check" {
-				err = a.runCheck(ctx, j, b, conn)
+				err = a.runCheck(ctx, j, t, conn)
 			} else {
-				err = a.runImage(ctx, j, b, conn)
+				err = a.runImage(ctx, j, b, t, conn)
 			}
 			a.gate.release()
 		}
@@ -196,7 +196,11 @@ func (a *App) finish(j *job, ctx context.Context, b backend.Backend, err error) 
 			a.emit("job", j.jobView)
 			return
 		}
-		err = errors.New("koboldcpp stopped answering twice while working on this. If its window closed, it probably ran out of memory")
+		if a.conn.Service != "" {
+			err = unreachable(a.conn.server())
+		} else {
+			err = errors.New("koboldcpp stopped answering twice while working on this. If its window closed, it probably ran out of memory")
+		}
 	case errors.Is(err, backend.ErrPassword) && a.b == b:
 		a.conn.Status, a.conn.Error = "password", err.Error()
 		a.emit("conn", a.conn)
@@ -226,7 +230,7 @@ const maxSeed = 1<<31 - 1
 
 func newSeed() int64 { return rand.Int64N(maxSeed) + 1 }
 
-func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn) error {
+func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chatter, conn Conn) error {
 	if !conn.Caps.Image {
 		return errors.New("no image model is loaded in koboldcpp")
 	}
@@ -254,7 +258,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 			if conn.Caps.Vision {
 				a.progress(j, backend.Progress{Note: "Looking at the picture"})
 				var err error
-				if im.Prompt, err = describe(ctx, b, conn, parent); err != nil {
+				if im.Prompt, err = describe(ctx, t, conn, parent); err != nil {
 					return err
 				}
 			}
@@ -264,7 +268,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		if im.Prompt == "" { // nothing to rewrite
 			im.Prompt = ai.Finish(j.words, conn.Profile)
 		} else if conn.Caps.Text {
-			pr, err := ai.Revise(ctx, b, conn.Profile, im.Request, im.Prompt, im.Negative, nil, j.words)
+			pr, err := ai.Revise(ctx, t, conn.Profile, im.Request, im.Prompt, im.Negative, nil, j.words)
 			if err != nil && !errors.Is(err, ai.ErrUnreadable) {
 				return err
 			}
@@ -310,7 +314,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 			if conn.Caps.Vision {
 				a.progress(j, backend.Progress{Note: "Looking at the picture"})
 				var err error
-				if im.Prompt, err = describe(ctx, b, conn, parent); err != nil {
+				if im.Prompt, err = describe(ctx, t, conn, parent); err != nil {
 					return err
 				}
 			}
@@ -345,6 +349,16 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		}
 		req.Width, req.Height = patch.Width, patch.Height
 		req.Prompt = ai.SameLoras(ai.Finish(p.AreaPrompt, conn.Profile), im.Prompt)
+	}
+
+	if conn.Service != "" { // they shrink large pictures anyway, or refuse them
+		for i, ref := range req.Refs {
+			small, err := fix.Limit(ref, 2048)
+			if err != nil {
+				return err
+			}
+			req.Refs[i] = small
+		}
 	}
 
 	var raw []byte
@@ -393,7 +407,8 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, conn Conn
 		return fmt.Errorf("the picture could not be saved: %w", err)
 	}
 	a.emit("image", saved)
-	if conn.Caps.Vision && (a.prefs.AutoCheck || j.Kind == "fix") && im.FixKind != fix.Upscale {
+	// A fix is looked at again, unless that would cost money unasked.
+	if conn.Caps.Vision && (a.prefs.AutoCheck || (j.Kind == "fix" && a.checker() == "")) && im.FixKind != fix.Upscale {
 		a.enqueue(checkJob(saved, true))
 	}
 	return nil
@@ -407,9 +422,9 @@ func checkJob(im library.Image, auto bool) *job {
 	return &job{jobView: jobView{Kind: "check", Batch: im.Batch, Index: im.Index, Title: "Checking " + im.Title, ImageID: im.ID}, prio: prio, auto: auto}
 }
 
-func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn) error {
+func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) error {
 	if !conn.Caps.Vision {
-		return errors.New("no vision model is loaded, so this picture cannot be checked")
+		return conn.needs("no vision model is loaded, so this picture cannot be checked")
 	}
 	im, ok := a.Lib.Get(j.ImageID)
 	if !ok {
@@ -423,7 +438,7 @@ func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn
 	if err != nil {
 		return err
 	}
-	rev, err := ai.Check(ctx, b, small, asked(im), im.Prompt)
+	rev, err := ai.Check(ctx, t, small, asked(im), im.Prompt)
 	if err != nil {
 		return err
 	}
@@ -432,7 +447,7 @@ func (a *App) runCheck(ctx context.Context, j *job, b backend.Backend, conn Conn
 		c.Issues = []ai.Issue{}
 	}
 	if len(c.Issues) > 0 {
-		p := a.propose(ctx, b, conn, im, small, c.Issues)
+		p := a.propose(ctx, t, conn, im, small, c.Issues)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -485,7 +500,7 @@ func worthFixing(issues []ai.Issue) bool {
 }
 
 // propose chooses a fix and, if that means a new prompt, writes it.
-func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im library.Image, small []byte, issues []ai.Issue) fix.Proposal {
+func (a *App) propose(ctx context.Context, t ai.Chatter, conn Conn, im library.Image, small []byte, issues []ai.Issue) fix.Proposal {
 	p := fix.Choose(issues, conn.Profile)
 	if p.Kind != fix.Reprompt {
 		return p
@@ -494,7 +509,7 @@ func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im libr
 		// A new picture from a prompt would have nothing to do with this one.
 		p.Kind, p.Why = fix.Redraw, "Goes over the whole picture with a clearer prompt. Small details will shift."
 		if im.Prompt == "" {
-			im.Prompt, _ = describe(ctx, b, conn, small)
+			im.Prompt, _ = describe(ctx, t, conn, small)
 			im.Negative = conn.Negative
 		}
 		if im.Prompt == "" { // left for the person to fill in
@@ -505,7 +520,7 @@ func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im libr
 	for _, is := range issues {
 		problems = append(problems, is.Problem)
 	}
-	pr, err := ai.Revise(ctx, b, conn.Profile, withChanges(im.Request, im.Changes), im.Prompt, im.Negative, problems, "")
+	pr, err := ai.Revise(ctx, t, conn.Profile, withChanges(im.Request, im.Changes), im.Prompt, im.Negative, problems, "")
 	if err != nil || (pr.Prompt == im.Prompt && pr.Negative == im.Negative) {
 		p.Prompt, p.Negative, p.NewSeed = im.Prompt, im.Negative, true
 		p.Why = "Tries the same prompt again with a different seed."
@@ -515,12 +530,12 @@ func (a *App) propose(ctx context.Context, b backend.Backend, conn Conn, im libr
 	return p
 }
 
-func describe(ctx context.Context, b backend.Backend, conn Conn, picture []byte) (string, error) {
+func describe(ctx context.Context, t ai.Chatter, conn Conn, picture []byte) (string, error) {
 	small, err := fix.Small(picture, 1024)
 	if err != nil {
 		return "", err
 	}
-	text, err := ai.Describe(ctx, b, conn.Profile, small)
+	text, err := ai.Describe(ctx, t, conn.Profile, small)
 	if errors.Is(err, ai.ErrUnreadable) { // the person's own words have to do
 		return "", nil
 	}
@@ -613,8 +628,8 @@ func (a *App) Upscale(id string, times int) error {
 	long := max(im.Settings.Width, im.Settings.Height)
 	note := "Redrawn 1.5 times larger"
 	switch {
-	case conn.Caps.Kind == "horde":
-		return errors.New("AI Horde cannot make pictures larger")
+	case conn.Caps.Kind == "horde" || conn.Service != "":
+		return errors.New(conn.server() + " cannot make pictures larger")
 	case times == 0 && enlarged(long) > maxRedrawn:
 		return fmt.Errorf("this picture is too large for the image model to redraw. Load an upscaler in koboldcpp to go past %d pixels", maxRedrawn)
 	case times == 0 && conn.Profile.MaxSide > 0 && enlarged(long) > conn.Profile.MaxSide:
@@ -766,7 +781,7 @@ func (a *App) CheckNow(id string) error {
 		return err
 	}
 	if !conn.Caps.Vision {
-		return errors.New("checking needs a vision model in koboldcpp")
+		return conn.needs("checking needs a vision model in koboldcpp")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -844,13 +859,13 @@ func (a *App) Edit(id string, r EditRequest) error {
 }
 
 // chat runs an interactive request ahead of everything still waiting.
-func (a *App) chat(ctx context.Context, f func(context.Context, backend.Backend, models.Profile) error) error {
-	b, conn, err := a.online()
+func (a *App) chat(ctx context.Context, f func(context.Context, ai.Chatter, models.Profile) error) error {
+	_, conn, err := a.online()
 	if err != nil {
 		return err
 	}
 	if !conn.Caps.Text {
-		return errors.New("this needs a text model in koboldcpp")
+		return conn.needs("this needs a text model in koboldcpp")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
@@ -858,15 +873,18 @@ func (a *App) chat(ctx context.Context, f func(context.Context, backend.Backend,
 		return err
 	}
 	defer a.gate.release()
-	return f(ctx, b, conn.Profile)
+	a.mu.Lock()
+	t := a.think()
+	a.mu.Unlock()
+	return f(ctx, t, conn.Profile)
 }
 
 func (a *App) Improve(ctx context.Context, idea string) (out ai.Prompt, err error) {
 	if trim(idea) == "" {
 		return out, errors.New("write an idea first")
 	}
-	err = a.chat(ctx, func(ctx context.Context, b backend.Backend, p models.Profile) (err error) {
-		out, err = ai.Improve(ctx, b, p, idea)
+	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, p models.Profile) (err error) {
+		out, err = ai.Improve(ctx, t, p, idea)
 		return
 	})
 	return
@@ -876,8 +894,8 @@ func (a *App) Plan(ctx context.Context, mode, idea, vary string, count int) (out
 	if trim(idea) == "" {
 		return out, errors.New("write an idea first")
 	}
-	err = a.chat(ctx, func(ctx context.Context, b backend.Backend, p models.Profile) (err error) {
-		out, err = ai.MakePlan(ctx, b, p, mode, idea, vary, max(2, min(count, 24)))
+	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, p models.Profile) (err error) {
+		out, err = ai.MakePlan(ctx, t, p, mode, idea, vary, max(2, min(count, 24)))
 		return
 	})
 	return
