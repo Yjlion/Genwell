@@ -47,7 +47,7 @@ func TestPatchChangesOnlyTheArea(t *testing.T) {
 			t.Parallel()
 			for _, box := range []ai.Box{{Left: 40, Top: 40, Right: 55, Bottom: 50}, {Left: 0, Top: 0, Right: 6, Bottom: 6}, {Left: 90, Top: 10, Right: 100, Bottom: 100}} {
 				w, h := size[0], size[1]
-				p, err := Prepare(solid(w, h, color.NRGBA{200, 0, 0, 255}), MaskFromBox(box, w, h), 1024)
+				p, err := Prepare(solid(w, h, color.NRGBA{200, 0, 0, 255}), MaskFromBox(box, w, h), models.Get("sdxl", false, 0), 1024)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -76,7 +76,7 @@ func TestPatchChangesOnlyTheArea(t *testing.T) {
 			}
 		})
 	}
-	if _, err := Prepare(solid(64, 64, color.White), image.NewGray(image.Rect(0, 0, 64, 64)), 512); err == nil {
+	if _, err := Prepare(solid(64, 64, color.White), image.NewGray(image.Rect(0, 0, 64, 64)), models.Get("sd15", false, 0), 512); err == nil {
 		t.Error("an empty mask should be refused")
 	}
 }

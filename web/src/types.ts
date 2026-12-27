@@ -1,6 +1,6 @@
 export type Settings = { width: number; height: number; steps: number; cfg: number; guidance?: number; sampler?: string; scheduler?: string }
 export type Override = { steps?: number; cfg?: number; guidance?: number; sampler?: string; scheduler?: string; side?: number }
-export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean }
+export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean; oneStep: boolean; maxSide: number }
 export type Caps = {
   kind: string; version: string; image: boolean; text: boolean; vision: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
   models?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
@@ -26,9 +26,9 @@ export type Job = {
   status: 'queued' | 'running' | 'failed'; error?: string; imageId?: string; width: number; height: number
   progress?: { fraction: number; step: number; steps: number; eta: number; note?: string; preview?: string }
 }
-export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean }
+export type Prefs = { recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean }
 export type State = {
-  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]; draft: unknown
+  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]; draft: unknown; tray: boolean
 }
 export type Item = { title: string; prompt: string }
 export type Shape = 'square' | 'portrait' | 'landscape' | 'wide'

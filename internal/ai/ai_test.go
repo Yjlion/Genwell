@@ -63,6 +63,40 @@ func TestStyleFollowsModel(t *testing.T) {
 	}
 }
 
+func TestSDXSRules(t *testing.T) {
+	p := models.Get("sdxs", true, 1)
+	system := func(idea string) string {
+		c := &script{replies: []string{`{"prompt":"photo, a cat","negative":"","notes":""}`}}
+		if _, err := Improve(bg, c, p, idea); err != nil {
+			t.Fatal(err)
+		}
+		return c.seen[0].System
+	}
+	for idea, photo := range map[string]bool{"a cat": true, "a party": true, "a castle, watercolour painting": false, "an anime girl": false, "a fox in the style of Klimt": false} {
+		if s := system(idea); strings.Contains(s, `the word "photo"`) != photo || !strings.Contains(s, "must be large") {
+			t.Errorf("%s: %s", idea, s)
+		}
+	}
+	plan := func(mode, idea, vary string) (string, string) {
+		c := &script{replies: []string{`{"shared":"old sailor, blue vest.","items":[{"title":"a","prompt":"close-up, opening a chest."},{"title":"b","prompt":"full view, smiling"}],"negative":""}`}}
+		pl, err := MakePlan(bg, c, p, mode, idea, vary, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pl.Items[0].Prompt, c.seen[0].System
+	}
+	// What comes first counts most, so the scene goes before the character.
+	if got, s := plan("sequence", "a sailor", ""); got != "photo, close-up, opening a chest, old sailor, blue vest." || strings.Contains(s, "art style is what varies") {
+		t.Errorf("%q", got)
+	}
+	if got, s := plan("variations", "a sailor", "art style"); strings.HasPrefix(got, "photo") || !strings.Contains(s, "art style is what varies") {
+		t.Errorf("%q", got)
+	}
+	if got, _ := plan("sequence", "a sailor, comic book style", ""); strings.HasPrefix(got, "photo") {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestPlan(t *testing.T) {
 	c := &script{replies: []string{`{"shared":"A knight in blue armour.","items":[{"title":"","prompt":"He wakes."},{"title":"Ride","prompt":"He rides."},{"title":"x","prompt":" "}],"negative":""}`}}
 	pl, err := MakePlan(bg, c, models.Get("flux-dev", false, 0), "sequence", "knight", "", 3)

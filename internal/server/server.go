@@ -142,7 +142,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			s.events(w, r)
 		case parts[0] == "status":
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"windows": s.windows.Load(), "dataDir": s.App.DataDir})
+			_ = json.NewEncoder(w).Encode(map[string]any{"windows": s.windows.Load(), "dataDir": s.App.DataDir, "tray": s.App.InTray()})
 		case parts[0] == "images" && len(parts) == 3:
 			s.picture(w, r, parts[1], parts[2])
 		default:

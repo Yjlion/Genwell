@@ -41,6 +41,24 @@ func OpenTab(url string) error {
 	return nil
 }
 
+// Focus brings Genwell's own window to the front, if it is open. A browser tab
+// has a longer title, so it is never found.
+func Focus() bool {
+	class, _ := syscall.UTF16PtrFromString("Chrome_WidgetWin_1")
+	title, _ := syscall.UTF16PtrFromString("Genwell")
+	user32 := syscall.NewLazyDLL("user32.dll")
+	w, _, _ := user32.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)))
+	if w == 0 {
+		return false
+	}
+	if small, _, _ := user32.NewProc("IsIconic").Call(w); small != 0 {
+		const restore = 9
+		_, _, _ = user32.NewProc("ShowWindow").Call(w, restore)
+	}
+	ok, _, _ := user32.NewProc("SetForegroundWindow").Call(w)
+	return ok != 0
+}
+
 // Reveal opens Explorer at a file or folder.
 func Reveal(path string) error {
 	cmd := exec.Command("explorer.exe")

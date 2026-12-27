@@ -193,7 +193,7 @@ func DecodeMask(b []byte, w, h int) (*image.Gray, error) {
 
 // Prepare crops around the masked area and enlarges it to the size the model
 // draws best, which is what makes small hands and faces fixable.
-func Prepare(picture []byte, mask *image.Gray, side int) (*Patch, error) {
+func Prepare(picture []byte, mask *image.Gray, model models.Profile, side int) (*Patch, error) {
 	base, err := Decode(picture)
 	if err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ func Prepare(picture []byte, mask *image.Gray, side int) (*Patch, error) {
 	crop := area.Inset(-pad)
 	crop = grow(crop, full)
 
-	w, h := models.FitArea(float64(crop.Dx())/float64(crop.Dy()), side)
+	w, h := model.FitArea(float64(crop.Dx())/float64(crop.Dy()), side)
 	feather := max(4, long/16)
 
 	alpha := image.NewGray(image.Rect(0, 0, crop.Dx(), crop.Dy()))

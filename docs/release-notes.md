@@ -7,6 +7,8 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 **New**
 
+- **Tray icon (Windows):** Genwell keeps running when you close its window, and finishes waiting pictures. Click the icon to reopen it, or right-click it to quit. You can switch this off under **Connection**.
+- **Start over** empties the prompt in one click, and **Undo** brings it back.
 - **One window, one address:** Genwell opens only its own window, and uses `http://127.0.0.1:28417` each time unless another program has that port. You can choose a browser tab instead.
 - **Generate right away** plans a set and generates it in one go.
 - **LoRAs** can be chosen from a list.
@@ -19,6 +21,7 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 **Fixed**
 
+- SDXS models drew heads and bodies twice in every shape but Square. Genwell now uses sizes they can handle, and writes prompts that suit them.
 - Pictures failed with SD 1.5 models such as picx_real if the prompt had an accent, a degree sign or an emoji.
 - After you changed your idea, the improved prompt for the old idea was still used.
 - Checking forgot earlier changes, so Auto-fix could undo them.

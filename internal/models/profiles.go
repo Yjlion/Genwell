@@ -36,6 +36,10 @@ type Profile struct {
 	Fast     bool     `json:"fast"` // a turbo/lightning/distilled version
 	// FastSteps is used for sped-up versions of this family; 0 = none exist.
 	FastSteps int `json:"-"`
+	// OneStep: distilled to a single step at CFG 1, whatever is asked for.
+	OneStep bool `json:"oneStep"`
+	// MaxSide is the longest side that still looks right; 0 = no known limit.
+	MaxSide int `json:"maxSide"`
 }
 
 // UsesNegative: at CFG 1 the model never looks at the negative prompt.
@@ -53,6 +57,8 @@ var profiles = []Profile{
 		Samplers: []string{"euler_a", "euler"}, Quality: "masterpiece, best quality", Negative: animeNeg, FastSteps: 8},
 	{ID: "sd15", Name: "Stable Diffusion 1.5", Examples: "SD 1.5, Realistic Vision, Deliberate, Anything", Style: Phrases, Side: 512, Steps: 25, CFG: 7,
 		Samplers: []string{"dpm++2m", "euler_a", "euler"}, Sched: []string{"karras"}, Negative: photoNeg, FastSteps: 8},
+	{ID: "sdxs", Name: "SDXS", Examples: "SDXS 512, tinySD distilled", Style: Phrases, Side: 512, Steps: 1, CFG: 1,
+		Samplers: []string{"euler", "euler_a"}, Sched: []string{"sgm_uniform", "simple"}, Fast: true, OneStep: true, MaxSide: 576},
 	{ID: "sd2", Name: "Stable Diffusion 2", Examples: "SD 2.1", Style: Phrases, Side: 768, Steps: 28, CFG: 7,
 		Samplers: []string{"dpm++2m", "euler_a", "euler"}, Sched: []string{"karras"}, Negative: photoNeg, FastSteps: 8},
 	{ID: "sd3", Name: "Stable Diffusion 3", Examples: "SD 3 Medium, SD 3.5", Style: Sentences, Side: 1024, Steps: 28, CFG: 4.5,
@@ -154,10 +160,13 @@ func Resolve(p Profile, o Override, caps backend.Caps, shape string) Settings {
 	if o.Scheduler != nil && has(caps.Schedulers, *o.Scheduler) {
 		s.Scheduler = *o.Scheduler
 	}
+	if p.OneStep {
+		s.Steps, s.CFG = 1, 1
+	}
 	if s.Steps == 1 && (s.Scheduler == "karras" || s.Scheduler == "exponential") {
 		s.Scheduler = "" // koboldcpp returns an empty picture for these with one step
 	}
-	s.Width, s.Height = Size(Side(p, o), shape)
+	s.Width, s.Height = p.Size(Side(p, o), shape)
 	return s
 }
 
@@ -192,7 +201,7 @@ func pickSampler(want []string, offered []backend.Sampler) string {
 }
 
 // Size gives width and height for a shape, keeping the pixel count near side*side.
-func Size(side int, shape string) (int, int) {
+func (p Profile) Size(side int, shape string) (int, int) {
 	ratio := 1.0
 	switch shape {
 	case "portrait":
@@ -212,6 +221,16 @@ func Size(side int, shape string) (int, int) {
 			return 1344, 768
 		}
 	}
+	if side == 512 && p.ID == "sdxs" { // any longer and it draws its subject twice
+		switch shape {
+		case "portrait":
+			return 384, 576
+		case "landscape":
+			return 576, 384
+		case "wide":
+			return 576, 320
+		}
+	}
 	if side == 512 {
 		switch shape {
 		case "portrait":
@@ -222,13 +241,19 @@ func Size(side int, shape string) (int, int) {
 			return 896, 512
 		}
 	}
-	return FitArea(ratio, side)
+	return p.FitArea(ratio, side)
 }
 
-// FitArea returns multiples of 64 with roughly side*side pixels.
-func FitArea(ratio float64, side int) (int, int) {
+// FitArea returns multiples of 64 with roughly side*side pixels, or fewer if
+// the longest side would be more than the model can draw well.
+func (p Profile) FitArea(ratio float64, side int) (int, int) {
+	w, h := float64(side)*math.Sqrt(ratio), float64(side)/math.Sqrt(ratio)
+	// A side the person chose above the limit is respected.
+	if long := max(w, h); p.MaxSide > 0 && side <= p.MaxSide && long > float64(p.MaxSide) {
+		w, h = w*float64(p.MaxSide)/long, h*float64(p.MaxSide)/long
+	}
 	r := func(v float64) int { return max(256, int(math.Round(v/64))*64) }
-	return r(float64(side) * math.Sqrt(ratio)), r(float64(side) / math.Sqrt(ratio))
+	return r(w), r(h)
 }
 
 // Why explains the chosen settings in a sentence or two.
@@ -239,6 +264,9 @@ func (p Profile) Why() string {
 		Sentences: "It understands plain sentences, so prompts are written that way.",
 	}[p.Style]
 	speed := fmt.Sprintf("%s works best with around %d steps.", p.Name, p.Steps)
+	if p.OneStep {
+		speed = p.Name + " draws in a single step, and only small pictures come out well."
+	}
 	neg := "It uses a negative prompt."
 	if !UsesNegative(p.CFG) {
 		neg = "It ignores negative prompts, so Genwell only improves the main one."

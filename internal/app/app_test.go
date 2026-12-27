@@ -546,14 +546,21 @@ func TestDraftAndOptionsAreKept(t *testing.T) {
 	dir := t.TempDir()
 	a, _ := New(dir, "test")
 	yes := true
-	a.SetOptions(Options{RightAway: &yes})
+	a.SetTray()
+	if !a.StaysOpen() {
+		t.Error("with a tray icon, Genwell stays open by default")
+	}
+	a.SetOptions(Options{RightAway: &yes, QuitOnClose: &yes})
+	if a.StaysOpen() {
+		t.Error("asked to quit when the window closes")
+	}
 	if err := a.SaveDraft(json.RawMessage(`{"idea":"a fox"}`)); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := New(dir, "test")
 	ch, leave := b.Subscribe()
 	defer leave()
-	if s := string(<-ch); !strings.Contains(s, `"idea":"a fox"`) || !strings.Contains(s, `"rightAway":true`) || b.OpensTab() {
+	if s := string(<-ch); !strings.Contains(s, `"idea":"a fox"`) || !strings.Contains(s, `"rightAway":true`) || !strings.Contains(s, `"quitOnClose":true`) || b.OpensTab() {
 		t.Errorf("%.300s", s)
 	}
 	// Damage must not stop Genwell from starting.
@@ -652,5 +659,21 @@ func TestUpscale(t *testing.T) {
 	}
 	if r.Upscale(id, 0) == nil || r.Upscale(id, 4) == nil {
 		t.Error("the result would be too large")
+	}
+}
+
+func TestSmallModelIsNotEnlarged(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{Model: "sdxs-512-tinySDdistilled_Q8_0", CleanChecks: true}, nil).connect()
+	g := one("a fox")
+	g.Shape = "portrait"
+	r.generate(g)
+	r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+	im := r.Lib.List()[0]
+	if im.Settings.Width != 384 || im.Settings.Height != 576 || im.Settings.Steps != 1 {
+		t.Errorf("%+v", im.Settings)
+	}
+	if err := r.Upscale(im.ID, 0); err == nil || !strings.Contains(err.Error(), "SDXS") {
+		t.Errorf("redrawing larger: %v", err)
 	}
 }
