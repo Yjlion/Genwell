@@ -23,6 +23,7 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 - SDXS models drew heads and bodies twice in every shape but Square. Genwell now uses sizes they can handle, and writes prompts that suit them.
 - Pictures failed with SD 1.5 models such as picx_real if the prompt had an accent, a degree sign or an emoji.
+- SD 1.5 models such as picx_real sometimes drew the subject twice in Wide. Wide pictures are now 768×448 instead of 896×512.
 - After you changed your idea, the improved prompt for the old idea was still used.
 - Checking forgot earlier changes, so Auto-fix could undo them.
 - The gallery loads faster, because thumbnails are kept.

@@ -16,6 +16,7 @@ func TestPlain(t *testing.T) {
 		"Café, cafe\u0301, JALAPEÑO":    "Cafe, cafe, JALAPENO",
 		"45° light, 1½ m², Straße, 🎨 x": "45 degrees light, 1 1/2 m2, Strasse, x",
 		"é <lora:été:0.8>":              "e <lora:été:0.8>",
+		"a sign \"CAFÉ\", «OUI»\u00a0!": `a sign "CAFE", "OUI" !`,
 	} {
 		if got, lost := plain(in); got != want || lost != "" {
 			t.Errorf("%q: got %q, lost %q", in, got, lost)
