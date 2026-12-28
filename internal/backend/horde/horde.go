@@ -289,7 +289,9 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 		return "", errors.New("no volunteer is offering a suitable text model right now")
 	}
 	// Volunteers' servers vary, so ask for JSON in words as well.
-	r.System += "\nReply with one JSON object only, matching this JSON schema:\n" + string(r.Schema)
+	if len(r.Schema) > 0 {
+		r.System += "\nReply with one JSON object only, matching this JSON schema:\n" + string(r.Schema)
+	}
 	body := kobold.ChatBody(r)
 	body["model"] = model
 	var out kobold.ChatReply
@@ -297,4 +299,13 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 		return "", err
 	}
 	return out.Text()
+}
+
+// Stream passes on the whole reply at once: volunteers send it in one piece.
+func (c *Client) Stream(ctx context.Context, r backend.ChatRequest, piece func(string)) (string, error) {
+	text, err := c.Chat(ctx, r)
+	if err == nil {
+		piece(text)
+	}
+	return text, err
 }

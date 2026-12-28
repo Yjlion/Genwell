@@ -34,7 +34,9 @@ const maxAutoFixes = 2
 // jobView is the part of a job the window sees.
 type jobView struct {
 	ID       string            `json:"id"`
-	Kind     string            `json:"kind"` // image, check, fix
+	Kind     string            `json:"kind"`          // image, check, fix
+	App      string            `json:"app,omitempty"` // as in library.Image
+	Owner    string            `json:"owner,omitempty"`
 	Batch    string            `json:"batch"`
 	Index    int               `json:"index"`
 	Title    string            `json:"title"`
@@ -57,8 +59,10 @@ type job struct {
 	shape    string        // "" = keep image.Settings' size
 	useRef   bool          // sequence: refer to the first picture
 	proposal *fix.Proposal
-	words    string      // "edit with words", when the prompt must be rewritten first
-	mask     *image.Gray // painted area
+	brief    *ai.Depiction // write the prompt from this first
+	refs     []reference   // what the people in it look like
+	words    string        // "edit with words", when the prompt must be rewritten first
+	mask     *image.Gray   // painted area
 	denoise  float64
 	auto     bool
 	times    int // enlarge with the upscaler; 0 = with the image model
@@ -69,6 +73,9 @@ func (a *App) enqueue(js ...*job) {
 	for _, j := range js {
 		a.seq++
 		j.seq, j.ID, j.Status = a.seq, library.NewID(), "queued"
+		if j.Kind != "check" {
+			j.App, j.Owner = j.image.App, j.image.Owner
+		}
 		a.jobs = append(a.jobs, j)
 		a.emit("job", j.jobView)
 	}
@@ -282,6 +289,12 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 		}
 	}
 
+	if j.brief != nil {
+		if err := a.depict(ctx, j, &im, t, conn); err != nil {
+			return err
+		}
+	}
+
 	req := backend.ImageRequest{Model: im.Model, Prompt: im.Prompt, Negative: im.Negative,
 		Width: s.Width, Height: s.Height, Steps: s.Steps, CFG: s.CFG, Guidance: s.Guidance,
 		Sampler: s.Sampler, Scheduler: s.Scheduler, Seed: im.Seed}
@@ -291,6 +304,8 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 
 	var patch *fix.Patch
 	switch p := j.proposal; {
+	case p == nil && len(j.refs) > 0:
+		a.refer(&req, j.refs, conn)
 	case p == nil:
 		if j.useRef && conn.Profile.Edits {
 			if first, ok := a.Lib.FirstOf(im.Batch, 0); ok {
@@ -408,7 +423,8 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 	}
 	a.emit("image", saved)
 	// A fix is looked at again, unless that would cost money unasked.
-	if conn.Caps.Vision && (a.prefs.AutoCheck || (j.Kind == "fix" && a.checker() == "")) && im.FixKind != fix.Upscale {
+	auto := a.prefs.AutoCheck && (im.App == "" || im.App == inComics)
+	if conn.Caps.Vision && (auto || (j.Kind == "fix" && a.checker() == "")) && im.FixKind != fix.Upscale {
 		a.enqueue(checkJob(saved, true))
 	}
 	return nil
@@ -419,7 +435,7 @@ func checkJob(im library.Image, auto bool) *job {
 	if auto {
 		prio = prioAutoCheck
 	}
-	return &job{jobView: jobView{Kind: "check", Batch: im.Batch, Index: im.Index, Title: "Checking " + im.Title, ImageID: im.ID}, prio: prio, auto: auto}
+	return &job{jobView: jobView{Kind: "check", App: im.App, Owner: im.Owner, Batch: im.Batch, Index: im.Index, Title: "Checking " + im.Title, ImageID: im.ID}, prio: prio, auto: auto}
 }
 
 func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) error {
@@ -553,34 +569,38 @@ const imported = "import"
 // Import adds the person's own picture. The window sends a PNG, whatever the
 // file was.
 func (a *App) Import(name string, picture []byte) (string, error) {
+	im, err := a.bring(library.Image{Batch: library.NewID(), Title: name}, picture)
+	return im.ID, err
+}
+
+// bring adds a picture that was not drawn here. im says where it belongs.
+func (a *App) bring(im library.Image, picture []byte) (library.Image, error) {
 	conf, err := png.DecodeConfig(bytes.NewReader(picture))
 	if err != nil {
-		return "", errors.New("that picture could not be read")
+		return im, errors.New("that picture could not be read")
 	}
 	if min(conf.Width, conf.Height) < 64 || max(conf.Width, conf.Height) > 4096 {
-		return "", errors.New("pictures must be between 64 and 4096 pixels on each side")
+		return im, errors.New("pictures must be between 64 and 4096 pixels on each side")
 	}
 	if _, err := fix.Decode(picture); err != nil { // cut off half way?
-		return "", err
+		return im, err
 	}
-	name = short(name)
-	if name == "" {
-		name = "My picture"
+	if im.Title = short(im.Title); im.Title == "" {
+		im.Title = "My picture"
 	}
+	im.Mode, im.Settings = imported, models.Settings{Width: conf.Width, Height: conf.Height}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	im, err := a.Lib.Add(library.Image{Batch: library.NewID(), Mode: imported, Title: name,
-		Settings: models.Settings{Width: conf.Width, Height: conf.Height}}, picture)
-	if err != nil {
-		return "", fmt.Errorf("the picture could not be saved: %w", err)
+	if im, err = a.Lib.Add(im, picture); err != nil {
+		return im, fmt.Errorf("the picture could not be saved: %w", err)
 	}
 	a.emit("image", im)
-	return im.ID, nil
+	return im, nil
 }
 
 // child starts a new picture made from an existing one.
 func child(im library.Image, kind, note string) library.Image {
-	return library.Image{Batch: im.Batch, Index: im.Index, Mode: im.Mode, Title: im.Title, Request: im.Request,
+	return library.Image{App: im.App, Owner: im.Owner, Batch: im.Batch, Index: im.Index, Mode: im.Mode, Title: im.Title, Request: im.Request,
 		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Enlarged: im.Enlarged, Parent: im.ID, FixKind: kind, FixNote: note,
 		Changes: slices.Clone(im.Changes)}
 }
@@ -774,7 +794,10 @@ func (a *App) More(id string, count int) error {
 		if im.Mode != "single" {
 			next.Request = im.Title + ": " + im.Prompt
 		}
-		a.enqueue(&job{jobView: jobView{Kind: "image", Batch: batch, Index: i, Title: im.Title, Prompt: im.Prompt, Width: im.Settings.Width, Height: im.Settings.Height}, prio: prioImage, image: next})
+		if im.App != "" { // further versions, because it has a place of its own
+			next.App, next.Owner, next.Batch, next.Index, next.Request = im.App, im.Owner, im.Batch, im.Index, im.Request
+		}
+		a.enqueue(&job{jobView: jobView{Kind: "image", Batch: next.Batch, Index: next.Index, Title: im.Title, Prompt: im.Prompt, Width: im.Settings.Width, Height: im.Settings.Height}, prio: prioImage, image: next})
 	}
 	return nil
 }

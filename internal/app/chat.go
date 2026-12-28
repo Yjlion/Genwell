@@ -1,0 +1,712 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/yjlion/genwell/internal/ai"
+	"github.com/yjlion/genwell/internal/library"
+)
+
+// Me is how characters know the person.
+type Me struct {
+	Name  string `json:"name"`
+	About string `json:"about"`
+}
+
+func (m Me) actor() ai.Actor {
+	name := trim(m.Name)
+	if name == "" {
+		name = "You"
+	}
+	return ai.Actor{Name: name, About: m.About}
+}
+
+// Message is one entry of a chat.
+type Message struct {
+	ID      string    `json:"id"`
+	Who     string    `json:"who"`               // character ID, or empty for the person
+	Texts   []string  `json:"texts"`             // regenerated answers are kept
+	At      int       `json:"at"`                // which of them counts
+	Picture bool      `json:"picture,omitempty"` // drawn, with this ID as its batch
+	Created time.Time `json:"created"`
+}
+
+func (m Message) text() string {
+	if m.At < 0 || m.At >= len(m.Texts) {
+		return ""
+	}
+	return m.Texts[m.At]
+}
+
+// ChatInfo is what the list of chats shows.
+type ChatInfo struct {
+	ID        string            `json:"id"`
+	Title     string            `json:"title"`
+	Members   []string          `json:"members"` // character IDs
+	Names     map[string]string `json:"names"`   // for when a character is deleted
+	Scenario  string            `json:"scenario"`
+	TakeTurns bool              `json:"takeTurns"` // everybody answers each message
+	Style     string            `json:"style"`     // of its pictures
+	Memory    string            `json:"memory"`
+	OwnMemory bool              `json:"ownMemory"` // edited by the person
+	Upto      string            `json:"upto"`      // the last message Memory covers
+	Created   time.Time         `json:"created"`
+	Updated   time.Time         `json:"updated"`
+}
+
+// Chat is a conversation with one or more characters. The store hands out
+// copies that share Messages, so changes always go through a new slice.
+type Chat struct {
+	ChatInfo
+	Messages []Message `json:"messages"`
+}
+
+// reply is a message being written.
+type reply struct {
+	view   replyView
+	cancel context.CancelFunc
+}
+
+type replyView struct {
+	Chat    string `json:"chat"`
+	Who     string `json:"who"`
+	Message string `json:"message,omitempty"` // being written anew
+	Text    string `json:"text"`
+}
+
+var (
+	errNoChat  = errors.New("that chat no longer exists")
+	errWriting = errors.New("a reply is still being written. Stop it first")
+)
+
+func (a *App) chatList() []ChatInfo {
+	list := []ChatInfo{}
+	for _, c := range a.chats.List() {
+		list = append(list, c.ChatInfo)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Updated.After(list[j].Updated) })
+	return list
+}
+
+// replyViews must be called with a.mu held.
+func (a *App) replyViews() []replyView {
+	out := []replyView{}
+	for _, r := range a.replies {
+		out = append(out, r.view)
+	}
+	return out
+}
+
+// Chat returns a whole conversation.
+func (a *App) Chat(id string) (Chat, error) {
+	c, ok := a.chats.Get(id)
+	if !ok {
+		return c, errNoChat
+	}
+	return c, nil
+}
+
+// changeChat applies f to a copy and saves it. It must be called with a.mu held.
+func (a *App) changeChat(id string, f func(*Chat) error) error {
+	c, ok := a.chats.Get(id)
+	if !ok {
+		return errNoChat
+	}
+	c.Messages = slices.Clone(c.Messages)
+	if err := f(&c); err != nil {
+		return err
+	}
+	c.Updated = time.Now()
+	if a.chats.Put(id, c) != nil {
+		return errors.New("the chat could not be saved")
+	}
+	a.emit("chat", c.ChatInfo)
+	return nil
+}
+
+func (a *App) emitMessage(chat string, m Message) {
+	a.emit("message", map[string]any{"chat": chat, "message": m})
+}
+
+// NewChat starts a conversation with the greeting of the first character.
+func (a *App) NewChat(members []string) (string, error) {
+	c := Chat{ChatInfo: ChatInfo{ID: library.NewID(), Created: time.Now(), TakeTurns: true}, Messages: []Message{}}
+	if err := a.setMembers(&c, members); err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	me := a.prefs.Me.actor()
+	first, _ := a.people.Get(members[0])
+	if len(members) == 1 {
+		c.Scenario = ai.Names(first.Scenario, first.Name, me.Name)
+	}
+	m := Message{ID: library.NewID(), Who: first.ID, Created: time.Now()}
+	for _, g := range append([]string{first.Greeting}, first.Greetings...) {
+		if g = trim(ai.Names(g, first.Name, me.Name)); g != "" {
+			m.Texts = append(m.Texts, g)
+		}
+	}
+	if len(m.Texts) > 0 {
+		c.Messages = append(c.Messages, m)
+	}
+	c.Updated = time.Now()
+	if a.chats.Put(c.ID, c) != nil {
+		return "", errors.New("the chat could not be saved")
+	}
+	a.emit("chat", c.ChatInfo)
+	return c.ID, nil
+}
+
+func (a *App) setMembers(c *Chat, members []string) error {
+	if len(members) == 0 {
+		return errors.New("choose a character first")
+	}
+	if len(members) > 8 {
+		return errors.New("a chat can have at most 8 characters")
+	}
+	names := map[string]string{}
+	for k, v := range c.Names { // of those who have left, too
+		names[k] = v
+	}
+	var title []string
+	for _, id := range members {
+		p, ok := a.people.Get(id)
+		if !ok && names[id] == "" {
+			return errNoCharacter
+		}
+		if ok {
+			names[id] = named(p.Name)
+		}
+		title = append(title, names[id])
+	}
+	if c.Title == "" {
+		c.Title = short(strings.Join(title, ", "))
+	}
+	c.Members, c.Names = slices.Clone(members), names
+	return nil
+}
+
+func named(s string) string {
+	if s = trim(s); s == "" {
+		return "Unnamed"
+	}
+	return s
+}
+
+// ChatChange is what a person can set for a chat. Nil means unchanged.
+type ChatChange struct {
+	Title     *string  `json:"title"`
+	Members   []string `json:"members"`
+	Scenario  *string  `json:"scenario"`
+	TakeTurns *bool    `json:"takeTurns"`
+	Style     *string  `json:"style"`
+	Memory    *string  `json:"memory"`
+}
+
+// ChangeChat applies it.
+func (a *App) ChangeChat(id string, r ChatChange) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.changeChat(id, func(c *Chat) error {
+		if r.Title != nil && trim(*r.Title) != "" {
+			c.Title = short(*r.Title)
+		}
+		if r.Scenario != nil {
+			c.Scenario = *r.Scenario
+		}
+		if r.TakeTurns != nil {
+			c.TakeTurns = *r.TakeTurns
+		}
+		if r.Style != nil {
+			c.Style = *r.Style
+		}
+		if r.Memory != nil {
+			a.stopRecall(id) // or it would be overwritten in a moment
+			c.Memory, c.OwnMemory = trim(*r.Memory), trim(*r.Memory) != ""
+		}
+		if r.Members != nil {
+			return a.setMembers(c, r.Members)
+		}
+		return nil
+	})
+}
+
+// DeleteChat removes a chat and its pictures.
+func (a *App) DeleteChat(id string) error {
+	a.StopReply(id)
+	err := a.deleteOwned(inChat, id, "")
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopRecall(id)
+	if e := a.chats.Delete(id); e != nil {
+		err = e
+	}
+	a.emit("chat-gone", id)
+	return err
+}
+
+// Say adds a message from the person. Alone with one character, or when taking
+// turns, it is answered at once.
+func (a *App) Say(id, text string) error {
+	if text = trim(text); text == "" {
+		return errors.New("write something first")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.replies[id] != nil {
+		return errWriting
+	}
+	m := Message{ID: library.NewID(), Texts: []string{text}, Created: time.Now()}
+	var next []string
+	if err := a.changeChat(id, func(c *Chat) error {
+		c.Messages = append(c.Messages, m)
+		if len(c.Members) == 1 || c.TakeTurns {
+			next = c.Members
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	a.emitMessage(id, m)
+	if len(next) > 0 {
+		a.startReply(id, next, "")
+	}
+	return nil
+}
+
+// Speak lets one character write the next message.
+func (a *App) Speak(id, who string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c, ok := a.chats.Get(id)
+	switch {
+	case !ok:
+		return errNoChat
+	case a.replies[id] != nil:
+		return errWriting
+	case !slices.Contains(c.Members, who):
+		return errors.New("that character is not in this chat")
+	}
+	a.startReply(id, []string{who}, "")
+	return nil
+}
+
+// Regenerate writes another version of the last message.
+func (a *App) Regenerate(id, message string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c, ok := a.chats.Get(id)
+	if !ok {
+		return errNoChat
+	}
+	if a.replies[id] != nil {
+		return errWriting
+	}
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		m := c.Messages[i]
+		if m.Picture {
+			continue
+		}
+		if m.ID != message || m.Who == "" {
+			break
+		}
+		a.startReply(id, []string{m.Who}, m.ID)
+		return nil
+	}
+	return errors.New("only the last answer can be written again")
+}
+
+// StopReply ends the reply being written. What is there so far is kept.
+func (a *App) StopReply(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if r := a.replies[id]; r != nil {
+		r.cancel()
+	}
+}
+
+// ChangeMessage edits a message, or chooses another of its versions.
+func (a *App) ChangeMessage(id, message string, text *string, at *int) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.replies[id] != nil {
+		return errWriting
+	}
+	var out Message
+	err := a.changeChat(id, func(c *Chat) error {
+		i := c.find(message)
+		if i < 0 || c.Messages[i].Picture {
+			return errors.New("that message no longer exists")
+		}
+		m := &c.Messages[i]
+		m.Texts = slices.Clone(m.Texts)
+		if at != nil && *at >= 0 && *at < len(m.Texts) {
+			m.At = *at
+		}
+		if text != nil {
+			if trim(*text) == "" {
+				return errors.New("the message is empty. Delete it instead")
+			}
+			m.Texts[m.At] = trim(*text)
+		}
+		a.forget(c, i)
+		out = *m
+		return nil
+	})
+	if err == nil {
+		a.emitMessage(id, out)
+	}
+	return err
+}
+
+// DeleteMessage removes a message, and its picture if it is one.
+func (a *App) DeleteMessage(id, message string) error {
+	a.mu.Lock()
+	if a.replies[id] != nil {
+		a.mu.Unlock()
+		return errWriting
+	}
+	picture := false
+	err := a.changeChat(id, func(c *Chat) error {
+		i := c.find(message)
+		if i < 0 {
+			return nil
+		}
+		picture = c.Messages[i].Picture
+		a.forget(c, i)
+		if c.Upto == message { // OwnMemory still covers all before it
+			c.Upto = ""
+			if i > 0 {
+				c.Upto = c.Messages[i-1].ID
+			}
+		}
+		c.Messages = slices.Delete(c.Messages, i, i+1)
+		return nil
+	})
+	a.emit("message-gone", map[string]string{"chat": id, "message": message})
+	a.mu.Unlock()
+	if err == nil && picture {
+		err = a.deleteOwned(inChat, id, message)
+	}
+	return err
+}
+
+func (c *Chat) find(message string) int {
+	return slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == message })
+}
+
+// forget drops a summary that covers message i, which is about to change. It is
+// written anew once it is needed. The person's own is never thrown away.
+func (a *App) forget(c *Chat, i int) {
+	a.stopRecall(c.ID)
+	if upto := c.find(c.Upto); !c.OwnMemory && !c.Messages[i].Picture && i <= upto {
+		c.Memory, c.Upto = "", ""
+	}
+}
+
+// lines are the messages not yet covered by the memory, up to the one with
+// the given ID.
+func (a *App) lines(c Chat, until string) (out []ai.Line, ids []string) {
+	me := a.prefs.Me.actor().Name
+	for _, m := range c.Messages[c.find(c.Upto)+1:] {
+		if m.ID == until {
+			break
+		}
+		if m.Picture || m.text() == "" {
+			continue
+		}
+		who := me
+		if m.Who != "" {
+			who = a.nameOf(c, m.Who)
+		}
+		out, ids = append(out, ai.Line{Who: who, Text: m.text()}), append(ids, m.ID)
+	}
+	return
+}
+
+func (a *App) nameOf(c Chat, id string) string {
+	if p, ok := a.people.Get(id); ok {
+		return named(p.Name)
+	}
+	return named(c.Names[id])
+}
+
+// talk must be called with a.mu held.
+func (a *App) talk(c Chat, who, until string) (ai.Talk, error) {
+	t := ai.Talk{Me: a.prefs.Me.actor(), Scenario: c.Scenario, Memory: c.Memory}
+	found := false
+	for _, id := range append(slices.Clone(c.Members), who) {
+		p, ok := a.people.Get(id)
+		if !ok || (id == who && found) {
+			continue
+		}
+		act := ai.Actor{Name: named(p.Name), About: p.About, Personality: p.Personality, Examples: p.Examples}
+		if id == who {
+			t.Speaker, found = act, true
+		} else {
+			t.Others = append(t.Others, act)
+		}
+	}
+	if !found {
+		return t, errors.New("this character was deleted, so they cannot answer any more")
+	}
+	t.Lines, _ = a.lines(c, until)
+	return t, nil
+}
+
+// startReply must be called with a.mu held and no reply being written.
+func (a *App) startReply(id string, who []string, message string) {
+	a.stopRecall(id)
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	r := &reply{view: replyView{Chat: id, Who: who[0], Message: message}, cancel: cancel}
+	a.replies[id] = r
+	a.emit("reply", r.view)
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		defer cancel()
+		var err error
+		for _, w := range who {
+			if err = a.answer(ctx, r, w, message); err != nil || ctx.Err() != nil {
+				break
+			}
+		}
+		stopped := errors.Is(ctx.Err(), context.Canceled)
+		a.mu.Lock()
+		delete(a.replies, id)
+		note := map[string]string{"chat": id}
+		if err != nil && !stopped {
+			note["error"] = err.Error()
+		}
+		a.emit("reply-gone", note)
+		if err == nil && !stopped {
+			a.startRecall(id)
+		}
+		a.mu.Unlock()
+	}()
+}
+
+// answer writes one message and stores it, even if it is stopped half way.
+func (a *App) answer(ctx context.Context, r *reply, who, message string) error {
+	a.mu.Lock()
+	r.view.Who, r.view.Text = who, ""
+	a.emit("reply", r.view)
+	a.mu.Unlock()
+	_, conn, err := a.online()
+	if err != nil {
+		return err
+	}
+	if !conn.Caps.Text {
+		return conn.needs("chatting needs a text model in koboldcpp, or a paid service under Connection")
+	}
+	if err := a.gate.acquire(ctx, prioPerson); err != nil {
+		return err
+	}
+	defer a.gate.release()
+	id := r.view.Chat
+	a.mu.Lock()
+	c, ok := a.chats.Get(id)
+	talk, err := a.talk(c, who, message)
+	model := a.think()
+	a.mu.Unlock()
+	if !ok {
+		return errNoChat
+	}
+	if err != nil {
+		return err
+	}
+	req, _, _ := talk.Reply(conn.Caps.Context)
+
+	// Once it speaks for somebody else, there is no point in reading on.
+	inner, stop := context.WithCancel(ctx)
+	defer stop()
+	var raw strings.Builder
+	var shown time.Time
+	over := false
+	_, err = model.Stream(inner, req, func(piece string) {
+		if over {
+			return
+		}
+		raw.WriteString(piece)
+		if !strings.Contains(piece, ":") && time.Since(shown) < 80*time.Millisecond {
+			return
+		}
+		shown = time.Now()
+		text, end := talk.Clean(raw.String())
+		if over = end && text != ""; over {
+			stop()
+		}
+		a.mu.Lock()
+		r.view.Text = text
+		a.emit("reply", r.view)
+		a.mu.Unlock()
+	})
+	if over && ctx.Err() == nil {
+		err = nil
+	}
+	text, _ := talk.Clean(raw.String())
+	if text == "" {
+		if err == nil {
+			err = errors.New("the text model gave an empty reply. Try again")
+		}
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m := Message{ID: library.NewID(), Who: who, Texts: []string{text}, Created: time.Now()}
+	saved := a.changeChat(id, func(c *Chat) error {
+		if i := c.find(message); message != "" && i >= 0 {
+			m = c.Messages[i]
+			m.Texts = append(slices.Clone(m.Texts), text)
+			m.At = len(m.Texts) - 1
+			c.Messages[i] = m
+		} else {
+			c.Messages = append(c.Messages, m)
+		}
+		return nil
+	})
+	if errors.Is(saved, errNoChat) { // deleted meanwhile
+		return nil
+	}
+	a.emitMessage(id, m)
+	r.view.Text = ""
+	if err == nil {
+		err = saved
+	}
+	return err
+}
+
+// stopRecall must be called with a.mu held.
+func (a *App) stopRecall(id string) {
+	if stop := a.recalls[id]; stop != nil {
+		stop()
+		delete(a.recalls, id)
+	}
+}
+
+// fullEnough is how much of the model's room may be used before older messages
+// are summarised.
+const fullEnough = 0.7
+
+// startRecall summarises older messages if they are about to be forgotten. It
+// must be called with a.mu held.
+func (a *App) startRecall(id string) {
+	c, ok := a.chats.Get(id)
+	if !ok || len(c.Members) == 0 || a.conn.Status != "online" {
+		return
+	}
+	talk, err := a.talk(c, c.Members[0], "")
+	if err != nil {
+		return
+	}
+	size := a.conn.Caps.Context
+	if _, dropped, full := talk.Reply(size); dropped == 0 && full < fullEnough {
+		return
+	}
+	lines, ids := a.lines(c, "")
+	// The older half, but never more than the model can read at once.
+	n, used := 0, 0
+	if size <= 0 {
+		size = 4096
+	}
+	for n < len(lines)-2 && n < (len(lines)+1)/2 {
+		t := ai.Tokens(lines[n].Text) + 6
+		if n > 0 && used+t > size/2 {
+			break
+		}
+		used, n = used+t, n+1
+	}
+	if n == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	a.recalls[id] = cancel
+	model := a.think()
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		defer cancel()
+		if a.gate.acquire(ctx, prioAutoCheck) != nil {
+			return
+		}
+		text, err := ai.Remember(ctx, model, c.Memory, lines[:n])
+		a.gate.release()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if ctx.Err() != nil { // the chat went on, or was changed
+			return
+		}
+		delete(a.recalls, id)
+		if err != nil { // the oldest messages are left out until it works
+			return
+		}
+		_ = a.changeChat(id, func(c *Chat) error {
+			c.Memory, c.Upto = text, ids[n-1]
+			return nil
+		})
+	}()
+}
+
+// DrawScene puts a picture of what is happening into a chat.
+func (a *App) DrawScene(id string) error {
+	_, conn, err := a.online()
+	if err != nil {
+		return err
+	}
+	if !conn.Caps.Text {
+		return conn.needs("this needs a text model in koboldcpp")
+	}
+	c, err := a.Chat(id)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	c.Upto = "" // what was summarised can still be drawn
+	lines, _ := a.lines(c, "")
+	me := a.prefs.Me
+	a.mu.Unlock()
+	if len(lines) == 0 {
+		return errors.New("nothing has happened in this chat yet")
+	}
+	scene := ""
+	if c.Scenario != "" {
+		scene = "(" + c.Scenario + ")\n"
+	}
+	for _, l := range lines[max(0, len(lines)-6):] {
+		scene += l.Who + ": " + l.Text + "\n"
+	}
+	var cast []Player
+	for _, m := range c.Members {
+		if p, ok := a.people.Get(m); ok {
+			look := p.Look
+			if look == "" {
+				look = p.About
+			}
+			cast = append(cast, Player{Name: named(p.Name), Look: look, Character: m})
+			if c.Style == "" {
+				c.Style = p.Style
+			}
+		}
+	}
+	if me.About != "" {
+		cast = append(cast, Player{Name: me.actor().Name, Look: me.About})
+	}
+	m := Message{ID: library.NewID(), Texts: []string{}, Picture: true, Created: time.Now()}
+	if err := a.Draw(DrawRequest{App: inChat, Owner: id, Batch: m.ID, Title: c.Title, Cast: cast, Scene: scene,
+		Style: c.Style, Shape: "landscape", moment: true, urgent: true}); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.changeChat(id, func(c *Chat) error { c.Messages = append(c.Messages, m); return nil }); err != nil {
+		return err
+	}
+	a.emitMessage(id, m)
+	return nil
+}

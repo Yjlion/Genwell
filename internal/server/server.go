@@ -145,6 +145,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"windows": s.windows.Load(), "dataDir": s.App.DataDir, "tray": s.App.InTray()})
 		case parts[0] == "images" && len(parts) == 3:
 			s.picture(w, r, parts[1], parts[2])
+		case parts[0] == "chats" && len(parts) == 2:
+			c, err := s.App.Chat(parts[1])
+			answer(w, c, err)
+		case parts[0] == "comics" && len(parts) == 2:
+			c, err := s.App.Comic(parts[1])
+			answer(w, c, err)
+		case parts[0] == "cards" && len(parts) == 3:
+			s.card(w, parts[1], parts[2] == "png")
 		default:
 			http.NotFound(w, r)
 		}
@@ -161,11 +169,16 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
 	out, err := s.post(r, parts)
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	answer(w, out, err)
+}
+
+func answer(w http.ResponseWriter, out any, err error) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return
-		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		out = map[string]string{"error": err.Error()}
 	}
@@ -188,6 +201,16 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 	a := s.App
 	if p[0] == "images" && len(p) == 3 {
 		return nil, s.postImage(r, p[1], p[2])
+	}
+	switch p[0] {
+	case "draw":
+		v, err := read[app.DrawRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.Draw(v)
+	case "characters", "chats", "comics":
+		return s.postApps(r, p)
 	}
 	switch p[0] {
 	case "connect":

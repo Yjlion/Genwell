@@ -222,7 +222,7 @@ func (a *App) lookAtThinker(t thinker) {
 func (a *App) overlay(c backend.Caps) backend.Caps {
 	if t := a.conn.Thinker; t != nil {
 		ok := t.Error == ""
-		c.Text, c.Vision, c.TextModel = ok, ok, t.Model
+		c.Text, c.Vision, c.TextModel, c.Context = ok, ok, t.Model, 32768
 	}
 	return c
 }
@@ -236,18 +236,27 @@ type thinker struct {
 
 func (t thinker) Chat(ctx context.Context, r backend.ChatRequest) (string, error) {
 	out, err := t.Client.Chat(ctx, r)
+	return out, t.explain(err)
+}
+
+func (t thinker) explain(err error) error {
 	switch {
 	case errors.Is(err, backend.ErrOffline):
-		err = unreachable(t.name)
+		return unreachable(t.name)
 	case errors.Is(err, backend.ErrPassword):
-		err = backend.FinalError(err.Error() + ". Change it under Connection")
+		return backend.FinalError(err.Error() + ". Change it under Connection")
 	}
-	return out, err
+	return err
+}
+
+func (t thinker) Stream(ctx context.Context, r backend.ChatRequest, piece func(string)) (string, error) {
+	out, err := t.Client.Stream(ctx, r, piece)
+	return out, t.explain(err)
 }
 
 // think returns what writes prompts and checks pictures. It must be called
 // with a.mu held.
-func (a *App) think() ai.Chatter {
+func (a *App) think() ai.Streamer {
 	if a.thinker != nil {
 		return a.thinker
 	}
