@@ -1,4 +1,6 @@
-# Using Genwell
+# Images
+
+The **Images** app turns an idea into pictures, looks them over for mistakes and fixes them.
 
 The pictures in these screenshots are test patterns, not the output of an image model.
 
@@ -45,6 +47,8 @@ If AI Horde or a [paid service](getting-started.md#paid-services) does the work,
 
 ## Find and repeat pictures
 
+Pictures made in the other apps stay there. To see them here too, switch on **From all apps**.
+
 Search looks at titles, ideas, prompts and model names. Press **Favourite** in an open picture to keep it under **Favourites**. **Select** lets you mark or delete several at once, with all their versions.
 
 ![Two pictures selected](screenshots/select.png)
@@ -69,7 +73,7 @@ Press **Fix** to use the suggestion. You can edit it first.
 | A small flaw in one place | Redraws only that area, enlarged, and blends it in |
 | Something missing or wrong overall | Rewrites the prompt and tries again with the same seed |
 
-**Auto-fix**, in the top bar, does this without asking, at most twice per picture.
+**Auto-fix**, above the pictures, does this without asking, at most twice per picture.
 
 ### Paint an area
 
@@ -86,11 +90,3 @@ With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and
 Every fix makes a new version, and earlier ones are always kept. **Before and after** shows the two with a line you can drag.
 
 ![Before and after, side by side](screenshots/before-after.png)
-
-## Close the window
-
-On Windows, Genwell keeps running in the system tray when you close its window, and finishes pictures that are waiting. Click its icon to open it again. Right-click the icon for the pictures folder or to **Quit**. Windows may hide the icon behind the **^** arrow on the taskbar.
-
-To quit whenever the window closes, open **Connection** (the model name in the top bar) and switch off **Keep running in the tray when the window is closed**.
-
-On Linux, closing the window always quits.

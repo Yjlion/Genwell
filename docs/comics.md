@@ -1,0 +1,40 @@
+# Comics
+
+The **Comics** app takes you from an idea to finished pages.
+
+The pictures in these screenshots are test patterns, not the output of an image model.
+
+## Write the script
+
+Press **New comic** and say what it is about. Add characters from your own [Characters](characters.md), or let the script invent them. Choose an art style and the number of pages, then press **Write the script**.
+
+![The script of a comic, page by page](screenshots/script.png)
+
+Change anything you like before drawing. **Write a new script** starts again. Without a text model, add pages and describe the panels yourself.
+
+## Draw the pages
+
+**Draw everything** draws every panel that has no picture yet. You can also draw one page or one panel at a time.
+
+![A comic page with four panels and speech bubbles](screenshots/comics.png)
+
+- Choose a **Layout** for each page, with one to six panels.
+- Click a panel to change what it shows, who is in it, or its view, then draw it again.
+- Drag a picture to move it inside its panel.
+- Click the picture on the left to [check, fix or paint it](using-genwell.md#fix-mistakes), or to go back to an earlier version.
+
+[Faces vary](characters.md#will-they-look-the-same-every-time) between panels with some image models.
+
+## Speech bubbles
+
+Genwell adds the lettering itself, because image models garble text. There is speech, thought, shout, caption and title. Drag a bubble to move it, and drag the dot at the end of its tail to whoever is speaking. The arrow keys work too.
+
+## Export
+
+**Export** saves the whole comic in the `exports` folder in `genwell-data`:
+
+- **PDF** to read, print or send
+- **CBZ** for comic book readers
+- **PNG pages**, a folder with one picture for each page
+
+Comics read from left to right, and panels are always rectangles.

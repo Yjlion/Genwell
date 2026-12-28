@@ -1,5 +1,5 @@
 title: Genwell
-description: A simple desktop app for generating images with local AI models. No cloud or account needed, no Python.
+description: A simple desktop app for making pictures, characters, chats and comics with local AI models. No cloud or account needed, no Python.
 url: https://yjlion.github.io
 defaults:
   - scope: { path: "" }
