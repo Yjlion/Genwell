@@ -30,10 +30,12 @@ export function Home({ s, onConnect }: { s: State; onConnect: () => void }) {
           <a key={a.id} href={'#' + a.id}>
             <svg viewBox="0 0 32 32" width="40" height="40" aria-hidden="true">{glyphs[a.id]}</svg>
             <span><h2>{a.name}</h2><p>{a.about}</p></span>
-            <span className="recent">
-              {more[a.id].pics.slice(0, 5).map((p) => <img key={p.id} src={`/api/images/${p.id}/thumb`} alt="" />)}
-              <small>{more[a.id].text}</small>
-            </span>
+            {more[a.id].text && (
+              <span className="recent">
+                {more[a.id].pics.slice(0, 5).map((p) => <img key={p.id} src={`/api/images/${p.id}/thumb`} alt="" />)}
+                <small>{more[a.id].text}</small>
+              </span>
+            )}
           </a>
         ))}
       </div>

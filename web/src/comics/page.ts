@@ -153,9 +153,10 @@ function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number) 
     } else {
       const len = Math.hypot(dx, dy), half = Math.min(font * 0.75, w / 5)
       const nx = (-dy / len) * half, ny = (dx / len) * half, from = 0.75 / far
-      shape.moveTo(cx + dx * from + nx, cy + dy * from + ny)
+      // Clockwise like the bubble, or the part they share would become a hole.
+      shape.moveTo(cx + dx * from - nx, cy + dy * from - ny)
       shape.lineTo(tx, ty)
-      shape.lineTo(cx + dx * from - nx, cy + dy * from - ny)
+      shape.lineTo(cx + dx * from + nx, cy + dy * from + ny)
       shape.closePath()
     }
   }
