@@ -7,6 +7,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/comic-neue": "6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -185,6 +185,14 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			}
 		}
 	}
+	if caps.Text {
+		var n struct {
+			Value int `json:"value"`
+		}
+		if c.do(ctx, "GET", "/api/extra/true_max_context_length", nil, &n) == nil {
+			caps.Context = n.Value
+		}
+	}
 	caps.Vision = caps.Vision && caps.Text
 	if caps.Image {
 		var sd []struct {
@@ -538,18 +546,30 @@ func ChatBody(r backend.ChatRequest) map[string]any {
 			map[string]any{"type": "image_url", "image_url": map[string]any{"url": backend.DataURL(b64(r.Image))}},
 		}
 	}
+	messages := []any{map[string]any{"role": "system", "content": r.System}}
+	for _, t := range r.Turns {
+		messages = append(messages, map[string]any{"role": Role(t), "content": t.Text})
+	}
 	body := map[string]any{
-		"messages": []any{
-			map[string]any{"role": "system", "content": r.System},
-			map[string]any{"role": "user", "content": user},
-		},
+		"messages":   append(messages, map[string]any{"role": "user", "content": user}),
 		"max_tokens": r.MaxTokens, "temperature": r.Temperature, "stream": false,
+	}
+	if len(r.Stop) > 0 {
+		body["stop"] = r.Stop
 	}
 	if len(r.Schema) > 0 {
 		body["response_format"] = map[string]any{"type": "json_schema",
 			"json_schema": map[string]any{"name": "reply", "schema": r.Schema}}
 	}
 	return body
+}
+
+// Role is what OpenAI-style services call the speaker.
+func Role(t backend.Turn) string {
+	if t.Model {
+		return "assistant"
+	}
+	return "user"
 }
 
 type ChatReply struct {

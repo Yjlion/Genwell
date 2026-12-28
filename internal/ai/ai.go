@@ -17,6 +17,12 @@ type Chatter interface {
 	Chat(ctx context.Context, req backend.ChatRequest) (string, error)
 }
 
+// Streamer can also answer piece by piece.
+type Streamer interface {
+	Chatter
+	Stream(ctx context.Context, req backend.ChatRequest, piece func(string)) (string, error)
+}
+
 // ErrUnreadable means the model did not produce a usable answer, twice.
 var ErrUnreadable = errors.New("the text model's answer made no sense, so your prompt was left as it is")
 

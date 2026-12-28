@@ -1,4 +1,5 @@
-// Genwell: a simple desktop app for making pictures with your own AI models.
+// Genwell: a simple desktop app for making pictures, characters, chats and comics with
+// your own AI models.
 package main
 
 import (

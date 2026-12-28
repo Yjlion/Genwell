@@ -33,10 +33,12 @@ type Cloud struct {
 	Reply  string // ...and this
 	NoList bool   // the model list cannot be reached
 	Clean  bool   // checks find no problem
+	Say    string // the streamed reply; empty is a refusal
+	Cut    bool   // streams end without saying so
 	thinks *Server
 }
 
-func NewCloud() *Cloud { return &Cloud{thinks: New(Options{})} }
+func NewCloud() *Cloud { return &Cloud{thinks: New(Options{}), Say: "*nods* As you wish."} }
 
 // Look reads or changes the fake safely while it is running.
 func (c *Cloud) Look(f func(*Cloud)) { c.mu.Lock(); defer c.mu.Unlock(); f(c) }
@@ -150,14 +152,50 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]any{"output": map[string]any{"choices": []any{map[string]any{"message": map[string]any{
 			"content": []any{map[string]any{"image": "http://" + r.Host + strings.TrimSuffix(r.RequestURI, r.URL.Path) + "/files/x.png"}}}}}}})
 	case "/openai/v1/responses", "/grok/v1/responses":
+		if body["stream"] == true {
+			c.stream(w, "", c.Say)
+			return
+		}
 		text, _ := body["text"].(map[string]any)
 		said := c.think(map[string]any{"json_schema": text["format"]}, body["input"])
 		send(w, 200, map[string]any{"status": "completed", "output": []any{map[string]any{"type": "reasoning"},
 			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": said}}}}})
 	case "/gemini/v1beta/openai/chat/completions", "/qwen/compatible-mode/v1/chat/completions":
+		if body["stream"] == true {
+			c.stream(w, "chat", c.Say)
+			return
+		}
 		reply(w, c.think(body["response_format"], body["messages"]))
 	default:
 		send(w, 404, map[string]any{"error": map[string]any{"message": "unknown " + r.URL.Path}})
+	}
+}
+
+// stream sends a reply in either of the two styles. An empty one is refused.
+func (c *Cloud) stream(w http.ResponseWriter, style, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	event := func(v any) {
+		b, _ := json.Marshal(v)
+		fmt.Fprintf(w, "event: x\ndata: %s\n\n", b)
+	}
+	for _, word := range strings.SplitAfter(text, " ") {
+		if style == "chat" {
+			event(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": word}}}})
+		} else {
+			event(map[string]any{"type": "response.output_text.delta", "delta": word})
+		}
+	}
+	switch {
+	case c.Cut:
+	case style == "chat" && text == "":
+		event(map[string]any{"choices": []any{map[string]any{"finish_reason": "content_filter", "delta": map[string]any{}}}})
+	case style == "chat":
+		event(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "delta": map[string]any{}}}})
+	default:
+		if text == "" {
+			event(map[string]any{"type": "response.refusal.delta", "delta": "no"})
+		}
+		event(map[string]any{"type": "response.completed"})
 	}
 }
 

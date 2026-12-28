@@ -174,6 +174,10 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		}
 		res, err := c.http.Do(req)
 		var data []byte
+		if stream, ok := out.(func(io.Reader) error); ok && err == nil && res.StatusCode == http.StatusOK {
+			defer res.Body.Close()
+			return stream(res.Body)
+		}
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(res.Body, 128<<20))
 			res.Body.Close()
@@ -311,7 +315,8 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 		}
 		return backend.Caps{}, err
 	}
-	caps := backend.Caps{Kind: "cloud", Image: true, Text: true, Vision: true}
+	// They could take in far more, but every word sent is charged each time.
+	caps := backend.Caps{Kind: "cloud", Image: true, Text: true, Vision: true, Context: 32768}
 	s := c.Service
 	for _, m := range list.Data {
 		id := strings.TrimPrefix(m.ID, "models/")
@@ -357,17 +362,10 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 		r.System += "\nReply with one JSON object only, matching this JSON schema:\n" + string(r.Schema)
 	}
 	r.MaxTokens += roomToThink
-	if c.Service.ID == "openai" || c.Service.ID == "grok" {
+	if c.responds() {
 		return c.respond(ctx, r)
 	}
-	body := kobold.ChatBody(r)
-	body["model"] = c.ChatModel()
-	if c.Service.ID == "gemini" {
-		body["reasoning_effort"] = "low"
-		delete(body, "temperature") // it is meant to be left alone
-	} else {
-		body["enable_thinking"] = false
-	}
+	body := c.chatBody(r)
 	var out struct {
 		Choices []struct {
 			Finish  string `json:"finish_reason"`
@@ -385,18 +383,43 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 	return c.answer(out.Choices[0].Message.Content, refused.MatchString(out.Choices[0].Finish))
 }
 
-// respond uses the newer interface that OpenAI and Grok share.
-func (c *Client) respond(ctx context.Context, r backend.ChatRequest) (string, error) {
+// responds reports whether the service has the newer interface that OpenAI and
+// Grok share.
+func (c *Client) responds() bool { return c.Service.ID == "openai" || c.Service.ID == "grok" }
+
+func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
+	r.Stop = nil // not every model accepts it
+	body := kobold.ChatBody(r)
+	body["model"] = c.ChatModel()
+	if c.Service.ID == "gemini" {
+		body["reasoning_effort"] = "low"
+		delete(body, "temperature") // it is meant to be left alone
+	} else {
+		body["enable_thinking"] = false
+	}
+	return body
+}
+
+func (c *Client) respondBody(r backend.ChatRequest) map[string]any {
 	content := []any{map[string]any{"type": "input_text", "text": r.User}}
 	if len(r.Image) > 0 {
 		content = append(content, map[string]any{"type": "input_image", "image_url": dataURL(r.Image)})
 	}
+	var input []any
+	for _, t := range r.Turns {
+		input = append(input, map[string]any{"role": kobold.Role(t), "content": t.Text})
+	}
 	body := map[string]any{"model": c.ChatModel(), "instructions": r.System, "store": false,
-		"input":     []any{map[string]any{"role": "user", "content": content}},
+		"input":     append(input, map[string]any{"role": "user", "content": content}),
 		"reasoning": map[string]any{"effort": "low"}, "max_output_tokens": r.MaxTokens}
 	if len(r.Schema) > 0 {
 		body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "reply", "schema": r.Schema, "strict": false}}
 	}
+	return body
+}
+
+func (c *Client) respond(ctx context.Context, r backend.ChatRequest) (string, error) {
+	body := c.respondBody(r)
 	var out struct {
 		Output []struct {
 			Type    string `json:"type"`

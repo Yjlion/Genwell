@@ -17,8 +17,10 @@ import (
 	"github.com/yjlion/genwell/internal/backend/cloud"
 	"github.com/yjlion/genwell/internal/backend/horde"
 	"github.com/yjlion/genwell/internal/backend/kobold"
+	"github.com/yjlion/genwell/internal/cards"
 	"github.com/yjlion/genwell/internal/library"
 	"github.com/yjlion/genwell/internal/models"
+	"github.com/yjlion/genwell/internal/store"
 )
 
 const DefaultURL = "http://127.0.0.1:5001"
@@ -42,6 +44,8 @@ type Prefs struct {
 	Draw          string            `json:"draw,omitempty"`  // paid service that draws, instead of URL
 	Think         string            `json:"think,omitempty"` // paid service that writes and checks; empty = whatever draws
 	Services      map[string]Saved  `json:"services,omitempty"`
+	App           string            `json:"app,omitempty"` // the one used last
+	Me            Me                `json:"me"`
 }
 
 // Choice is what a person decided about one image model.
@@ -75,6 +79,9 @@ type App struct {
 	DataDir  string
 	DataNote string
 	Lib      *library.Library
+	people   *store.Store[cards.Character]
+	chats    *store.Store[Chat]
+	comics   *store.Store[Comic]
 
 	mu            sync.Mutex
 	prefs         Prefs
@@ -84,7 +91,7 @@ type App struct {
 	draft         json.RawMessage // the unfinished form, in the window's own format
 	tray          bool            // there is a tray icon
 	b             backend.Backend
-	thinker       ai.Chatter        // nil = b
+	thinker       ai.Streamer       // nil = b
 	keys          map[string]string // of paid services
 	caps          backend.Caps      // what b itself can do
 	conn          Conn
@@ -92,6 +99,9 @@ type App struct {
 	seq           int64
 	wake          chan struct{}
 	gate          gate
+	replies       map[string]*reply             // being written, by chat
+	recalls       map[string]context.CancelFunc // chats being summarised
+	pages         map[string][][]byte           // of comics being exported
 	subs          map[chan []byte]bool
 	ctx           context.Context
 	stop          context.CancelFunc
@@ -110,7 +120,20 @@ func New(dataDir, version string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{Version: version, DataDir: dataDir, Lib: lib, wake: make(chan struct{}, 1), subs: map[chan []byte]bool{},
+	people, err := store.Open[cards.Character](filepath.Join(dataDir, "characters"))
+	if err != nil {
+		return nil, err
+	}
+	chats, err := store.Open[Chat](filepath.Join(dataDir, "chats"))
+	if err != nil {
+		return nil, err
+	}
+	comics, err := store.Open[Comic](filepath.Join(dataDir, "comics"))
+	if err != nil {
+		return nil, err
+	}
+	a := &App{Version: version, DataDir: dataDir, Lib: lib, people: people, chats: chats, comics: comics,
+		replies: map[string]*reply{}, recalls: map[string]context.CancelFunc{}, pages: map[string][][]byte{}, wake: make(chan struct{}, 1), subs: map[chan []byte]bool{},
 		NewHorde: horde.New, NewCloud: cloud.New, ProbeEvery: 4 * time.Second, keys: map[string]string{},
 		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
 	if b, err := os.ReadFile(a.prefsFile()); err == nil {
@@ -434,9 +457,11 @@ func (a *App) SetAuto(check, fix bool) {
 // Options are switches that only change how Genwell itself behaves. Nil means
 // unchanged.
 type Options struct {
-	OpenTab     *bool `json:"openTab"`
-	RightAway   *bool `json:"rightAway"`
-	QuitOnClose *bool `json:"quitOnClose"`
+	OpenTab     *bool   `json:"openTab"`
+	RightAway   *bool   `json:"rightAway"`
+	QuitOnClose *bool   `json:"quitOnClose"`
+	App         *string `json:"app"`
+	Me          *Me     `json:"me"`
 }
 
 // SetOptions stores them.
@@ -451,6 +476,12 @@ func (a *App) SetOptions(o Options) {
 	}
 	if o.QuitOnClose != nil {
 		a.prefs.QuitOnClose = *o.QuitOnClose
+	}
+	if o.App != nil {
+		a.prefs.App = *o.App
+	}
+	if o.Me != nil {
+		a.prefs.Me = *o.Me
 	}
 	a.savePrefs()
 	a.emit("prefs", a.publicPrefs())
@@ -497,10 +528,12 @@ type publicPrefs struct {
 	RightAway   bool            `json:"rightAway"`
 	QuitOnClose bool            `json:"quitOnClose"`
 	Services    []publicService `json:"services"`
+	App         string          `json:"app"`
+	Me          Me              `json:"me"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices()}
+	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me}
 }
 
 // Subscribe returns a stream of events, starting with the full state.
@@ -515,6 +548,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	ch <- event("state", map[string]any{
 		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
 		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
+		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(),
 	})
 	a.subs[ch] = true
 	return ch, func() {

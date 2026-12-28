@@ -31,7 +31,10 @@ type Options struct {
 	AdminPassword             string
 	Upscaler                  bool
 	LoadTime                  time.Duration
-	DropConnection            int // drop this many image requests mid-way, but finish the work
+	Context                   int    // tokens the text model takes in
+	Say                       string // the chat reply, instead of a made-up one
+	BreakChat                 bool   // streamed replies end half way
+	DropConnection            int    // drop this many image requests mid-way, but finish the work
 }
 
 type Server struct {
@@ -47,7 +50,10 @@ type Server struct {
 	Images []map[string]any
 	Chats  []map[string]any
 	fixed  int
-	down   bool // restarting
+	said   int
+	// Aborted counts replies nobody was listening to any more.
+	Aborted int
+	down    bool // restarting
 }
 
 func New(o Options) *Server {
@@ -100,6 +106,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/extra/version":
 		send(w, 200, map[string]any{"result": "KoboldCpp", "version": "1.127.1", "protected": o.Password != "", "llm": !o.NoText, "txt2img": !o.NoImage, "vision": !o.NoVision && !o.NoText, "admin": adminType(o)})
+	case "/api/extra/true_max_context_length":
+		send(w, 200, map[string]any{"value": max(o.Context, 0) + 8192*btoi(o.Context == 0)})
+	case "/api/extra/abort":
+		send(w, 200, map[string]any{"success": true})
 	case "/v1/models":
 		id := "koboldcpp/Qwen3-VL-8B"
 		if o.NoText {
@@ -204,7 +214,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/chat/completions":
 		if secure() {
-			s.chat(w, body, o)
+			if body["stream"] == true {
+				s.stream(w, r, body, o)
+			} else {
+				s.chat(w, body, o)
+			}
 		}
 	default:
 		http.NotFound(w, r)
@@ -282,7 +296,7 @@ func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
 
 	user := ""
 	if list, _ := body["messages"].([]any); len(list) > 1 {
-		m, _ := list[1].(map[string]any)
+		m, _ := list[len(list)-1].(map[string]any)
 		user, _ = m["content"].(string)
 	}
 	var out any
@@ -306,6 +320,38 @@ func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
 				"problem": "The left hand has six fingers.", "kind": "anatomy", "severity": "major", "confidence": "high", "local": true,
 				"box": map[string]int{"left": 18, "top": 58, "right": 36, "bottom": 76}, "edit": "Give the left hand five natural fingers", "redraw": "a relaxed left hand with five fingers"}}}
 		}
+	case strings.Contains(format, `"summary"`):
+		out = map[string]any{"summary": "They met at the harbour and agreed to sail at dawn."}
+	case strings.Contains(format, `"panels"`):
+		var panels []any
+		for i := range limit(raw, "panels") {
+			words := [][]any{
+				{map[string]any{"kind": "caption", "who": "", "text": "Dawn. The harbour is quiet."}},
+				{map[string]any{"kind": "speech", "who": "Mira", "text": "The tide won't wait for us, old friend."}},
+				{map[string]any{"kind": "thought", "who": "Mira", "text": "He doesn't know yet."}, map[string]any{"kind": "speech", "who": "Tom", "text": "Then why are you whispering?"}},
+				{map[string]any{"kind": "shout", "who": "Tom", "text": "Look out!"}}, {}}[i%5]
+			panels = append(panels, map[string]any{"shot": []string{"wide shot", "medium shot", "close-up"}[i%3],
+				"scene": fmt.Sprintf("Mira and Tom on the pier, moment %d, morning mist", i+1), "cast": []string{"Mira", "Tom"}[:1+i%2], "words": words})
+		}
+		out = map[string]any{"panels": panels}
+	case strings.Contains(format, `"pages"`):
+		var pages []string
+		for i := range limit(raw, "pages") {
+			pages = append(pages, fmt.Sprintf("Part %d of the voyage.", i+1))
+		}
+		out = map[string]any{"title": "The Quiet Harbour", "pages": pages, "cast": []any{map[string]any{"name": "Tom", "look": "an old sailor with a white beard and a yellow raincoat"}}}
+	case strings.Contains(format, `"look"`), strings.Contains(format, `"greeting"`), strings.Contains(format, `"name"`) && strings.Contains(format, `"required"`) && !strings.Contains(format, `"prompt"`) && !strings.Contains(format, `"description"`):
+		all := map[string]string{"name": "Mira", "about": "Mira is a smuggler with a strict code. She wants to buy back her father's ship.",
+			"personality": "Dry, quick and loyal. She hides worry behind jokes.", "look": "a woman of about thirty, short black hair, freckles, grey eyes, worn red coat",
+			"scenario": "{{user}} needs a passage out of the city.", "greeting": "*Mira looks up from her ledger.* You're late, {{user}}. Sit down.",
+			"examples": "<START>\n{{user}}: Can I trust you?\n{{char}}: No. But you can pay me."}
+		got := map[string]string{}
+		for k, v := range all {
+			if strings.Contains(format, `"`+k+`"`) {
+				got[k] = v
+			}
+		}
+		out = got
 	case strings.Contains(format, `"description"`):
 		out = map[string]any{"description": "a photo of a quiet harbour with a stone pier"}
 	case strings.Contains(format, `"items"`):
@@ -425,4 +471,76 @@ func (h *Horde) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		send(w, 404, map[string]any{"message": fmt.Sprint("unknown ", p)})
 	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// limit finds how many entries of a list the request asks for.
+func limit(format []byte, list string) int {
+	var f struct {
+		JS struct {
+			Schema struct {
+				Properties map[string]struct {
+					Min int `json:"minItems"`
+				} `json:"properties"`
+			} `json:"schema"`
+		} `json:"json_schema"`
+	}
+	_ = json.Unmarshal(format, &f)
+	return f.JS.Schema.Properties[list].Min
+}
+
+// say makes up the reply of a character: different every time, and quoting
+// what it answers.
+func (s *Server) say(body map[string]any, o Options) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Chats = append(s.Chats, body)
+	s.said++
+	if o.Say != "" {
+		return o.Say
+	}
+	user := ""
+	if list, _ := body["messages"].([]any); len(list) > 0 {
+		m, _ := list[len(list)-1].(map[string]any)
+		user, _ = m["content"].(string)
+	}
+	if r := []rune(user); len(r) > 60 {
+		user = string(r[:60])
+	}
+	return fmt.Sprintf("*leans closer* Answer %d. You said \"%s\", and I heard every word of it.", s.said, strings.ReplaceAll(user, "\n", " "))
+}
+
+func (s *Server) stream(w http.ResponseWriter, r *http.Request, body map[string]any, o Options) {
+	s.busy.Lock()
+	defer s.busy.Unlock()
+	text := s.say(body, o)
+	w.Header().Set("Content-Type", "text/event-stream")
+	event := func(v any) {
+		b, _ := json.Marshal(v)
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		w.(http.Flusher).Flush()
+	}
+	words := strings.SplitAfter(text, " ")
+	for i, word := range words {
+		if o.BreakChat && i == len(words)/2 {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			s.mu.Lock()
+			s.Aborted++
+			s.mu.Unlock()
+			return
+		case <-time.After(o.StepTime * 4):
+		}
+		event(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": word}}}})
+	}
+	event(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "delta": map[string]any{}}}})
+	fmt.Fprint(w, "data: [DONE]\n\n")
 }

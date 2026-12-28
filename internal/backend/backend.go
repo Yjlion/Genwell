@@ -47,6 +47,7 @@ type Caps struct {
 	Samplers   []Sampler `json:"samplers"`
 	Schedulers []string  `json:"schedulers"`
 	Loras      []string  `json:"loras,omitempty"` // names for <lora:name:strength>
+	Context    int       `json:"context"`         // tokens the text model can take in, 0 if unknown
 }
 
 // ImageRequest is one picture to make. Zero values mean "leave it to the server".
@@ -79,11 +80,20 @@ type Progress struct {
 	Preview  string  `json:"preview,omitempty"` // data: URL
 }
 
-// ChatRequest asks the text/vision model for a JSON reply.
+// Turn is one part of a conversation.
+type Turn struct {
+	Model bool // said by the model, rather than to it
+	Text  string
+}
+
+// ChatRequest asks the text/vision model for a JSON reply, or for plain words
+// if there is no Schema.
 type ChatRequest struct {
 	System      string
+	Turns       []Turn // what was said before User
 	User        string
-	Image       []byte // optional JPEG or PNG
+	Stop        []string // end the reply before any of these
+	Image       []byte   // optional JPEG or PNG
 	Schema      json.RawMessage
 	MaxTokens   int
 	Temperature float64
@@ -95,6 +105,9 @@ type Backend interface {
 	// Generate returns encoded image bytes. Cancelling ctx stops the server too.
 	Generate(ctx context.Context, req ImageRequest, progress func(Progress)) ([]byte, error)
 	Chat(ctx context.Context, req ChatRequest) (string, error)
+	// Stream is Chat, but passes on each piece of the reply as it arrives. With
+	// an error it returns what had arrived until then.
+	Stream(ctx context.Context, req ChatRequest, piece func(string)) (string, error)
 	// SupportsMask reports whether Mask is honoured.
 	SupportsMask() bool
 }

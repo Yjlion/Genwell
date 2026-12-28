@@ -33,6 +33,8 @@ type Image struct {
 	ID        string          `json:"id"`
 	File      string          `json:"file"` // relative to the images folder, with /
 	Created   time.Time       `json:"created"`
+	App       string          `json:"app,omitempty"`   // characters, chat or comics; empty for Images
+	Owner     string          `json:"owner,omitempty"` // the character, chat or comic it belongs to
 	Batch     string          `json:"batch"`
 	Index     int             `json:"index"`
 	Enlarged  bool            `json:"enlarged,omitempty"` // larger than the model draws
@@ -99,7 +101,8 @@ func NewID() string {
 
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
 
-func slug(s string) string {
+// Slug makes a safe file name out of a title.
+func Slug(s string) string {
 	s = strings.Trim(slugRe.ReplaceAllString(strings.ToLower(s), "-"), "-")
 	if len(s) > 40 {
 		s = strings.Trim(s[:40], "-")
@@ -117,7 +120,7 @@ func (l *Library) Add(im Image, png []byte) (Image, error) {
 	if name == "" {
 		name = im.Request
 	}
-	im.File = im.Created.Format("2006-01-02") + "/" + im.Created.Format("150405") + "-" + slug(name) + "-" + im.ID + ".png"
+	im.File = im.Created.Format("2006-01-02") + "/" + im.Created.Format("150405") + "-" + Slug(name) + "-" + im.ID + ".png"
 	p := l.path(im.File)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return im, err

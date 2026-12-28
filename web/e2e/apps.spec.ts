@@ -1,0 +1,328 @@
+// Tests of the home screen, Characters, Chat and Comics.
+import type { Page } from '@playwright/test'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test, type Rig } from './rig'
+
+const button = (p: Page, name: string | RegExp) => p.getByRole('button', { name, exact: typeof name === 'string' })
+const nav = (p: Page, name: string) => p.getByRole('navigation', { name: 'Apps' }).getByRole('link', { name })
+const thumbs = (p: Page) => p.getByRole('group', { name: 'Avatars' }).locator('img')
+
+async function build(rig: Rig, name?: string) {
+  const { page } = rig
+  await nav(page, 'Characters').click()
+  await button(page, 'New character').click()
+  if (name) await page.getByLabel('Name', { exact: true }).fill(name)
+  await page.getByLabel('Describe them in a sentence').fill('A smuggler with a strict code')
+  await button(page, 'Fill in the rest').click()
+  await expect(page.getByLabel('Looks', { exact: true })).toHaveValue(/red coat/)
+}
+
+test.describe('home', () => {
+  test.use({ app: '' })
+  test('leads to every app, and the last one opens next time', async ({ rig }) => {
+    const { page, shot } = rig
+    await expect(page.getByRole('heading', { name: 'What would you like to make?' })).toBeVisible()
+    await shot('home')
+    for (const [app, sign] of [['Images', 'Your pictures appear here'], ['Characters', 'Nobody here yet'], ['Chat', 'Who would you like to talk to?'], ['Comics', 'No comics yet']]) {
+      await button(page, 'Genwell home').click()
+      await page.getByRole('main').getByRole('link', { name: new RegExp('^' + app) }).click()
+      await expect(page.getByText(sign)).toBeVisible()
+    }
+    await expect.poll(() => JSON.parse(readFileSync(join(rig.data, 'settings.json'), 'utf8')).app).toBe('comics')
+    await page.goto(page.url().split('#')[0])
+    await expect(page.getByText('No comics yet')).toBeVisible()
+  })
+})
+
+test('the form in Images survives a visit to another app', async ({ rig }) => {
+  const { page } = rig
+  await page.getByLabel('Your idea').fill('A red fox')
+  await page.getByRole('tab', { name: 'Sequence' }).click()
+  await button(page, 'Plan 4 pictures').click()
+  await page.getByLabel('Prompt 2').fill('He raises a patched sail')
+  await nav(page, 'Comics').click()
+  await nav(page, 'Images').click()
+  await expect(page.getByLabel('Your idea')).toHaveValue('A red fox')
+  await expect(page.getByLabel('Prompt 2')).toHaveValue('He raises a patched sail')
+})
+
+test('build a character, draw them, keep everything', async ({ rig }) => {
+  const { page, shot } = rig
+  await build(rig, 'Captain Eve')
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Captain Eve') // only empty fields are filled
+  await page.getByLabel('Personality', { exact: true }).fill('Mine')
+  await button(page, 'Rewrite personality').click()
+  await expect(page.getByLabel('Personality', { exact: true })).toHaveValue(/Dry, quick/)
+  await button(page, 'Undo').click()
+  await expect(page.getByLabel('Personality', { exact: true })).toHaveValue('Mine')
+  await button(page, 'Anime').click()
+  await button(page, 'Draw 4 portraits').click()
+  await expect(thumbs(page)).toHaveCount(4, { timeout: 20_000 })
+  expect((await rig.requests()).images[0].prompt).toMatch(/Anime[^]*red coat/)
+  await button(page, 'Use picture 3').click()
+  await expect(button(page, 'Use picture 3')).toHaveAttribute('aria-pressed', 'true')
+  await page.reload()
+  await expect(page.getByLabel('Personality', { exact: true })).toHaveValue('Mine')
+  await expect(button(page, 'Use picture 3')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Open the avatar').click()
+  await expect(button(page, 'In use')).toBeDisabled()
+  await button(page, 'Close').click()
+  await page.getByRole('link', { name: 'All characters' }).click()
+  await expect(page.getByRole('link', { name: /Captain Eve/ })).toBeVisible()
+  await shot('extra/shelf')
+  await nav(page, 'Images').click() // avatars stay out of the gallery
+  await expect(page.locator('.tile')).toHaveCount(0)
+  await button(page, 'From all apps').click()
+  await expect(page.locator('.tile')).toHaveCount(4)
+})
+
+test('an untouched character does not stay behind', async ({ rig }) => {
+  const { page } = rig
+  await nav(page, 'Characters').click()
+  await button(page, 'New character').click()
+  await expect(page.getByLabel('Describe them in a sentence')).toBeVisible()
+  await page.getByRole('link', { name: 'All characters' }).click()
+  await expect(page.getByText('Nobody here yet')).toBeVisible()
+})
+
+test('character cards go out and come back', async ({ rig }) => {
+  const { page } = rig
+  await build(rig)
+  await button(page, 'Draw 4 portraits').click()
+  await expect(thumbs(page)).toHaveCount(4, { timeout: 20_000 })
+  const saved = page.waitForEvent('download')
+  await button(page, 'Export card').click()
+  const file = await saved
+  expect(file.suggestedFilename()).toBe('mira.png')
+  const path = await file.path()
+  page.on('dialog', (d) => d.accept())
+  await button(page, 'Delete').click()
+  await expect(page.getByText('Nobody here yet')).toBeVisible()
+  await page.getByLabel('Character cards').setInputFiles({ name: 'mira.png', mimeType: 'image/png', buffer: readFileSync(path) })
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Mira')
+  await expect(page.getByLabel('Looks', { exact: true })).toHaveValue(/red coat/)
+  await expect(thumbs(page)).toHaveCount(1)
+  await page.getByRole('link', { name: 'All characters' }).click()
+  await page.getByLabel('Character cards').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') })
+  await expect(page.getByRole('alert')).toContainText('no character in this file')
+})
+
+test('chat: answer, rewrite, edit, delete', async ({ rig }) => {
+  const { page, shot } = rig
+  await build(rig)
+  await button(page, 'Comic book').click()
+  await button(page, 'Draw 4 portraits').click()
+  await expect(thumbs(page)).toHaveCount(4, { timeout: 20_000 })
+  await button(page, 'Use picture 2').click()
+  await expect(button(page, 'Use picture 2')).toHaveAttribute('aria-pressed', 'true')
+  await shot('characters')
+  await button(page, 'Chat with Mira').click()
+  await expect(page.getByText("You're late, You.")).toBeVisible()
+  await button(page, 'About you').click()
+  await page.getByLabel('Your name').fill('Ann')
+  await button(page, 'Save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0) // it closes once saved, and until then keys go to it
+  const box = page.getByLabel('Your message')
+  await box.fill('Can we leave tonight?')
+  await box.press('Enter')
+  const answer = page.getByRole('article', { name: 'Mira' }).last()
+  await expect(answer).toContainText('Answer 1.')
+  await expect(answer.locator('em')).toHaveText('leans closer')
+  await button(page, 'Regenerate').click()
+  await expect(answer).toContainText('Answer 2.')
+  await expect(answer).toContainText('2 of 2')
+  await button(page, 'Previous version').click()
+  await expect(answer).toContainText('Answer 1.')
+  await answer.getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('Edit message').fill('*nods* Tonight.')
+  await button(page, 'Save').click()
+  await expect(answer).toContainText('nods Tonight.')
+  await rig.options({ Say: '*glances at the shutters* It is why nobody will follow us. Bring a coat, and nothing you would miss.' })
+  await box.fill('What about the storm?')
+  await button(page, 'Send').click()
+  await expect(page.getByText('nobody will follow us')).toBeVisible()
+  const sent = (await rig.requests()).chats.filter((c) => c.stream).at(-1)
+  expect(JSON.stringify(sent.messages)).toContain('*nods* Tonight.')
+  expect(sent.messages[0].content).toContain('for Ann')
+  await button(page, 'Draw this scene').click()
+  await expect(page.getByRole('img', { name: 'The scene' })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Regenerate' }).waitFor() // still there after a picture
+  await shot('chat')
+  await page.reload()
+  await expect(page.getByText('What about the storm?').first()).toBeVisible()
+  page.on('dialog', (d) => d.accept())
+  await button(page, 'Remove picture').click()
+  await expect(page.getByRole('img', { name: 'The scene' })).toHaveCount(0)
+  await page.getByRole('article', { name: 'Ann' }).last().getByRole('button', { name: 'Delete' }).click()
+  await expect(page.getByRole('article', { name: 'Ann' })).toHaveCount(1)
+  await button(page, 'Chat settings').click()
+  await page.getByLabel('Situation').fill('A cellar under the harbour')
+  await page.getByLabel('What they remember').fill('Ann owes Mira money.')
+  await button(page, 'Save memory').click()
+  await expect(button(page, 'Save memory')).toHaveCount(0)
+  await shot('extra/chat-settings')
+  await button(page, 'Close').click()
+  await expect(page.getByText('A cellar under the harbour')).toBeVisible()
+})
+
+test.describe('slow answers', () => {
+  test.use({ step: '60ms' })
+  test('stop one, and it keeps what was written', async ({ rig }) => {
+    const { page, shot } = rig
+    await build(rig)
+    await button(page, 'Chat with Mira').click()
+    await page.getByLabel('Your message').fill('Tell me all of it')
+    await button(page, 'Send').click()
+    const answer = page.getByRole('article', { name: 'Mira' }).last()
+    await expect(answer).toContainText('Answer 1. You')
+    await shot('extra/streaming')
+    await button(page, 'Stop').click()
+    await expect(button(page, 'Regenerate')).toBeVisible()
+    await expect(answer).toContainText('Answer 1. You')
+    await expect(answer).not.toContainText('every word of it')
+  })
+})
+
+test('a group takes turns, or waits to be asked', async ({ rig }) => {
+  const { page, shot } = rig
+  await build(rig)
+  await build(rig, 'Tom')
+  await nav(page, 'Chat').click()
+  await button(page, 'New chat').first().click()
+  await page.getByLabel('Mira').check()
+  await page.getByLabel('Tom').check()
+  await button(page, 'Start with 2 characters').click()
+  await page.getByLabel('Your message').fill('Hello, both of you')
+  await button(page, 'Send').click()
+  await expect(page.getByText('Answer 1.')).toBeVisible()
+  await expect(page.getByText('Answer 2.')).toBeVisible()
+  await expect(page.getByRole('article', { name: 'Tom' })).toHaveCount(1)
+  await button(page, 'Chat settings').click()
+  await page.getByLabel('Take turns').uncheck()
+  await button(page, 'Close').click()
+  await page.getByLabel('Your message').fill('Tom, and you?')
+  await button(page, 'Send').click()
+  await expect(page.getByRole('log').getByText('Tom, and you?')).toBeVisible()
+  await button(page, 'Tom').click()
+  await expect(page.getByText('Answer 3.')).toBeVisible()
+  await expect(page.getByRole('article', { name: 'Tom' })).toHaveCount(2)
+  await shot('extra/group')
+})
+
+test('a comic, from an idea to a file', async ({ rig }) => {
+  test.setTimeout(90_000)
+  const { page, shot, data } = rig
+  await rig.options({ CleanChecks: true })
+  await build(rig)
+  await nav(page, 'Comics').click()
+  await button(page, 'New comic').click()
+  await page.getByLabel('What is it about?').fill('Two old friends race a storm')
+  await page.getByLabel('Add a character').selectOption({ label: 'Mira' })
+  await page.getByLabel('Pages', { exact: true }).fill('2')
+  await button(page, 'Write the script').click()
+  await expect(page.getByRole('heading', { name: 'Page 3' })).toBeVisible() // with the cover
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('The Quiet Harbour')
+  await expect(page.locator('.member')).toHaveCount(2) // Tom was invented
+  await page.getByLabel('Scene, page 2 panel 1').fill('Mira unties a small boat')
+  await shot('script')
+  await page.getByRole('tab', { name: 'Pages' }).click()
+  await button(page, 'Page 2').click()
+  await button(page, 'Draw everything (10)').click()
+  await expect(button(page, 'Draw everything')).toBeDisabled()
+  await expect.poll(async () => (await rig.requests()).images.length, { timeout: 40_000 }).toBe(10)
+  await expect(page.locator('.cell .progress')).toHaveCount(0)
+  const drawn = (await rig.requests()).images
+  expect(drawn.some((i) => /Mira unties a small boat/.test(i.prompt) && /red coat/.test(i.prompt))).toBe(true)
+  await button(page, 'Panel 2').click()
+  await expect(page.getByRole('heading', { name: 'Panel 2' })).toBeVisible()
+
+  // Lettering follows the pointer and the keys.
+  const grip = page.getByRole('button', { name: /^Move “The tide/ })
+  const from = (await grip.boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(from.x + from.width / 2 - 20, from.y + from.height / 2 + 40, { steps: 4 })
+  await page.mouse.up()
+  const to = (await grip.boundingBox())!
+  expect(Math.round(to.y - from.y)).toBeGreaterThan(30)
+  await grip.press('ArrowDown')
+  await expect.poll(async () => (await grip.boundingBox())!.y).toBeGreaterThan(to.y + 1)
+  await page.getByLabel('Text').fill('Hold on tight!')
+  await expect(page.getByRole('button', { name: 'Move “Hold on tight!”' })).toBeVisible()
+  await shot('comics')
+
+  // Each panel is a picture like any other, with versions.
+  await button(page, 'Draw again').click()
+  await expect.poll(async () => (await rig.requests()).images.length).toBe(11)
+  await button(page, 'Open the picture').click()
+  await expect(button(page, 'Version 2')).toBeVisible()
+  const shown = () => page.locator('canvas[data-pictures]').getAttribute('data-pictures')
+  const newer = await shown()
+  await button(page, 'Original').click()
+  await button(page, 'Use this version').click()
+  await expect(button(page, 'In use')).toBeVisible()
+  expect(await shown()).not.toBe(newer)
+  await button(page, 'Close').click()
+
+  // A smaller layout hides panels without losing them.
+  await button(page, 'Layout 2a, 2 panels').click()
+  await expect(page.getByText('2 more on this page')).toBeVisible()
+  await button(page, 'Layout 4b, 4 panels').click()
+  await expect(page.getByText('more on this page')).toHaveCount(0)
+  await expect(button(page, 'Draw everything')).toBeDisabled()
+
+  await page.reload()
+  await button(page, 'Page 2').click()
+  await expect(page.getByRole('button', { name: 'Move “Hold on tight!”' })).toBeVisible()
+  await button(page, 'Export').click()
+  for (const [name, ext] of [['PDF', '.pdf'], ['CBZ', '.cbz'], ['PNG pages', '']]) {
+    await page.getByRole('radio', { name }).check()
+    await page.getByRole('dialog').getByRole('button', { name: 'Export' }).click()
+    await expect(page.getByText(/^Saved as/)).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => readdirSync(join(data, 'exports')).some((f) => (ext ? f.endsWith(ext) : !f.includes('.')))).toBe(true)
+  }
+  const files = readdirSync(join(data, 'exports'))
+  const folder = files.find((f) => !f.includes('.'))!
+  expect(readdirSync(join(data, 'exports', folder))).toEqual(['page-01.png', 'page-02.png', 'page-03.png'])
+  expect(readFileSync(join(data, 'exports', files.find((f) => f.endsWith('.pdf'))!)).subarray(0, 5).toString()).toBe('%PDF-')
+  if (process.env.SHOTS) for (const n of [1, 2]) await page.context().newPage().then(async (p) => {
+    await p.setViewportSize({ width: 660, height: 1024 })
+    await p.setContent(`<style>*{margin:0}</style><img width=660 src="data:image/png;base64,${readFileSync(join(data, 'exports', folder, `page-0${n}.png`)).toString('base64')}">`)
+    await p.screenshot({ path: join(process.env.SHOTS!, `extra/export-${n}.png`) })
+    await p.close()
+  })
+})
+
+test('without a text model, everything can be done by hand', async ({ rig }) => {
+  const { page } = rig
+  await rig.options({ NoText: true })
+  await nav(page, 'Chat').click()
+  await expect(page.getByText('Chatting needs a text model')).toBeVisible({ timeout: 10_000 })
+  await nav(page, 'Comics').click()
+  await button(page, 'New comic').click()
+  await page.getByLabel('What is it about?').fill('x')
+  await expect(button(page, 'Write the script')).toBeDisabled()
+  await button(page, 'Add an empty page').click()
+  await button(page, 'Panel 1').click()
+  await page.getByLabel('What the picture shows').fill('A lighthouse in fog')
+  await button(page, 'Draw this panel').click()
+  await expect.poll(async () => (await rig.requests()).images?.[0]?.prompt ?? '').toContain('A lighthouse in fog')
+})
+
+test('narrow windows and the dark theme', async ({ rig }) => {
+  const { page, shot } = rig
+  await build(rig)
+  await button(page, 'Chat with Mira').click()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await shot('extra/dark-chat')
+  await page.setViewportSize({ width: 600, height: 800 })
+  await expect(page.getByLabel('Your message')).toBeInViewport()
+  await shot('extra/narrow-chat')
+  for (const app of ['Characters', 'Comics', 'Images']) {
+    await nav(page, app).click()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(600)
+  }
+  await button(page, 'Genwell home').click()
+  await shot('extra/narrow-home')
+})

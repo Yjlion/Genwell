@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { attempt, post } from './api'
+import { attempt, keepDraft, post } from './api'
 import type { Item, Mode, Picture, Shape, State } from './types'
 
 export type Plan = { mode: Mode; request: string; shape: Shape; negative: string; seed: number; loras?: Lora[]; items: (Item & { key: number })[] }
@@ -15,7 +15,7 @@ const aspects = ['lighting', 'camera angle', 'setting', 'outfit', 'art style', '
 let keys = 0
 
 const maxSeed = 2 ** 31 - 1
-const nearest = (w: number, h: number) => shapes.reduce((a, b) => (Math.abs(Math.log((b[2] * h) / (b[3] * w))) < Math.abs(Math.log((a[2] * h) / (a[3] * w))) ? b : a))[0]
+export const nearest = (w: number, h: number) => shapes.reduce((a, b) => (Math.abs(Math.log((b[2] * h) / (b[3] * w))) < Math.abs(Math.log((a[2] * h) / (a[3] * w))) ? b : a))[0]
 
 /** A picture to fill the form from. seed is 0 if drawing it again could not repeat it. */
 export type Reuse = { pic: Picture; seed: number }
@@ -35,17 +35,19 @@ function useDraft(draft: Draft) {
   const saved = useRef(text)
   const latest = useRef(text)
   latest.current = text
+  const save = () => {
+    if (saved.current === latest.current) return
+    const body = saved.current = latest.current
+    keepDraft(JSON.parse(body))
+    const small = body.length < 20_000 // browsers limit what may outlive the page
+    fetch('/api/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: small }).then((r) => r.ok || Promise.reject()).catch(() => { saved.current = '' })
+  }
   useEffect(() => {
-    const save = () => {
-      if (saved.current === latest.current) return
-      const body = saved.current = latest.current
-      const small = body.length < 20_000 // browsers limit what may outlive the page
-      fetch('/api/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: small }).then((r) => r.ok || Promise.reject()).catch(() => { saved.current = '' })
-    }
     const timer = setTimeout(save, 800)
     addEventListener('pagehide', save)
     return () => { clearTimeout(timer); removeEventListener('pagehide', save) }
   }, [text])
+  useEffect(() => save, []) // another app was opened
 }
 
 // koboldcpp reads LoRAs from tags in the prompt.

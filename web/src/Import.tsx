@@ -4,7 +4,7 @@ import { attempt, post, say } from './api'
 const LONGEST = 2048
 
 /** Reads any picture the browser can, turned the right way up, without the location and other details in the file. */
-async function toPNG(file: File): Promise<string> {
+export async function toPNG(file: File): Promise<string> {
   let bmp: ImageBitmap
   try {
     bmp = await createImageBitmap(file)

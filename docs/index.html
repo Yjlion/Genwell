@@ -2,8 +2,8 @@
 home: true
 ---
 <section class="hero">
-  <h1>Local AI images that get checked and fixed</h1>
-  <p>Genwell is a small desktop app for koboldcpp. It improves your prompt, generates the pictures, looks them over for mistakes and offers a fix. It can all happen on your own PC, or with OpenAI, Gemini, Grok or Qwen.</p>
+  <h1>Pictures, characters, chats and comics with local AI</h1>
+  <p>Genwell is a small desktop app for koboldcpp, with four apps that share what you make. Build a character once, then talk with them and put them in a comic. It can all happen on your own PC, or with OpenAI, Gemini, Grok or Qwen.</p>
   <p class="actions"><a class="button" href="https://github.com/yjlion/genwell/releases">Download for Windows or Linux</a> <a href="{{ '/getting-started.html' | relative_url }}">Getting started</a></p>
   <p class="soft">One file of about 9 MB. No install, account or Python.</p>
 </section>
@@ -15,7 +15,31 @@ home: true
 
 <section class="step">
   <div>
-    <h2>Say it your way</h2>
+    <h2>Build a character</h2>
+    <p>Describe someone in a sentence. Genwell fills in their story, voice and looks, and draws their portrait. <a href="{{ '/characters.html' | relative_url }}">Characters</a> can also come from SillyTavern cards, and go back out as one.</p>
+  </div>
+  <a href="{{ '/screenshots/characters.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/characters.png' | relative_url }}" width="2720" height="1720" alt="A character with four portraits to choose from"></a>
+</section>
+
+<section class="step">
+  <div>
+    <h2>Talk with them</h2>
+    <p><a href="{{ '/chat.html' | relative_url }}">Chat</a> with one character or a group. Ask for another answer, change what was said, or have the scene drawn. Long chats are summarised, so that nobody forgets.</p>
+  </div>
+  <a href="{{ '/screenshots/chat.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/chat.png' | relative_url }}" width="2720" height="1720" alt="A chat with a character, with a drawn scene in it"></a>
+</section>
+
+<section class="step">
+  <div>
+    <h2>Make a comic</h2>
+    <p>Start with an idea and get a script you can change. Genwell draws the panels and adds the speech bubbles, which you can drag into place. <a href="{{ '/comics.html' | relative_url }}">Comics</a> export to PDF, CBZ or PNG.</p>
+  </div>
+  <a href="{{ '/screenshots/comics.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/comics.png' | relative_url }}" width="2720" height="1720" alt="A comic page with four panels and speech bubbles"></a>
+</section>
+
+<section class="step">
+  <div>
+    <h2>Pictures, said your way</h2>
     <p>Type a rough idea. The text model rewrites it the way your image model likes it, with tags for Pony and sentences for Flux. Edit the result, or keep your own words.</p>
   </div>
   <a href="{{ '/screenshots/improve.png' | relative_url }}"><img loading="lazy" src="{{ '/screenshots/improve.png' | relative_url }}" width="2720" height="1720" alt="An idea and its improved prompt"></a>
@@ -50,7 +74,7 @@ home: true
   <ul>
     <li>Windows or Linux, 64-bit</li>
     <li><a href="https://github.com/LostRuins/koboldcpp">koboldcpp</a> with an image model</li>
-    <li>A text model, to improve prompts and plan sets</li>
+    <li>A text model, to improve prompts, build characters, chat and write comics</li>
     <li>Vision support in that text model, to check pictures</li>
   </ul>
   <p>This is an early version. It works with real image models, but not every supported model has been tried, so some settings may need tuning.</p>

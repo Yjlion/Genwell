@@ -85,7 +85,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
         {consent ? (
           <div className="consent">
             <h3>This uses other people's computers</h3>
-            <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, and any pictures you check, fix or change, including your own photos, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
+            <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, chats, characters and comic scripts, and any pictures you check, fix or change, including your own photos, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
             <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>Use AI Horde</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
           </div>
         ) : <div className="row"><button className="primary" disabled={busy || !url.trim()}>{busy ? 'Connecting…' : 'Connect'}</button></div>}
@@ -190,7 +190,7 @@ function Paid({ service, path, active, model, models, checks }: { service: Servi
       {consent ? (
         <div className="consent">
           <h3>This sends your work to {name} and costs money</h3>
-          <p>Your prompts, and any pictures you {path === 'think' ? 'check' : checks ? 'edit, fix or check' : 'edit or fix'}, including your own photos, are sent to {name}, whose terms and privacy policy apply. Every {path === 'cloud' ? checks ? 'picture, improved prompt and check' : 'picture' : 'improved prompt, plan and check'} is charged to your account there.</p>
+          <p>Your prompts{checks || path === 'think' ? ', chats, characters and comic scripts' : ' and character portraits'}, and any pictures you {path === 'think' ? 'check' : checks ? 'edit, fix or check' : 'edit or fix'}, including your own photos, are sent to {name}, whose terms and privacy policy apply. Every {path === 'cloud' ? checks ? 'picture, piece of writing, chat reply and check' : 'picture' : 'piece of writing, chat reply and check'} is charged to your account there.</p>
           {checks && <p>Automatic checks will be switched off, so pictures are only checked when you ask. You can switch them back on at the top of the window.</p>}
           <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>{busy ? 'Connecting…' : `Agree and use ${name}`}</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
         </div>

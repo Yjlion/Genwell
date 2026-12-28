@@ -1,54 +1,8 @@
-// Drives the real Genwell program against the stand-in koboldcpp.
-// Build both first: see .github/workflows/build.yml.
-import { test as base, expect, type Page } from '@playwright/test'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-
-const exe = process.platform === 'win32' ? '.exe' : ''
-const bin = resolve('..', 'dist', 'genwell-test' + exe)
-const fakeBin = resolve('..', 'dist', 'fakekobold' + exe)
-const shots = process.env.SHOTS
-
-type Rig = { page: Page; data: string; fake: string; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null }>; shot: (name: string) => Promise<void> }
-
-const freePort = () => new Promise<number>((ok) => {
-  const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)) })
-})
-const firstLine = (p: ChildProcess) => new Promise<string>((ok, no) => {
-  p.stdout!.once('data', (d) => ok(String(d).trim()))
-  p.once('exit', (c) => no(new Error('exited with ' + c)))
-})
-
-const test = base.extend<{ model: string; step: string; rig: Rig }>({
-  model: ['juggernautXL_v9', { option: true }],
-  step: ['8ms', { option: true }],
-  rig: async ({ page, model, step }, use) => {
-    const port = await freePort()
-    const fake = `http://127.0.0.1:${port}`
-    const kobold = spawn(fakeBin, ['-addr', `127.0.0.1:${port}`, '-model', model, '-step', step])
-    const data = mkdtempSync(join(tmpdir(), 'genwell-'))
-    writeFileSync(join(data, 'settings.json'), JSON.stringify({ url: fake, autoCheck: true }))
-    const app = spawn(bin, ['-no-window', '-data', data], { env: { ...process.env, GENWELL_TEST_CLOUD: fake + '/cloud' } })
-    const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(String(e)))
-    page.on('console', (m) => m.type() === 'error' && !/status of 422/.test(m.text()) && errors.push(m.text()))
-    await page.goto(await firstLine(app))
-    await expect(page.getByRole('button', { name: 'Connection' }).or(page.getByTitle('Connection'))).toContainText(model, { timeout: 15_000 })
-    await use({
-      page, data, fake,
-      options: async (o) => { await fetch(fake + '/_test/options', { method: 'POST', body: JSON.stringify(o) }) },
-      requests: async () => (await fetch(fake + '/_test/requests')).json(),
-      shot: async (name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) },
-    })
-    const seen = [...errors] // stopping the program below causes network errors
-    await Promise.all([app, kobold].map((p) => new Promise((ok) => { p.once('exit', ok); p.kill() })))
-    rmSync(data, { recursive: true, force: true })
-    expect(seen).toEqual([])
-  },
-})
+// Tests of Images. rig.ts starts the program.
+import type { Page } from '@playwright/test'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from './rig'
 
 const idea = (p: Page) => p.getByLabel('Your idea')
 

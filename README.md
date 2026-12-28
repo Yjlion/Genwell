@@ -1,12 +1,23 @@
 # Genwell
 
-A simple desktop app for generating images with local AI models. It can run entirely on your own machine, with no cloud or account needed. If you prefer, it can also use OpenAI, Gemini, Grok or Qwen with your own API key.
+A simple desktop app for making pictures, characters, chats and comics with local AI models. It can run entirely on your own machine, with no cloud or account needed. If you prefer, it can also use OpenAI, Gemini, Grok or Qwen with your own API key.
 
 ![A picture in Genwell with one issue found and a Fix button](docs/screenshots/problem.png)
 
 *The picture shown is a test pattern, not the output of an image model.*
 
-Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together:
+Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together. It is one program with four apps:
+
+- **Images** turns an idea into pictures, looks for mistakes and fixes them.
+- **Characters** builds someone from a sentence, with a story, a voice and a portrait. It reads and writes SillyTavern character cards.
+- **Chat** lets you talk with your characters, one at a time or in a group, and draws the scene when you ask.
+- **Comics** goes from an idea to a script, drawn panels and speech bubbles, and exports PDF, CBZ or PNG.
+
+A character you build once can be in your chats and your comics.
+
+![A comic page in Genwell, with a speech bubble being placed](docs/screenshots/comics.png)
+
+## Pictures that get checked and fixed
 
 - **Improve my prompt** rewrites your idea the way the loaded image model likes it. You can edit the result or keep your own words.
 - **Variations and sequences** turn one idea into a set of prompts, which you can edit before anything is generated.
@@ -23,6 +34,9 @@ This is an early version. It works with real image models, but not every support
 ## Documentation
 
 - [Getting started](docs/getting-started.md): download, set up koboldcpp, connect
-- [Using Genwell](docs/using-genwell.md): prompts, sets, checking and fixing
+- [Images](docs/using-genwell.md): prompts, sets, checking and fixing
+- [Characters](docs/characters.md): build, draw, import and export them
+- [Chat](docs/chat.md): groups, scenes and memory
+- [Comics](docs/comics.md): script, pages, lettering and export
 - [Models and settings](docs/models.md): what is supported, and trying a new model
 - [Building](docs/building.md): build it yourself, run the tests

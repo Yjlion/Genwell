@@ -7,9 +7,9 @@ Get one file from [Releases](https://github.com/yjlion/genwell/releases):
 - **Windows:** `genwell.exe`. Windows may warn that it is unknown, because it is not signed: choose *More info*, then *Run anyway*.
 - **Linux:** `genwell-linux-x64`. Make it executable first: `chmod +x genwell-linux-x64`.
 
-There is nothing to install. It runs from any folder or a USB disk, and keeps pictures and settings in `genwell-data` beside it. If that folder is read-only, it uses your user folder instead.
+There is nothing to install. It runs from any folder or a USB disk, and keeps pictures, characters, chats, comics and settings in `genwell-data` beside it. If that folder is read-only, it uses your user folder instead.
 
-The window uses Edge, Chrome, Chromium or Brave, whichever you have. Without one, Genwell opens in a tab of your default browser. To always use a tab, click the model name at the top left and change **Open Genwell in**.
+The window uses Edge, Chrome, Chromium or Brave, whichever you have. Without one, Genwell opens in a tab of your default browser. To always use a tab, click the model name at the top right and change **Open Genwell in**.
 
 Its address is `http://127.0.0.1:28417`, or the next free port if another program uses that one. A bookmark works while Genwell is running, in any browser that Genwell has opened before.
 
@@ -24,11 +24,11 @@ This is different from the "unknown" warning above. New, unsigned programs are s
 ## Set up koboldcpp
 
 1. Choose an image model under **Image Gen**.
-2. To improve prompts and plan sets, choose a text model too.
+2. To improve prompts, build characters, chat and write comics, choose a text model too.
 3. To check pictures, use a text model that supports vision, with its matching **mmproj** file.
 4. Launch koboldcpp, then Genwell. It connects to `http://127.0.0.1:5001` by itself.
 
-Only the image model is required. To see what Genwell found, and what is missing, click the model name at the top left.
+Only the image model is required. To see what Genwell found, and what is missing, click the model name at the top right.
 
 ## LoRAs, upscaler and changing models
 
@@ -40,39 +40,53 @@ These are optional, and are set in koboldcpp before it starts:
 | Upscale without changing details | an ESRGAN upscaling model | `--sdupscaler <file>` |
 | Change models from Genwell | admin mode, and a folder of saved settings files (`.kcpps`) | `--admin --admindir <folder>` |
 
-To change models, click the model name at the top left and choose under **Change models**. If koboldcpp has an admin password (`--adminpassword`), Genwell asks for it. Save a settings file for each combination of image and text model you use. Anyone who can reach a koboldcpp in admin mode without a password can change its models too.
+To change models, click the model name at the top right and choose under **Change models**. If koboldcpp has an admin password (`--adminpassword`), Genwell asks for it. Save a settings file for each combination of image and text model you use. Anyone who can reach a koboldcpp in admin mode without a password can change its models too.
 
-Next: [make your first picture](using-genwell.md).
+## The four apps
+
+Genwell opens with a choice of apps, and next time with the one you used last. The name **Genwell** at the top leads back here.
+
+![The home screen with the four apps](screenshots/home.png)
+
+Next: [make a picture](using-genwell.md), [build a character](characters.md), [chat](chat.md) or [make a comic](comics.md).
 
 ## Use another address
 
-Click the model name at the top left and enter the address. Other PCs on your network and `https://` tunnels work, with or without a password.
+Click the model name at the top right and enter the address. Other PCs on your network and `https://` tunnels work, with or without a password.
 
 If you tick **Remember the password**, it and any admin password are stored unencrypted in Genwell's folder.
 
 ## AI Horde
 
-`https://lite.koboldai.net/` also works, but it has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts and pictures sent there are **not private**, so Genwell asks first.
+`https://lite.koboldai.net/` also works, but it has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts, chats and pictures sent there are **not private**, so Genwell asks first.
 
 ## Paid services
 
-Instead of a model on your own PC, Genwell can use **OpenAI**, **Gemini**, **Grok** or **Qwen**. Click the model name at the top left and choose:
+Instead of a model on your own PC, Genwell can use **OpenAI**, **Gemini**, **Grok** or **Qwen**. Click the model name at the top right and choose:
 
 - **Draw with:** what makes and edits the pictures.
-- **Improve and check with:** what writes prompts, plans sets and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
+- **Improve and check with:** what writes prompts, characters, chat replies and comic scripts, and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
 
 You need an **API key** from your account with the service. Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
 
-**Cost.** The service charges your account for every picture, improved prompt, plan and check. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
+**Cost.** The service charges your account for every picture, chat reply, check and piece of writing. A long chat costs more for each reply, because the conversation is sent again every time. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
 
 - **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
 - A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
 
-**Privacy.** Your prompts, and the pictures you edit, fix or check, are sent to the service. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
+**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
 
 **Your key** is sent only to that service. If you tick **Remember the key**, it is stored unencrypted in Genwell's folder. Otherwise Genwell asks for it again after a restart.
 
 **Limits.** Services ignore LoRAs and negative prompts, and Genwell cannot upscale with them. Only Qwen uses the seed. Gemini and Grok have a few fixed shapes and sizes.
+
+## Close the window
+
+On Windows, Genwell keeps running in the system tray when you close its window, and finishes pictures that are waiting. Click its icon to open it again. Right-click the icon for the pictures folder or to **Quit**. Windows may hide the icon behind the **^** arrow on the taskbar.
+
+To quit whenever the window closes, open **Connection** (the model name in the top bar) and switch off **Keep running in the tray when the window is closed**.
+
+On Linux, closing the window always quits.
 
 ## Options
 

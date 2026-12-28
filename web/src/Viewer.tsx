@@ -6,7 +6,7 @@ import type { Box, Picture, Proposal, State } from './types'
 
 type Tool = 'look' | 'compare' | 'paint'
 
-export function Viewer({ s, all, shown, id, onOpen, onReuse }: { s: State; all: Stack[]; shown: Stack[]; id: string; onOpen: (id: string | null) => void; onReuse: (p: Picture) => void }) {
+export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; all: Stack[]; shown: Stack[]; id: string; onOpen: (id: string | null) => void; onReuse?: (p: Picture) => void; use?: { label: string; chosen?: string; onUse: (p: Picture) => void } }) {
   const at = all.findIndex((x) => x.versions.some((v) => v.id === id))
   const st = all[at]
   const pic = st?.versions.find((v) => v.id === id)
@@ -88,11 +88,12 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse }: { s: State; all: 
 
           {tool !== 'paint' && <EditWords key={pic.id} s={s} pic={pic} />}
 
+          {use && <button className="primary" disabled={use.chosen === pic.id} onClick={() => use.onUse(pic)}>{use.chosen === pic.id ? 'In use' : use.label}</button>}
           <div className="row wrap">
             <button aria-pressed={!!pic.favourite} onClick={() => attempt(() => post('favourite', { ids: [pic.id], on: !pic.favourite }))}><span aria-hidden="true">{pic.favourite ? '★' : '☆'}</span> Favourite</button>
             {pic.prompt && <>
               <button disabled={!online} onClick={() => attempt(async () => { await post(`images/${pic.id}/more`, { count: 4 }); say('Four more are on their way') })}>More like this</button>
-              <button title="Put its idea, prompt, shape and seed back in the form" onClick={() => onReuse(pic)}>Use again</button>
+              {onReuse && <button title="Put its idea, prompt, shape and seed back in the form" onClick={() => onReuse(pic)}>Use again</button>}
             </>}
             {online && s.conn.caps.kind === 'kobold' && (s.conn.caps.upscaler
               ? [2, 4].map((n) => <button key={n} disabled={!!job || longest * n > 4096} title={longest * n > 4096 ? 'The result would be larger than 4096 pixels' : ''} onClick={() => upscale(n)}>Upscale {n}×</button>)

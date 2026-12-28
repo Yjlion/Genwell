@@ -2,7 +2,7 @@ export type Settings = { width: number; height: number; steps: number; cfg: numb
 export type Override = { steps?: number; cfg?: number; guidance?: number; sampler?: string; scheduler?: string; side?: number }
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean; oneStep: boolean; maxSide: number }
 export type Caps = {
-  kind: string; version: string; image: boolean; text: boolean; vision: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
+  kind: string; version: string; image: boolean; text: boolean; vision: boolean; context: number; admin: number; upscaler: boolean; imageModel: string; textModel: string
   models?: string[]; textModels?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {
@@ -25,18 +25,32 @@ export type Proposal = {
 }
 export type Check = { status: 'done' | 'failed'; error?: string; summary?: string; issues: Issue[]; proposal?: Proposal }
 export type Picture = {
-  id: string; file: string; created: string; batch: string; index: number; mode: string; title: string; request: string
+  id: string; file: string; created: string; app?: string; owner?: string; batch: string; index: number; mode: string; title: string; request: string
   prompt: string; negative: string; seed: number; settings: Settings; model: string; parent?: string; fixKind?: string; fixNote?: string; check?: Check; favourite?: boolean
 }
 export type Job = {
-  id: string; kind: 'image' | 'check' | 'fix'; batch: string; index: number; title: string; prompt: string
+  id: string; kind: 'image' | 'check' | 'fix'; app?: string; owner?: string; batch: string; index: number; title: string; prompt: string
   status: 'queued' | 'running' | 'failed'; error?: string; imageId?: string; width: number; height: number
   progress?: { fraction: number; step: number; steps: number; eta: number; note?: string; preview?: string }
 }
-export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[] }
+export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[]; app: string; me: { name: string; about: string } }
 export type State = {
   version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]; draft: unknown; tray: boolean
+  characters: Character[]; chats: ChatInfo[]; comics: ComicInfo[]; replies: Reply[]
 }
+export type Character = {
+  id: string; created: string; updated: string; idea?: string; name: string; about: string; personality: string; scenario: string; greeting: string
+  greetings?: string[]; examples: string; look: string; style?: string; avatar?: string
+}
+export type ChatInfo = {
+  id: string; title: string; members: string[]; names: Record<string, string>; scenario: string; takeTurns: boolean; style: string
+  memory: string; ownMemory: boolean; upto: string; created: string; updated: string
+}
+export type Message = { id: string; who: string; texts: string[]; at: number; picture?: boolean; created: string }
+export type Chat = ChatInfo & { messages: Message[] }
+/** A message that is being written. */
+export type Reply = { chat: string; who: string; message?: string; text: string }
+export type ComicInfo = { id: string; title: string; pages: number; cover?: string; rev: number; created: string; updated: string }
 export type Item = { title: string; prompt: string }
 export type Shape = 'square' | 'portrait' | 'landscape' | 'wide'
 export type Mode = 'single' | 'variations' | 'sequence'

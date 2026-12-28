@@ -47,8 +47,8 @@ export function Progress({ job }: { job: Job }) {
 const PAGE = 30
 
 /** What the gallery shows. picked holds stack keys while selecting, and is null otherwise. */
-export type Filter = { text: string; favourites: boolean; picked: Set<string> | null }
-export const noFilter: Filter = { text: '', favourites: false, picked: null }
+export type Filter = { text: string; favourites: boolean; everything: boolean; picked: Set<string> | null }
+export const noFilter: Filter = { text: '', favourites: false, everything: false, picked: null }
 
 export function matches(st: Stack, f: Filter) {
   if (f.favourites && !st.versions.some((v) => v.favourite)) return false
@@ -60,7 +60,7 @@ export function matches(st: Stack, f: Filter) {
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-export function Finder({ shown, filter, onFilter }: { shown: Stack[]; filter: Filter; onFilter: (f: Filter) => void }) {
+export function Finder({ shown, filter, onFilter, others }: { shown: Stack[]; filter: Filter; onFilter: (f: Filter) => void; others: boolean }) {
   const { picked } = filter
   const able = shown.filter((st) => st.versions.length)
   const chosen = able.filter((st) => picked?.has(st.key)) // only what can be seen
@@ -78,6 +78,7 @@ export function Finder({ shown, filter, onFilter }: { shown: Stack[]; filter: Fi
     <div className="finder">
       <input type="search" aria-label="Search pictures" placeholder="Search pictures" value={filter.text} onChange={(e) => onFilter({ ...filter, text: e.target.value })} />
       <button aria-pressed={filter.favourites} onClick={() => onFilter({ ...filter, favourites: !filter.favourites })}>Favourites</button>
+      {others && <button aria-pressed={filter.everything} title="Also show avatars, comic panels and pictures from chats" onClick={() => onFilter({ ...filter, everything: !filter.everything })}>From all apps</button>}
       <span className="grow" />
       {picked ? <>
         <span className="hint" role="status">{chosen.length} selected</span>
