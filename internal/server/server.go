@@ -132,6 +132,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+	// Go asks Windows for the type, and some PCs give one that browsers refuse.
+	if strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".mjs") {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	}
 	http.FileServerFS(s.UI).ServeHTTP(w, r)
 }
 

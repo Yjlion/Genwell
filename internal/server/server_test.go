@@ -2,6 +2,7 @@ package server
 
 import (
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -112,5 +113,40 @@ func TestFilesAreNeverShown(t *testing.T) {
 	download(w, []byte("<script>"), `Ünsafe "page".html`, "application/octet-stream")
 	if how := w.Header().Get("Content-Disposition"); !strings.HasPrefix(how, "attachment; filename") || w.Header().Get("Content-Type") != "application/octet-stream" {
 		t.Error(w.Header())
+	}
+}
+
+// Windows can call scripts plain text, and a browser then refuses to run them.
+func TestScriptsAreScripts(t *testing.T) {
+	for _, ext := range []string{".js", ".mjs"} {
+		was := mime.TypeByExtension(ext)
+		if err := mime.AddExtensionType(ext, "text/plain"); err != nil {
+			t.Fatal(err)
+		}
+		if was != "" {
+			t.Cleanup(func() { _ = mime.AddExtensionType(ext, was) })
+		}
+	}
+	a, err := app.New(t.TempDir(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{App: a, Token: NewToken(), UI: fstest.MapFS{"index.html": {Data: []byte("hello")}, "a.js": {Data: []byte("1")}, "b.mjs": {Data: []byte("1")}}}
+	url, h, err := s.Listen(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	for _, x := range [][2]string{{url, "text/html"}, {"http://" + s.Addr() + "/a.js", "text/javascript"}, {"http://" + s.Addr() + "/b.mjs", "text/javascript"}} {
+		res, err := c.Get(x[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Get("Content-Type"); res.StatusCode != 200 || !strings.HasPrefix(got, x[1]) {
+			t.Error(res.Request.URL.Path, res.StatusCode, got)
+		}
 	}
 }
