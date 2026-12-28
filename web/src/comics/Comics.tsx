@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { attempt, get, post, say } from '../api'
 import { nearest } from '../Composer'
 import { Dialog } from '../Connect'
+import { chargesFor } from '../costs'
 import { stacks, type Stack } from '../Gallery'
 import { go } from '../nav'
 import { Checks, Chips, Empty, Face, Notes, useAutosave } from '../Shared'
@@ -89,7 +90,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
   const online = conn.status === 'online'
   const canThink = online && conn.caps.text
   const canDraw = online && conn.caps.image
-  const paid = s.prefs.services.find((x) => x.id === conn.service)?.name
+  const paid = s.prefs.services.find((x) => x.id === conn.service)
   const index = Math.min(at, Math.max(0, doc.pages.length - 1))
   const page: Page | undefined = doc.pages[index]
   const visible = (p: Page) => p.panels.slice(0, layoutOf(p.layout).rects.length)
@@ -170,7 +171,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
     .filter(({ panel: p }) => { const st = stackOf(p); return drawable(p) && !st?.versions.length && !st?.making })
   const everything = undrawn(doc.pages)
   const onPage = page ? undrawn([page]) : []
-  const drawAll = (list: typeof everything) => (!paid || confirm(`Draw ${list.length} pictures? ${paid} charges for each.`)) && draw(list)
+  const drawAll = (list: typeof everything) => (!paid || confirm(`Draw ${list.length} pictures? ${chargesFor(paid, 'picture')}.`)) && draw(list)
 
   const movePage = (d: number) => {
     const to = index + d

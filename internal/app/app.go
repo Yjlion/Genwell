@@ -96,6 +96,7 @@ type App struct {
 	caps          backend.Caps      // what b itself can do
 	conn          Conn
 	jobs          []*job
+	done          []doneView // the latest jobs that are over, oldest first
 	seq           int64
 	wake          chan struct{}
 	gate          gate
@@ -547,7 +548,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	}
 	ch <- event("state", map[string]any{
 		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
-		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
+		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "done": append([]doneView{}, a.done...), "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
 		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(),
 	})
 	a.subs[ch] = true

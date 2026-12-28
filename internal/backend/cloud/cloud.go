@@ -1,5 +1,5 @@
-// Package cloud talks to paid services that make pictures and answer questions:
-// OpenAI, Gemini, Grok and Qwen.
+// Package cloud talks to services that make pictures and answer questions:
+// OpenAI, Google AI Studio, Grok, Qwen, OpenRouter and Plugsky.
 package cloud
 
 import (
@@ -34,12 +34,16 @@ type Region struct {
 type Service struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
+	Known   string   `json:"known,omitempty"`   // what people may look for instead of the name
 	Regions []Region `json:"regions,omitempty"` // the first is the usual one
+	Plan    bool     `json:"plan,omitempty"`    // requests count towards a plan, instead of being charged one by one
+	Passes  bool     `json:"passes,omitempty"`  // it passes requests on to other companies
 
 	base       string
 	imageModel string
 	chatModel  string
 	// Which names in the service's list are for pictures and for questions.
+	// Those without them have lists that say so (see catalog.go).
 	isImage, isChat, isOther *regexp.Regexp
 }
 
@@ -48,7 +52,7 @@ var services = []Service{
 		imageModel: "gpt-image-2.6-flare", chatModel: "gpt-6.1-terra",
 		isImage: regexp.MustCompile(`^gpt-image-`), isChat: regexp.MustCompile(`^gpt-([5-9]|\d\d)`),
 		isOther: regexp.MustCompile(`image|audio|realtime|transcribe|tts|search|codex|chat-latest|-\d{4}-\d\d-\d\d$`)},
-	{ID: "gemini", Name: "Gemini", base: "https://generativelanguage.googleapis.com",
+	{ID: "gemini", Name: "Google AI Studio", Known: "Gemini", base: "https://generativelanguage.googleapis.com",
 		imageModel: "gemini-nano-banana-3", chatModel: "gemini-3.8-flash",
 		isImage: regexp.MustCompile(`^gemini-.*(image|banana)`), isChat: regexp.MustCompile(`^gemini-`),
 		isOther: regexp.MustCompile(`image|banana|audio|live|tts|embedding|robotics|computer|research|omni`)},
@@ -63,6 +67,10 @@ var services = []Service{
 			{"cn", "China", "https://dashscope.aliyuncs.com"}},
 		isImage: regexp.MustCompile(`^qwen-image`), isChat: regexp.MustCompile(`^qwen`),
 		isOther: regexp.MustCompile(`image|audio|asr|tts|omni|embedding|rerank|coder|-mt|ocr|realtime|translate|math|-\d{4}-\d\d-\d\d$`)},
+	{ID: "openrouter", Name: "OpenRouter", base: "https://openrouter.ai/api", Passes: true,
+		imageModel: "google/gemini-nano-banana-3", chatModel: "google/gemini-3.8-flash"},
+	{ID: "plugsky", Name: "Plugsky", base: "https://api.plugsky.com", Plan: true,
+		imageModel: "plugsky-flux", chatModel: "plugsky-lite"},
 }
 
 // All lists the services in the order they are shown.
@@ -95,6 +103,7 @@ type Client struct {
 	key    string
 	image  atomic.Pointer[string]
 	chat   atomic.Pointer[string]
+	list   atomic.Pointer[catalog] // only for services that describe their models
 	chosen Config
 	http   *http.Client
 	plain  *http.Client // for downloads, which never get the key
@@ -146,11 +155,20 @@ func (e keyError) Is(target error) bool { return target == backend.ErrPassword }
 
 func final(format string, a ...any) error { return backend.FinalError(fmt.Sprintf(format, a...)) }
 
+// upload is a request that is not JSON.
+type upload struct {
+	kind string
+	body []byte
+}
+
 // do sends one request. Anything that may have reached the service is never
 // sent again, because each request can cost money.
 func (c *Client) do(ctx context.Context, method, url string, in, out any, wait func()) error {
 	var body []byte
-	if in != nil {
+	kind := "application/json"
+	if u, ok := in.(upload); ok {
+		kind, body = u.kind, u.body
+	} else if in != nil {
 		var err error
 		if body, err = json.Marshal(in); err != nil {
 			return err
@@ -165,7 +183,7 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		if err != nil {
 			return final("the address of %s is not valid", name)
 		}
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", kind)
 		if strings.HasPrefix(url, c.Base+"/v1beta/interactions") {
 			req.Header.Set("x-goog-api-key", c.key)
 			req.Header.Set("Api-Revision", "2026-05-20")
@@ -210,7 +228,11 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		}
 		pause := c.Pause << try
 		if s, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && s >= 0 {
-			pause = min(time.Duration(s)*time.Second, time.Minute)
+			pause = time.Duration(s) * time.Second
+			if pause > patience && c.Service.Plan {
+				return final("%s says your plan has reached its limit for now. Try again later", name)
+			}
+			pause = min(pause, patience)
 		}
 		select {
 		case <-ctx.Done():
@@ -236,6 +258,10 @@ func (c *Client) problem(status int, data []byte) error {
 	switch {
 	case status == 401 || badKey.MatchString(all):
 		return keyError{name}
+	case c.Service.Plan && noCredit.MatchString(all):
+		return final("%s says your plan has no credit left for now", name)
+	case c.Service.Plan && (status == 402 || status == 403) && !refused.MatchString(all):
+		return final("%s says your plan does not cover this. Pictures, and most of its models, need a paid plan", name)
 	case status == 402 || noCredit.MatchString(all):
 		return final("%s says your account has no credit left. API use is paid for separately from a subscription", name)
 	case status == 429:
@@ -304,15 +330,26 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	caps, err := c.look(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = backend.ErrOffline
+	}
+	return caps, err
+}
+
+func (c *Client) look(ctx context.Context) (backend.Caps, error) {
+	switch c.Service.ID {
+	case "openrouter":
+		return c.openRouter(ctx)
+	case "plugsky":
+		return c.plugsky(ctx)
+	}
 	var list struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
 	if err := c.do(ctx, "GET", c.chatBase()+"/models", nil, &list, nil); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = backend.ErrOffline
-		}
 		return backend.Caps{}, err
 	}
 	// They could take in far more, but every word sent is charged each time.
@@ -327,17 +364,23 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			caps.TextModels = append(caps.TextModels, id)
 		}
 	}
+	c.choose(&caps)
+	return caps, nil
+}
+
+// choose decides on the models to use, out of those in caps.
+func (c *Client) choose(caps *backend.Caps) {
+	s := c.Service
 	var im, ch string
 	im, caps.Models = pick(caps.Models, c.chosen.ImageModel, s.imageModel)
 	ch, caps.TextModels = pick(caps.TextModels, c.chosen.ChatModel, s.chatModel)
 	c.image.Store(&im)
 	c.chat.Store(&ch)
 	caps.ImageModel, caps.TextModel = im, ch
-	return caps, nil
 }
 
-// pick decides on a model. A usual one that has been retired makes way for one
-// that exists; some services do not list every model, so an empty list says
+// pick decides on a model. A usual one that has been retired makes way for the
+// one with the most similar name; some services do not list every model, so an empty list says
 // nothing.
 func pick(list []string, chosen, usual string) (string, []string) {
 	slices.Sort(list)
@@ -347,9 +390,23 @@ func pick(list []string, chosen, usual string) (string, []string) {
 		return want, list
 	}
 	if chosen == "" && len(list) > 0 {
-		return list[len(list)-1], list // names end in version numbers
+		best := list[0]
+		for _, m := range list { // the last of equals, because names end in version numbers
+			if alike(m, usual) >= alike(best, usual) {
+				best = m
+			}
+		}
+		return best, list
 	}
 	return want, append([]string{want}, list...)
+}
+
+// alike is how many letters two names begin with in common.
+func alike(a, b string) (n int) {
+	for n < min(len(a), len(b)) && a[n] == b[n] {
+		n++
+	}
+	return
 }
 
 // roomToThink is added because models think before they answer, and that counts
@@ -391,11 +448,29 @@ func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
 	r.Stop = nil // not every model accepts it
 	body := kobold.ChatBody(r)
 	body["model"] = c.ChatModel()
-	if c.Service.ID == "gemini" {
+	switch c.Service.ID {
+	case "gemini":
 		body["reasoning_effort"] = "low"
 		delete(body, "temperature") // it is meant to be left alone
-	} else {
+	case "qwen":
 		body["enable_thinking"] = false
+	default:
+		w := c.writer()
+		if w.low {
+			body["reasoning"] = map[string]any{"effort": "low"}
+		}
+		if !w.temperature {
+			delete(body, "temperature")
+		}
+		if w.most > 0 {
+			body["max_tokens"] = min(r.MaxTokens, w.most)
+		}
+		if len(r.Schema) > 0 && !w.schema { // the instructions contain it too
+			delete(body, "response_format")
+			if w.json {
+				body["response_format"] = map[string]any{"type": "json_object"}
+			}
+		}
 	}
 	return body
 }

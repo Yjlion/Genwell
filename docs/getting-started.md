@@ -58,27 +58,32 @@ If you tick **Remember the password**, it and any admin password are stored unen
 
 ## AI Horde
 
-`https://lite.koboldai.net/` also works, but it has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts, chats and pictures sent there are **not private**, so Genwell asks first.
+To draw without a graphics card of your own, click the model name at the top right and choose **lite.koboldai.net (AI Horde)** under **Draw with**. An AI Horde key is optional, and shortens the wait.
+
+lite.koboldai.net has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts, chats and pictures sent there are **not private**, so Genwell asks first.
 
 ## Paid services
 
-Instead of a model on your own PC, Genwell can use **OpenAI**, **Gemini**, **Grok** or **Qwen**. Click the model name at the top right and choose:
+Instead of a model on your own PC, Genwell can use **OpenAI**, **Google AI Studio (Gemini)**, **Grok**, **Qwen**, **OpenRouter** or **Plugsky**. Click the model name at the top right and choose:
 
 - **Draw with:** what makes and edits the pictures.
 - **Improve and check with:** what writes prompts, characters, chat replies and comic scripts, and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
 
-You need an **API key** from your account with the service. Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
+You need an **API key** from your account with the service. For Gemini, make one in [Google AI Studio](https://aistudio.google.com/). Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
 
-**Cost.** The service charges your account for every picture, chat reply, check and piece of writing. A long chat costs more for each reply, because the conversation is sent again every time. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
+- **OpenRouter** gives access to models of many companies with one key. Genwell lists the image models that can both draw and edit, and the text models that can look at pictures.
+- **Plugsky** is a subscription with a free plan. The free plan has a daily limit, and can write and check but not draw. When Plugsky edits or draws characters, it sees only one picture, so it knows what only one of them looks like.
+
+**Cost.** The service charges your account for every picture, chat reply, check and piece of writing. With Plugsky they count towards your plan instead. A long chat costs more for each reply, because the conversation is sent again every time. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
 
 - **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
 - A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
 
-**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
+**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. OpenRouter passes them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
 
 **Your key** is sent only to that service. If you tick **Remember the key**, it is stored unencrypted in Genwell's folder. Otherwise Genwell asks for it again after a restart.
 
-**Limits.** Services ignore LoRAs and negative prompts, and Genwell cannot upscale with them. Only Qwen uses the seed. Gemini and Grok have a few fixed shapes and sizes.
+**Limits.** Services ignore LoRAs and negative prompts, and Genwell cannot upscale with them. Only Qwen and some models on OpenRouter use the seed. Gemini, Grok, OpenRouter and Plugsky have a few fixed shapes and sizes.
 
 ## Close the window
 

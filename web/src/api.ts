@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Chat, Message, Picture, State } from './types'
+import type { Chat, Done, Message, Picture, State } from './types'
 
 let state: State | null = null
 let live = false
@@ -8,6 +8,9 @@ const changed = () => listeners.forEach((f) => f())
 
 const put = <T extends { id: string }>(list: T[], item: T, front = false) =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : front ? [item, ...list] : [...list, item]
+
+/** A job that is tried again is no longer over. */
+const without = (done: Done[], jobs: { id: string }[]) => (done.some((d) => jobs.some((j) => j.id === d.id)) ? done.filter((d) => !jobs.some((j) => j.id === d.id)) : done)
 
 // The conversation on screen. Only titles of the others are kept here.
 let chat: Chat | null = null
@@ -47,8 +50,9 @@ function connect() {
     else if (state) {
       if (type === 'conn') state = { ...state, conn: data }
       if (type === 'prefs') state = { ...state, prefs: data }
-      if (type === 'job') state = { ...state, jobs: put(state.jobs, data) }
+      if (type === 'job') state = { ...state, jobs: put(state.jobs, data), done: data.status === 'failed' ? state.done : without(state.done, [data]) }
       if (type === 'job-gone') state = { ...state, jobs: state.jobs.filter((j) => j.id !== data) }
+      if (type === 'jobs-done') state = { ...state, done: [...without(state.done, data), ...data].slice(-200) }
       if (type === 'image') state = { ...state, images: put(state.images, data, true) }
       if (type === 'images') {
         const changed = new Map((data as Picture[]).map((i) => [i.id, i]))

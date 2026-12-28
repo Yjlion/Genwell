@@ -7,6 +7,7 @@ import { Comics } from './comics/Comics'
 import { Connect, modelName } from './Connect'
 import { Home } from './Home'
 import { Images } from './Images'
+import { Jobs } from './Jobs'
 import { apps, go, useRoute } from './nav'
 
 export function App() {
@@ -16,6 +17,7 @@ export function App() {
   const [route, id] = useRoute()
   const [connecting, setConnecting] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const [jobs, setJobs] = useState(false)
   const last = s?.prefs.app
   const app = route || last || 'home'
 
@@ -27,7 +29,7 @@ export function App() {
   if (!s) return <main className="blank">{live ? '' : 'Starting…'}</main>
   const { conn } = s
   const online = conn.status === 'online'
-  const waiting = s.jobs.filter((j) => j.status !== 'failed')
+  const waiting = s.jobs.filter((j) => j.status !== 'failed').length
   const connect = () => setConnecting(true)
 
   return (
@@ -40,8 +42,8 @@ export function App() {
           {apps.map((a) => <a key={a.id} href={'#' + a.id} aria-current={app === a.id ? 'page' : undefined}>{a.name}</a>)}
         </nav>
         <span className="grow" />
-        {waiting.length > 0 && (
-          <button className="quiet" onClick={() => attempt(() => post('cancel'))}>Stop everything ({waiting.length})</button>
+        {(waiting > 0 || s.done.length > 0) && (
+          <button className="quiet" title="What is waiting and what is finished" onClick={() => setJobs(true)}>{waiting ? `Jobs (${waiting})` : 'Jobs'}</button>
         )}
         {online && conn.caps.image && (
           <button className="quiet" onClick={() => setAdvanced(true)}>{conn.profile.name} settings</button>
@@ -54,12 +56,13 @@ export function App() {
       {!live && <p className="note bad stopped">Genwell has stopped. Start the program again to continue.</p>}
       {s.dataNote && app === 'home' && <p className="note stopped">{s.dataNote}</p>}
 
-      {app === 'images' ? <Images s={s} onConnect={connect} />
+      {app === 'images' ? <Images s={s} id={id} onConnect={connect} />
         : app === 'characters' ? <Characters s={s} id={id} onConnect={connect} />
         : app === 'chat' ? <ChatRoom s={s} id={id} onConnect={connect} />
         : app === 'comics' ? <Comics s={s} id={id} onConnect={connect} />
         : <Home s={s} onConnect={connect} />}
 
+      {jobs && <Jobs s={s} onClose={() => setJobs(false)} />}
       {advanced && <Advanced s={s} onClose={() => setAdvanced(false)} />}
       {connecting && <Connect s={s} onClose={() => setConnecting(false)} />}
       {toast && <Toast key={toast.text} {...toast} />}

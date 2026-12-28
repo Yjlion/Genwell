@@ -45,6 +45,17 @@ Press **Add a picture** at the top, or drop or paste one into the window. Genwel
 
 If AI Horde or a [paid service](getting-started.md#paid-services) does the work, the picture is sent there.
 
+## See and stop jobs
+
+**Jobs** at the top of the window shows how much is waiting. Click it for the list, which covers pictures, fixes and checks from all four apps:
+
+- **Pending:** what is being made now and what comes after it. Stop one, or press **Stop all**.
+- **Completed:** what finished, failed or was stopped since Genwell started, up to the last 200. Open a picture, or try a failed one again.
+
+Chat replies and improved prompts are not in the list. They have a button of their own.
+
+![The list of jobs, with pending ones above completed ones](screenshots/jobs.png)
+
 ## Find and repeat pictures
 
 Pictures made in the other apps stay there. To see them here too, switch on **From all apps**.
