@@ -187,7 +187,10 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		if c.do(ctx, "GET", "/v1/models", nil, &ms) == nil && len(ms.Data) > 0 {
+		// Without its name, a model would seem to have changed.
+		if err := c.do(ctx, "GET", "/v1/models", nil, &ms); errors.Is(err, backend.ErrOffline) {
+			return backend.Caps{}, err
+		} else if err == nil && len(ms.Data) > 0 {
 			caps.TextModel = strings.TrimPrefix(ms.Data[0].ID, "koboldcpp/")
 			if strings.HasSuffix(caps.TextModel, "inactive") {
 				caps.Text, caps.TextModel = false, ""
@@ -209,7 +212,9 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			Name     string `json:"model_name"`
 			Filename string `json:"filename"`
 		}
-		if c.do(ctx, "GET", "/sdapi/v1/sd-models", nil, &sd) == nil && len(sd) > 0 {
+		if err := c.do(ctx, "GET", "/sdapi/v1/sd-models", nil, &sd); errors.Is(err, backend.ErrOffline) {
+			return backend.Caps{}, err
+		} else if err == nil && len(sd) > 0 {
 			caps.ImageModel, caps.ModelPath = sd[0].Name, sd[0].Filename
 		}
 		_ = c.do(ctx, "GET", "/sdapi/v1/samplers", nil, &caps.Samplers)
