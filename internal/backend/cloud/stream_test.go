@@ -36,3 +36,17 @@ func TestStream(t *testing.T) {
 		}
 	})
 }
+
+func TestPicturesOfEarlierTurns(t *testing.T) {
+	each(t, func(t *testing.T, id string) {
+		c, fake := client(t, id, fakekobold.CloudKey)
+		talk := backend.ChatRequest{System: "s", Turns: []backend.Turn{{Text: "Look", Images: [][]byte{picture()}}, {Model: true, Text: "Nice"}}, User: "And these?", Images: [][]byte{picture(), picture()}, MaxTokens: 100}
+		if _, err := c.Stream(bg, talk, func(string) {}); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(fake.Requests("")[0].Body)
+		if n := strings.Count(string(b), "data:image/png;base64,"); n != 3 {
+			t.Errorf("%d pictures", n)
+		}
+	})
+}

@@ -365,7 +365,7 @@ func Describe(ctx context.Context, c Chatter, p models.Profile, image []byte) (s
 		System: "You describe pictures as prompts for the image generation model " + p.Name + ". " + styleRules(p, "") +
 			` Describe only what you can see, including the medium, such as photo, drawing or painting. Put the prompt in "description".`,
 		User:      "Describe the attached picture.",
-		Image:     image,
+		Images:    [][]byte{image},
 		Schema:    schema(`{"type":"object","properties":{"description":{"type":"string"}},"required":["description"]}`),
 		MaxTokens: 700, Temperature: 0.2,
 	}, &out, func() error {
@@ -412,7 +412,7 @@ For each mistake:
 "redraw": what that area should show once it is right, such as "a relaxed left hand with five fingers".
 "summary": one short sentence about the picture overall.`,
 		User:   user + "Inspect the attached picture.",
-		Image:  image,
+		Images: [][]byte{image},
 		Schema: schema(reviewSchema), MaxTokens: 1200, Temperature: 0.1,
 	}, &out, func() error {
 		// Without this, a reply cut off half way could pass for "no mistakes".

@@ -476,16 +476,23 @@ func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
 }
 
 func (c *Client) respondBody(r backend.ChatRequest) map[string]any {
-	content := []any{map[string]any{"type": "input_text", "text": r.User}}
-	if len(r.Image) > 0 {
-		content = append(content, map[string]any{"type": "input_image", "image_url": dataURL(r.Image)})
+	see := func(text string, images [][]byte) []any {
+		parts := []any{map[string]any{"type": "input_text", "text": text}}
+		for _, b := range images {
+			parts = append(parts, map[string]any{"type": "input_image", "image_url": dataURL(b)})
+		}
+		return parts
 	}
 	var input []any
 	for _, t := range r.Turns {
-		input = append(input, map[string]any{"role": kobold.Role(t), "content": t.Text})
+		var said any = t.Text
+		if len(t.Images) > 0 {
+			said = see(t.Text, t.Images)
+		}
+		input = append(input, map[string]any{"role": kobold.Role(t), "content": said})
 	}
 	body := map[string]any{"model": c.ChatModel(), "instructions": r.System, "store": false,
-		"input":     append(input, map[string]any{"role": "user", "content": content}),
+		"input":     append(input, map[string]any{"role": "user", "content": see(r.User, r.Images)}),
 		"reasoning": map[string]any{"effort": "low"}, "max_output_tokens": r.MaxTokens}
 	if len(r.Schema) > 0 {
 		body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "reply", "schema": r.Schema, "strict": false}}

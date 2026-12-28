@@ -7,11 +7,12 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 
 **New**
 
-- **Four apps in one:** Genwell now opens with Images, Characters, Chat and Comics. Images is the Genwell you know, with your pictures and settings.
+- **Five apps in one:** Genwell now opens with Images, Chat, Characters, Roleplay and Comics. Images is the Genwell you know, with your pictures and settings.
+- **[Chat](https://github.com/yjlion/genwell/blob/main/docs/chat.md):** ask anything, and attach pictures, text, PDF and Word files or sound. It can draw, and download what you want to keep. With koboldcpp it can also search the web, take dictation and read answers aloud.
 - **[Characters](https://github.com/yjlion/genwell/blob/main/docs/characters.md):** describe someone in a sentence, let Genwell fill in the rest, and draw their portrait. Reads and writes SillyTavern character cards.
-- **[Chat](https://github.com/yjlion/genwell/blob/main/docs/chat.md):** talk with one character or a group, and have the scene drawn. Long chats are summarised automatically.
+- **[Roleplay](https://github.com/yjlion/genwell/blob/main/docs/roleplay.md):** talk with one character or a group, and have the scene drawn. Long chats are summarised automatically.
 - **[Comics](https://github.com/yjlion/genwell/blob/main/docs/comics.md):** from an idea to a script, drawn panels and speech bubbles, saved as PDF, CBZ or PNG.
-- If you use a paid service or AI Horde for writing, your chats, characters and comic scripts are sent there too.
+- If you use a paid service or AI Horde for writing, your chats, attached files, characters and comic scripts are sent there too.
 - **Jobs:** the button at the top shows what is waiting and what has finished since Genwell started. Stop one job or all of them, try a failed one again, or open its picture.
 - **AI Horde** (lite.koboldai.net) can be chosen from the list under **Connection**, without typing its address.
 - **Paid services:** draw with OpenAI, Google AI Studio (Gemini), Grok, Qwen, OpenRouter or Plugsky, or let one of them improve prompts and check pictures while koboldcpp draws. You need your own API key, and [the service charges you](https://github.com/yjlion/genwell/blob/main/docs/getting-started.md#paid-services). Writing, drawing and editing have been tried with the real OpenRouter. The other services have only been tested against imitations, so please [report](https://github.com/yjlion/genwell/issues) what does not work.
@@ -40,4 +41,4 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 - A single dab of the brush now marks a spot.
 - Files are written more safely, and on Linux other users can no longer read a remembered password.
 
-The three new apps have only been tested against a stand-in for the models. This is an early version. It works with real image models, but not every supported model has been tried, so some settings may need tuning. AI Horde support has not been tried against the live service.
+The four new apps have only been tested against a stand-in for the models. This is an early version. It works with real image models, but not every supported model has been tried, so some settings may need tuning. AI Horde support has not been tried against the live service.

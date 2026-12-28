@@ -1,11 +1,11 @@
 import { attempt, post } from './api'
 import { Dialog } from './Connect'
 import { Progress } from './Gallery'
-import { apps, go, type AppID } from './nav'
+import { appOf, apps, go } from './nav'
 import type { Done, Job, State } from './types'
 
 const what = (j: Job | Done) => {
-  const app = apps.find((a) => a.id === j.app)?.name
+  const app = j.app && apps.find((a) => a.id === appOf(j.app))?.name
   const kind = { image: 'New picture', fix: 'New version', check: 'Check' }[j.kind]
   return app ? `${kind}, ${app}` : kind
 }
@@ -20,8 +20,8 @@ export function Jobs({ s, onClose }: { s: State; onClose: () => void }) {
   const place = (d: Done): (() => void) | undefined => {
     if (!d.picture || !s.images.some((i) => i.id === d.picture)) return
     if (!d.app) return () => go('images', d.picture)
-    const owners = { characters: s.characters, chat: s.chats, comics: s.comics }[d.app]
-    return owners?.some((o) => o.id === d.owner) ? () => go(d.app as AppID, d.owner) : undefined
+    const owners = { characters: s.characters, chat: s.chats, assistant: s.chats, comics: s.comics }[d.app]
+    return owners?.some((o) => o.id === d.owner) ? () => go(appOf(d.app), d.owner) : undefined
   }
 
   return (

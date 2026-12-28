@@ -890,6 +890,11 @@ type EditRequest struct {
 
 // Edit changes a picture as described, all of it or a painted area.
 func (a *App) Edit(id string, r EditRequest) error {
+	return a.edit(id, r, nil)
+}
+
+// edit is Edit, but place can decide where the result goes.
+func (a *App) edit(id string, r EditRequest, place func(*library.Image)) error {
 	im, conn, err := a.picture(id)
 	if err != nil {
 		return err
@@ -925,6 +930,10 @@ func (a *App) Edit(id string, r EditRequest) error {
 		j.image.Request = withChanges(j.image.Request, []string{r.Words})
 	}
 	j.prio = prioPerson
+	if place != nil {
+		place(&j.image)
+		j.Batch, j.Index = j.image.Batch, j.image.Index
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.enqueue(j)

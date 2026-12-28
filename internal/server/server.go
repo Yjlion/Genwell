@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -116,7 +117,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'")
 	if t := r.URL.Query().Get("t"); t != "" && r.URL.Path == "/" && s.match(t) {
 		http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.Token, Path: "/", MaxAge: 365 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -131,6 +132,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+	// Go asks Windows for the type, and some PCs give one that browsers refuse.
+	if strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".mjs") {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	}
 	http.FileServerFS(s.UI).ServeHTTP(w, r)
 }
 
@@ -148,6 +153,27 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		case parts[0] == "chats" && len(parts) == 2:
 			c, err := s.App.Chat(parts[1])
 			answer(w, c, err)
+		case parts[0] == "chats" && len(parts) == 3 && parts[2] == "export":
+			text, name, err := s.App.ExportChat(parts[1])
+			if err != nil {
+				answer(w, nil, err)
+				return
+			}
+			download(w, []byte(text), name, "text/markdown; charset=utf-8")
+		case parts[0] == "files" && len(parts) == 3:
+			b, name, err := s.App.File(parts[1], parts[2])
+			switch {
+			case err != nil:
+				answer(w, nil, err)
+			case strings.HasSuffix(name, ".wav") && r.URL.Query().Has("play"):
+				w.Header().Set("Content-Type", "audio/wav")
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
+			default:
+				download(w, b, name, "application/octet-stream")
+			}
+		case parts[0] == "voices":
+			list, err := s.App.Voices(r.Context())
+			answer(w, map[string]any{"voices": list}, err)
 		case parts[0] == "comics" && len(parts) == 2:
 			c, err := s.App.Comic(parts[1])
 			answer(w, c, err)

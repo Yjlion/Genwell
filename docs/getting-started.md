@@ -30,7 +30,7 @@ This is different from the "unknown" warning above. New, unsigned programs are s
 
 Only the image model is required. To see what Genwell found, and what is missing, click the model name at the top right.
 
-## LoRAs, upscaler and changing models
+## LoRAs, sound, web search and changing models
 
 These are optional, and are set in koboldcpp before it starts:
 
@@ -38,17 +38,20 @@ These are optional, and are set in koboldcpp before it starts:
 |---|---|---|
 | Choose LoRAs in Genwell | a folder of image LoRAs | `--sdlora <folder>` |
 | Upscale without changing details | an ESRGAN upscaling model | `--sdupscaler <file>` |
+| Dictate, or use sound in Chat | a speech-to-text model, such as Whisper | `--transcribemodel <file>` |
+| Have answers read aloud | a text-to-speech model | `--ttsmodel <file>` |
+| Search the web in Chat | nothing more | `--websearch` |
 | Change models from Genwell | admin mode, and a folder of saved settings files (`.kcpps`) | `--admin --admindir <folder>` |
 
 To change models, click the model name at the top right and choose under **Change models**. If koboldcpp has an admin password (`--adminpassword`), Genwell asks for it. Save a settings file for each combination of image and text model you use. Anyone who can reach a koboldcpp in admin mode without a password can change its models too.
 
-## The four apps
+## The five apps
 
 Genwell opens with a choice of apps, and next time with the one you used last. The name **Genwell** at the top leads back here.
 
-![The home screen with the four apps](screenshots/home.png)
+![The home screen with the five apps](screenshots/home.png)
 
-Next: [make a picture](using-genwell.md), [build a character](characters.md), [chat](chat.md) or [make a comic](comics.md).
+Next: [make a picture](using-genwell.md), [ask something](chat.md), [build a character](characters.md), [talk with them](roleplay.md) or [make a comic](comics.md).
 
 ## Use another address
 
@@ -60,7 +63,7 @@ If you tick **Remember the password**, it and any admin password are stored unen
 
 To draw without a graphics card of your own, click the model name at the top right and choose **lite.koboldai.net (AI Horde)** under **Draw with**. An AI Horde key is optional, and shortens the wait.
 
-lite.koboldai.net has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts, chats and pictures sent there are **not private**, so Genwell asks first.
+lite.koboldai.net has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts, chats, attached files and pictures sent there are **not private**, so Genwell asks first.
 
 ## Paid services
 
@@ -79,7 +82,7 @@ You need an **API key** from your account with the service. For Gemini, make one
 - **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
 - A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
 
-**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. OpenRouter passes them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
+**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. So are the pictures and the text of the files you attach in Chat, the words of attached sound, and what a web search found. OpenRouter passes them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
 
 **Your key** is sent only to that service. If you tick **Remember the key**, it is stored unencrypted in Genwell's folder. Otherwise Genwell asks for it again after a restart.
 

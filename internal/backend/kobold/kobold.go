@@ -107,6 +107,10 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if out == nil {
 		return nil
 	}
+	if raw, ok := out.(*[]byte); ok {
+		*raw = data
+		return nil
+	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("koboldcpp sent a reply Genwell could not read")
 	}
@@ -148,6 +152,11 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 		Txt2img   bool   `json:"txt2img"`
 		Vision    bool   `json:"vision"`
 		Admin     int    `json:"admin"`
+
+		Audio      bool `json:"audio"`
+		Transcribe bool `json:"transcribe"`
+		TTS        bool `json:"tts"`
+		WebSearch  bool `json:"websearch"`
 	}
 	if err := c.do(ctx, "GET", "/api/extra/version", nil, &v); err != nil {
 		var se *statusError
@@ -170,7 +179,7 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			return backend.Caps{}, err
 		}
 	}
-	caps := backend.Caps{Kind: "kobold", Version: v.Version, Image: v.Txt2img, Text: v.LLM == nil || *v.LLM, Vision: v.Vision, Admin: v.Admin}
+	caps := backend.Caps{Kind: "kobold", Version: v.Version, Image: v.Txt2img, Text: v.LLM == nil || *v.LLM, Vision: v.Vision, Admin: v.Admin, Hear: v.Audio, Speak: v.TTS, Search: v.WebSearch}
 
 	if caps.Text {
 		var ms struct {
@@ -178,7 +187,10 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		if c.do(ctx, "GET", "/v1/models", nil, &ms) == nil && len(ms.Data) > 0 {
+		// Without its name, a model would seem to have changed.
+		if err := c.do(ctx, "GET", "/v1/models", nil, &ms); errors.Is(err, backend.ErrOffline) {
+			return backend.Caps{}, err
+		} else if err == nil && len(ms.Data) > 0 {
 			caps.TextModel = strings.TrimPrefix(ms.Data[0].ID, "koboldcpp/")
 			if strings.HasSuffix(caps.TextModel, "inactive") {
 				caps.Text, caps.TextModel = false, ""
@@ -193,13 +205,16 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			caps.Context = n.Value
 		}
 	}
-	caps.Vision = caps.Vision && caps.Text
+	caps.Vision, caps.Hear = caps.Vision && caps.Text, caps.Hear && caps.Text
+	caps.Transcribe = v.Transcribe || caps.Hear // a model that hears can write it down, too
 	if caps.Image {
 		var sd []struct {
 			Name     string `json:"model_name"`
 			Filename string `json:"filename"`
 		}
-		if c.do(ctx, "GET", "/sdapi/v1/sd-models", nil, &sd) == nil && len(sd) > 0 {
+		if err := c.do(ctx, "GET", "/sdapi/v1/sd-models", nil, &sd); errors.Is(err, backend.ErrOffline) {
+			return backend.Caps{}, err
+		} else if err == nil && len(sd) > 0 {
 			caps.ImageModel, caps.ModelPath = sd[0].Name, sd[0].Filename
 		}
 		_ = c.do(ctx, "GET", "/sdapi/v1/samplers", nil, &caps.Samplers)
@@ -539,19 +554,12 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 
 // ChatBody builds an OpenAI-style request, which AI Horde understands too.
 func ChatBody(r backend.ChatRequest) map[string]any {
-	var user any = r.User
-	if len(r.Image) > 0 {
-		user = []any{
-			map[string]any{"type": "text", "text": r.User},
-			map[string]any{"type": "image_url", "image_url": map[string]any{"url": backend.DataURL(b64(r.Image))}},
-		}
-	}
 	messages := []any{map[string]any{"role": "system", "content": r.System}}
 	for _, t := range r.Turns {
-		messages = append(messages, map[string]any{"role": Role(t), "content": t.Text})
+		messages = append(messages, map[string]any{"role": Role(t), "content": content(t.Text, t.Images, t.Sounds)})
 	}
 	body := map[string]any{
-		"messages":   append(messages, map[string]any{"role": "user", "content": user}),
+		"messages":   append(messages, map[string]any{"role": "user", "content": content(r.User, r.Images, r.Sounds)}),
 		"max_tokens": r.MaxTokens, "temperature": r.Temperature, "stream": false,
 	}
 	if len(r.Stop) > 0 {
@@ -562,6 +570,21 @@ func ChatBody(r backend.ChatRequest) map[string]any {
 			"json_schema": map[string]any{"name": "reply", "schema": r.Schema}}
 	}
 	return body
+}
+
+// content is plain text, unless there is something to see or hear.
+func content(text string, images, sounds [][]byte) any {
+	if len(images)+len(sounds) == 0 {
+		return text
+	}
+	parts := []any{map[string]any{"type": "text", "text": text}}
+	for _, b := range images {
+		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": backend.DataURL(b64(b))}})
+	}
+	for _, b := range sounds {
+		parts = append(parts, map[string]any{"type": "input_audio", "input_audio": map[string]any{"data": b64(b), "format": "wav"}})
+	}
+	return parts
 }
 
 // Role is what OpenAI-style services call the speaker.

@@ -281,7 +281,11 @@ func (c *Client) Generate(ctx context.Context, r backend.ImageRequest, progress 
 func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error) {
 	c.mu.Lock()
 	model := c.textModel
-	if len(r.Image) > 0 {
+	looks := len(r.Images) > 0
+	for _, t := range r.Turns {
+		looks = looks || len(t.Images) > 0
+	}
+	if looks {
 		model = c.visionModel
 	}
 	c.mu.Unlock()

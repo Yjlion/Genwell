@@ -6,7 +6,8 @@ import type { State } from './types'
 const glyphs: Record<AppID, ReactNode> = {
   images: <><rect x="3" y="5" width="26" height="22" rx="3" /><circle cx="11" cy="12.5" r="2.5" /><path d="M4 24l8-7 5 4 5-6 6 6" /></>,
   characters: <><circle cx="16" cy="11" r="6" /><path d="M5 28c1-7 5-9 11-9s10 2 11 9" /></>,
-  chat: <><path d="M4 6h17v12H11l-5 4v-4H4z" /><path d="M25 12h3v11h-2v4l-5-4h-7" /></>,
+  chat: <><path d="M4 6h24v17H15l-6 5v-5H4z" /><path d="M10 12h12M10 17h8" /></>,
+  roleplay: <><path d="M4 6h17v12H11l-5 4v-4H4z" /><path d="M25 12h3v11h-2v4l-5-4h-7" /></>,
   comics: <><rect x="4" y="4" width="24" height="10" /><rect x="4" y="18" width="10" height="10" /><rect x="18" y="18" width="10" height="10" /></>,
 }
 
@@ -18,7 +19,8 @@ export function Home({ s, onConnect }: { s: State; onConnect: () => void }) {
   const more = {
     images: { pics: own, text: count(own.length, 'picture') },
     characters: { pics: faces, text: count(s.characters.length, 'character') },
-    chat: { pics: [], text: count(s.chats.length, 'chat') },
+    chat: { pics: [], text: count(s.chats.filter((c) => c.kind === 'assistant').length, 'chat') },
+    roleplay: { pics: [], text: count(s.chats.filter((c) => !c.kind).length, 'chat') },
     comics: { pics: covers, text: count(s.comics.length, 'comic') },
   }
   return (

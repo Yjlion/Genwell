@@ -15,7 +15,8 @@ import (
 // Where pictures belong, besides Images.
 const (
 	inCharacters = "characters"
-	inChat       = "chat"
+	inRoleplay   = "chat" // its name at first
+	inAssistant  = "assistant"
 	inComics     = "comics"
 )
 
@@ -49,6 +50,8 @@ type DrawRequest struct {
 	Shape    string   `json:"shape"`
 	Count    int      `json:"count"`
 	moment   bool
+	before   string // the chat the scene was asked for in
+	asked    bool
 	urgent   bool
 }
 
@@ -61,10 +64,10 @@ func (a *App) Draw(r DrawRequest) error {
 	if !conn.Caps.Image {
 		return errors.New("no image model is loaded in koboldcpp")
 	}
-	if (r.App != inCharacters && r.App != inChat && r.App != inComics) || r.Owner == "" || r.Batch == "" {
+	if (r.App != inCharacters && r.App != inRoleplay && r.App != inAssistant && r.App != inComics) || r.Owner == "" || r.Batch == "" {
 		return errUnplaced
 	}
-	d := ai.Depiction{Scene: trim(r.Scene), Style: trim(r.Style), Shot: trim(r.Shot), Moment: r.moment}
+	d := ai.Depiction{Scene: trim(r.Scene), Style: trim(r.Style), Shot: trim(r.Shot), Moment: r.moment, Asked: r.asked, Before: r.before}
 	var refs []reference
 	for _, p := range r.Cast {
 		d.Cast = append(d.Cast, ai.Person{Name: p.Name, Look: trim(p.Look)})

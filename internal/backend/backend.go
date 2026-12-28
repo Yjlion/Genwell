@@ -49,6 +49,10 @@ type Caps struct {
 	Schedulers []string  `json:"schedulers"`
 	Loras      []string  `json:"loras,omitempty"` // names for <lora:name:strength>
 	Context    int       `json:"context"`         // tokens the text model can take in, 0 if unknown
+	Hear       bool      `json:"hear"`            // the text model takes in sound itself
+	Transcribe bool      `json:"transcribe"`      // speech to text
+	Speak      bool      `json:"speak"`           // text to speech
+	Search     bool      `json:"search"`          // the web
 }
 
 // ImageRequest is one picture to make. Zero values mean "leave it to the server".
@@ -83,8 +87,17 @@ type Progress struct {
 
 // Turn is one part of a conversation.
 type Turn struct {
-	Model bool // said by the model, rather than to it
-	Text  string
+	Model  bool // said by the model, rather than to it
+	Text   string
+	Images [][]byte // JPEG or PNG
+	Sounds [][]byte // WAV, only for models that can hear
+}
+
+// Found is one result of a web search.
+type Found struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+	Text  string `json:"text"`
 }
 
 // ChatRequest asks the text/vision model for a JSON reply, or for plain words
@@ -94,7 +107,8 @@ type ChatRequest struct {
 	Turns       []Turn // what was said before User
 	User        string
 	Stop        []string // end the reply before any of these
-	Image       []byte   // optional JPEG or PNG
+	Images      [][]byte // optional, JPEG or PNG
+	Sounds      [][]byte // optional, WAV, only for models that can hear
 	Schema      json.RawMessage
 	MaxTokens   int
 	Temperature float64

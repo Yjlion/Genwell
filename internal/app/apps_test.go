@@ -258,7 +258,7 @@ func TestScene(t *testing.T) {
 	r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
 	c, im := r.read(id), r.Lib.List()[0]
 	m := c.Messages[len(c.Messages)-1]
-	if !m.Picture || im.Batch != m.ID || im.App != inChat || im.Check != nil {
+	if !m.Picture || im.Batch != m.ID || im.App != inRoleplay || im.Check != nil {
 		t.Errorf("%+v %+v", m, im)
 	}
 	r.must(r.Say(id, "Lovely"))

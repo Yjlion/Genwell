@@ -144,7 +144,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   })
   const chat = () => attempt(async () => {
     await flush()
-    go('chat', (await post<{ id: string }>('chats/new', { members: [c.id] })).id)
+    go('roleplay', (await post<{ id: string }>('chats/new', { members: [c.id] })).id)
   })
   const remove = () => confirm(`Delete ${c.name || 'this character'} and all pictures of them? This cannot be undone.`) && attempt(async () => {
     gone.current = true
@@ -158,7 +158,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
     if (!res.ok) throw new Error((await res.json()).error)
     const a = document.createElement('a')
     a.href = URL.createObjectURL(await res.blob())
-    a.download = /filename="(.+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'character.' + kind
+    a.download = /filename="?([^";]+)/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'character.' + kind
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
   })

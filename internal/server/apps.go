@@ -1,6 +1,7 @@
 package server
 
 import (
+	"mime"
 	"net/http"
 	"strings"
 
@@ -68,9 +69,16 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		return map[string]string{"id": pic}, err
 
 	case "chats/new":
-		v, err := read[struct{ Members []string }](r)
+		v, err := read[struct {
+			Kind    string
+			Members []string
+		}](r)
 		if err != nil {
 			return nil, err
+		}
+		if v.Kind == app.Assistant {
+			id, err := a.NewAssistantChat()
+			return map[string]string{"id": id}, err
 		}
 		id, err := a.NewChat(v.Members)
 		return map[string]string{"id": id}, err
@@ -86,6 +94,26 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			return nil, err
 		}
 		return nil, a.Say(id, v.Text)
+	case "chats/*/ask":
+		v, err := read[app.Question](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.Ask(id, v)
+	case "chats/dictate":
+		v, err := read[struct{ Sound []byte }](r)
+		if err != nil {
+			return nil, err
+		}
+		text, err := a.Dictate(r.Context(), v.Sound)
+		return map[string]string{"text": text}, err
+	case "chats/*/aloud":
+		v, err := read[struct{ Message, Voice string }](r)
+		if err != nil {
+			return nil, err
+		}
+		wav, err := a.Aloud(r.Context(), id, v.Message, v.Voice)
+		return map[string][]byte{"sound": wav}, err
 	case "chats/*/speak":
 		v, err := read[struct{ Who string }](r)
 		if err != nil {
@@ -94,10 +122,10 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		return nil, a.Speak(id, v.Who)
 	case "chats/*/message":
 		v, err := read[struct {
-			Message         string
-			Text            *string
-			At              *int
-			Delete, Rewrite bool
+			Message                string
+			Text                   *string
+			At                     *int
+			Delete, Rewrite, Again bool
 		}](r)
 		switch {
 		case err != nil:
@@ -106,6 +134,8 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			return nil, a.DeleteMessage(id, v.Message)
 		case v.Rewrite:
 			return nil, a.Regenerate(id, v.Message)
+		case v.Again && v.Text != nil:
+			return nil, a.AskAgain(id, v.Message, *v.Text)
 		}
 		return nil, a.ChangeMessage(id, v.Message, v.Text, v.At)
 	case "chats/*/stop":
@@ -183,8 +213,18 @@ func (s *Server) card(w http.ResponseWriter, id string, png bool) {
 	if strings.HasSuffix(name, ".png") {
 		ct = "image/png"
 	}
+	download(w, b, name, ct)
+}
+
+// download has the window save something. It is never shown, so a web page or
+// a script among the person's files cannot run in Genwell.
+func download(w http.ResponseWriter, b []byte, name, ct string) {
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	how := mime.FormatMediaType("attachment", map[string]string{"filename": name})
+	if how == "" {
+		how = "attachment"
+	}
+	w.Header().Set("Content-Disposition", how)
 	_, _ = w.Write(b)
 }

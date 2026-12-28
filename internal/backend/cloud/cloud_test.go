@@ -145,7 +145,7 @@ func TestChat(t *testing.T) {
 	each(t, func(t *testing.T, id string) {
 		c, fake := client(t, id, fakekobold.CloudKey)
 		schema := json.RawMessage(`{"type":"object","properties":{"description":{"type":"string"}}}`)
-		text, err := c.Chat(bg, backend.ChatRequest{System: "s", User: "u", Image: picture(), Schema: schema, MaxTokens: 100, Temperature: 0.2})
+		text, err := c.Chat(bg, backend.ChatRequest{System: "s", User: "u", Images: [][]byte{picture()}, Schema: schema, MaxTokens: 100, Temperature: 0.2})
 		if err != nil || !strings.Contains(text, "quiet harbour") {
 			t.Fatal(text, err)
 		}
@@ -274,7 +274,7 @@ func TestReal(t *testing.T) {
 		if err != nil {
 			t.Fatal("picture:", err)
 		}
-		text, err := c.Chat(bg, backend.ChatRequest{System: "You describe pictures.", User: "Describe it.", Image: b, MaxTokens: 200,
+		text, err := c.Chat(bg, backend.ChatRequest{System: "You describe pictures.", User: "Describe it.", Images: [][]byte{b}, MaxTokens: 200,
 			Schema: json.RawMessage(`{"type":"object","properties":{"description":{"type":"string"}},"required":["description"]}`)})
 		t.Log(text)
 		if err != nil {

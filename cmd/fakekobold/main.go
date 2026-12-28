@@ -25,7 +25,7 @@ func main() {
 	http.Handle("/cloud/", http.StripPrefix("/cloud", cloud))
 	http.HandleFunc("/_test/requests", func(w http.ResponseWriter, r *http.Request) {
 		images, chats := s.Requests()
-		_ = json.NewEncoder(w).Encode(map[string]any{"images": images, "chats": chats, "cloud": cloud.Requests("")})
+		_ = json.NewEncoder(w).Encode(map[string]any{"images": images, "chats": chats, "cloud": cloud.Requests(""), "extras": s.Asked()})
 	})
 	http.Handle("/", s)
 	log.Println("fake koboldcpp on http://" + *addr)

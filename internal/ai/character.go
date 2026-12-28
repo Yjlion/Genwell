@@ -92,7 +92,7 @@ func LookOf(ctx context.Context, c Chatter, image []byte) (string, error) {
 	}
 	err := ask(ctx, c, backend.ChatRequest{
 		System: `You describe how a character looks, so that an artist can draw them again. In "look", write ` + Fields[3].Rule + `. Describe only what you can see, in English.`,
-		User:   "Describe the main character in the attached picture.", Image: image,
+		User:   "Describe the main character in the attached picture.", Images: [][]byte{image},
 		Schema:    schema(`{"type":"object","properties":{"look":{"type":"string"}},"required":["look"]}`),
 		MaxTokens: 400, Temperature: 0.2,
 	}, &out, func() error {

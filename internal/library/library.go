@@ -33,7 +33,7 @@ type Image struct {
 	ID        string          `json:"id"`
 	File      string          `json:"file"` // relative to the images folder, with /
 	Created   time.Time       `json:"created"`
-	App       string          `json:"app,omitempty"`   // characters, chat or comics; empty for Images
+	App       string          `json:"app,omitempty"`   // characters, chat (Roleplay), assistant (Chat) or comics; empty for Images
 	Owner     string          `json:"owner,omitempty"` // the character, chat or comic it belongs to
 	Batch     string          `json:"batch"`
 	Index     int             `json:"index"`

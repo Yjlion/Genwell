@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { attempt, hush, post, useApp, useLive, useToast } from './api'
 import { Advanced } from './Advanced'
 import { Characters } from './characters/Characters'
-import { ChatRoom } from './chat/ChatRoom'
+import { Chat } from './chat/Chat'
 import { Comics } from './comics/Comics'
 import { Connect, modelName } from './Connect'
 import { Home } from './Home'
 import { Images } from './Images'
 import { Jobs } from './Jobs'
 import { apps, go, useRoute } from './nav'
+import { Roleplay } from './roleplay/Roleplay'
 
 export function App() {
   const s = useApp()
@@ -58,7 +59,8 @@ export function App() {
 
       {app === 'images' ? <Images s={s} id={id} onConnect={connect} />
         : app === 'characters' ? <Characters s={s} id={id} onConnect={connect} />
-        : app === 'chat' ? <ChatRoom s={s} id={id} onConnect={connect} />
+        : app === 'chat' ? <Chat s={s} id={id} onConnect={connect} />
+        : app === 'roleplay' ? <Roleplay s={s} id={id} onConnect={connect} />
         : app === 'comics' ? <Comics s={s} id={id} onConnect={connect} />
         : <Home s={s} onConnect={connect} />}
 

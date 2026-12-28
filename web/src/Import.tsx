@@ -24,10 +24,40 @@ export async function toPNG(file: File): Promise<string> {
   return canvas.toDataURL('image/png').split(',')[1]
 }
 
+/** Files that are dropped on the window or pasted. pastes says which of the latter to take. Returns whether some are being dragged over it. */
+export function useIncoming(onFiles: (files: File[], pasted: boolean) => void, pastes: (f: File) => boolean = () => true) {
+  const [over, setOver] = useState(false)
+  useEffect(() => {
+    let ours = false // dragging a picture out of the gallery is not adding one
+    const files = (e: DragEvent) => !ours && !!e.dataTransfer?.types.includes('Files')
+    const on: [string, (e: any) => void][] = [
+      ['dragstart', () => { ours = true }],
+      ['dragend', () => { ours = false }],
+      ['dragover', (e: DragEvent) => { if (files(e)) { e.preventDefault(); setOver(true) } }],
+      ['dragleave', (e: DragEvent) => { if (!e.relatedTarget) setOver(false) }],
+      ['drop', (e: DragEvent) => {
+        setOver(false)
+        if (!files(e)) return
+        e.preventDefault()
+        onFiles([...e.dataTransfer!.files], false)
+      }],
+      ['paste', (e: ClipboardEvent) => {
+        const list = [...(e.clipboardData?.files ?? [])].filter(pastes)
+        // Text copied from a document can come with a picture of itself.
+        if (!list.length || e.clipboardData!.types.includes('text/plain')) return
+        e.preventDefault()
+        onFiles(list, true)
+      }],
+    ]
+    on.forEach(([k, f]) => addEventListener(k, f))
+    return () => on.forEach(([k, f]) => removeEventListener(k, f))
+  })
+  return over
+}
+
 export function Import({ onOpen }: { onOpen: (id: string) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
-  const [over, setOver] = useState(false)
 
   async function add(files: File[], name?: string) {
     if (!files.length) return
@@ -43,31 +73,7 @@ export function Import({ onOpen }: { onOpen: (id: string) => void }) {
     else if (added === files.length) say(`${added} pictures added`)
   }
 
-  useEffect(() => {
-    let ours = false // dragging a picture out of the gallery is not adding one
-    const files = (e: DragEvent) => !ours && !!e.dataTransfer?.types.includes('Files')
-    const on: [string, (e: any) => void][] = [
-      ['dragstart', () => { ours = true }],
-      ['dragend', () => { ours = false }],
-      ['dragover', (e: DragEvent) => { if (files(e)) { e.preventDefault(); setOver(true) } }],
-      ['dragleave', (e: DragEvent) => { if (!e.relatedTarget) setOver(false) }],
-      ['drop', (e: DragEvent) => {
-        setOver(false)
-        if (!files(e)) return
-        e.preventDefault()
-        add([...e.dataTransfer!.files])
-      }],
-      ['paste', (e: ClipboardEvent) => {
-        const list = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
-        // Text copied from a document can come with a picture of itself.
-        if (!list.length || e.clipboardData!.types.includes('text/plain')) return
-        e.preventDefault()
-        add(list, 'Pasted picture')
-      }],
-    ]
-    on.forEach(([k, f]) => addEventListener(k, f))
-    return () => on.forEach(([k, f]) => removeEventListener(k, f))
-  })
+  const over = useIncoming((files, pasted) => add(files, pasted ? 'Pasted picture' : undefined), (f) => f.type.startsWith('image/'))
 
   return <>
     <button className="quiet" disabled={busy} title="Your own photo or drawing. You can also drop or paste it here." onClick={() => input.current!.click()}>{busy ? 'Adding…' : 'Add a picture'}</button>
