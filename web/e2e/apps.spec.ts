@@ -122,6 +122,7 @@ test('chat: answer, rewrite, edit, delete', async ({ rig }) => {
   await button(page, 'About you').click()
   await page.getByLabel('Your name').fill('Ann')
   await button(page, 'Save').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0) // it closes once saved, and until then keys go to it
   const box = page.getByLabel('Your message')
   await box.fill('Can we leave tonight?')
   await box.press('Enter')
