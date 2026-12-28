@@ -371,6 +371,9 @@ func Describe(ctx context.Context, c Chatter, p models.Profile, image []byte) (s
 	return strings.TrimSpace(out.Description), err
 }
 
+// Changed goes before each later wish in a request.
+const Changed = "Then changed to: "
+
 // Check looks for differences between what was asked for and what came out.
 // With no request, as for a person's own photo, it only looks for flaws.
 func Check(ctx context.Context, c Chatter, image []byte, request, prompt string) (Review, error) {
@@ -380,6 +383,9 @@ func Check(ctx context.Context, c Chatter, image []byte, request, prompt string)
 `, "What the person asked for:\n"+request+"\n\n"
 	if request == "" {
 		list, user = "", "This is the person's own picture. Nothing particular was asked for.\n\n"
+	}
+	if strings.Contains(request, Changed) {
+		user += "The picture must show every later change. Where a later change disagrees with an earlier wish, the earlier wish no longer counts: report it if the picture still shows that instead of the change.\n\n"
 	}
 	if prompt != "" {
 		user += "The full prompt that was used:\n" + prompt + "\n\n"
