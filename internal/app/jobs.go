@@ -438,7 +438,8 @@ func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) err
 	if err != nil {
 		return err
 	}
-	rev, err := ai.Check(ctx, t, small, asked(im), im.Prompt)
+	request, prompt := asked(im)
+	rev, err := ai.Check(ctx, t, small, request, prompt)
 	if err != nil {
 		return err
 	}
@@ -471,23 +472,27 @@ func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) err
 // withChanges adds what the person asked for later to what they asked first.
 func withChanges(request string, changes []string) string {
 	for _, c := range changes {
-		request += "\nThen changed to: " + c
+		request += "\n" + ai.Changed + c
 	}
 	return trim(request)
 }
 
-// asked is everything a picture should be held to.
-func asked(im library.Image) string {
-	request := im.Request
+// asked is everything a picture should be held to: the person's wishes, and the
+// prompt unless it still describes the picture before it was changed.
+func asked(im library.Image) (request, prompt string) {
+	request, prompt = im.Request, im.Prompt
 	if im.Mode == "variations" || im.Mode == "sequence" {
 		// One picture of a set should only be held to its own part.
 		request = im.Title + ": " + im.Prompt
+	}
+	if len(im.Changes) > 0 {
+		prompt = ""
 	}
 	out := withChanges(request, im.Changes)
 	if im.FixNote != "" && im.FixKind != "" && im.FixKind != fix.Upscale && !strings.HasSuffix(out, im.FixNote) {
 		out += "\nLatest change that was requested: " + im.FixNote
 	}
-	return out
+	return out, prompt
 }
 
 func worthFixing(issues []ai.Issue) bool {

@@ -108,6 +108,18 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestCheckLetsLaterChangesWin(t *testing.T) {
+	for request, changed := range map[string]bool{"a man in a yellow hat": false, "a man in a yellow hat\n" + Changed + "a red hat": true, Changed + "a red hat": true} {
+		c := &script{replies: []string{`{"summary":"s","issues":[]}`}}
+		if _, err := Check(bg, c, []byte{1}, request, ""); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(c.seen[0].User, "no longer counts") != changed {
+			t.Errorf("%q: %s", request, c.seen[0].User)
+		}
+	}
+}
+
 func TestCheckCleansBoxes(t *testing.T) {
 	c := &script{replies: []string{`{"summary":"s","issues":[
 		{"problem":"six fingers","kind":"anatomy","severity":"major","confidence":"high","local":true,"box":{"left":10,"top":60,"right":25,"bottom":80}},
