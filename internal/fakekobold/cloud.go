@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,8 +21,8 @@ type Asked struct {
 	Body map[string]any `json:"body"`
 }
 
-// Cloud imitates the parts of OpenAI, Gemini, Grok and Qwen that Genwell uses,
-// as their documentation describes them. Each lives under its own ID.
+// Cloud imitates the parts of OpenAI, Google AI Studio, Grok, Qwen, OpenRouter
+// and Plugsky that Genwell uses, as their documentation describes them. Each lives under its own ID.
 type Cloud struct {
 	mu    sync.Mutex
 	Asked []Asked
@@ -70,6 +71,30 @@ var cloudModels = map[string][]string{
 	"/qwen/compatible-mode/v1/models": {"qwen3.8-flash", "qwen-max", "qwen3-coder-plus"}, // no image models
 }
 
+// Lists that anyone can read, in the form of the real ones.
+var publicLists = map[string]string{
+	"/openrouter/v1/models": `{"data":[
+		{"id":"google/gemini-3.8-flash","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["max_tokens","reasoning","response_format","structured_outputs"],"reasoning":{"mandatory":true,"supported_efforts":["high","medium","low"]},"top_provider":{"max_completion_tokens":65536}},
+		{"id":"google/gemini-3.8-flash:batch","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":[]},
+		{"id":"~anthropic/claude-haiku-latest","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":[]},
+		{"id":"qwen/qwen3-vl-8b-instruct","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["max_tokens","temperature"],"reasoning":null,"top_provider":{"max_completion_tokens":null}},
+		{"id":"maker/words-only","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"supported_parameters":[]},
+		{"id":"google/gemini-3-pro-image","architecture":{"input_modalities":["text","image"],"output_modalities":["image","text"]},"supported_parameters":[]}]}`,
+	"/openrouter/v1/images/models": `{"data":[
+		{"id":"google/gemini-nano-banana-3","supported_parameters":{"resolution":{"type":"enum","values":["1K","2K"]},"aspect_ratio":{"type":"enum","values":["auto","1:1","3:4","16:9"]},"output_format":{"type":"enum","values":["png","jpeg"]},"input_references":{"type":"range","min":0,"max":14}}},
+		{"id":"krea/krea-2-large","supported_parameters":{"seed":{"type":"boolean"},"aspect_ratio":{"type":"enum","values":["1:1","16:9"]},"input_references":{"type":"range","min":0,"max":1}}},
+		{"id":"maker/only-edits","supported_parameters":{"input_references":{"type":"range","min":1,"max":8}}},
+		{"id":"maker/no-edits","supported_parameters":{"aspect_ratio":{"type":"enum","values":["1:1"]}}},
+		{"id":"maker/line-art","supported_parameters":{"output_format":{"type":"enum","values":["svg"]},"input_references":{"type":"range","min":0,"max":1}}}]}`,
+	"/plugsky/v1/models": `{"object":"list","data":[
+		{"id":"plugsky-micro","vision":false,"legacy":false,"features":["chat","streaming","json-mode"],"max_output_tokens":8192},
+		{"id":"plugsky-lite","vision":true,"legacy":false,"features":["chat","streaming","json-mode","vision"],"max_output_tokens":8192},
+		{"id":"plugsky-glimmer-30b","vision":true,"legacy":false,"features":["chat","vision","video"]},
+		{"id":"plugsky-qwen-vl","vision":true,"legacy":true,"features":["chat","streaming"]},
+		{"id":"plugsky-plus","vision":true,"legacy":false,"features":["chat","streaming","json-mode"],"max_output_tokens":8192},
+		{"id":"plugsky-embed","vision":false,"legacy":false,"features":["embeddings"]}]}`,
+}
+
 func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -80,6 +105,15 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		b, _ := base64.StdEncoding.DecodeString(Picture(256, 256, 3, 0))
 		_, _ = w.Write(b)
+		return
+	}
+	if list, ok := publicLists[r.URL.Path]; ok {
+		if c.NoList {
+			hangUp(w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, list)
 		return
 	}
 	if auth != "Bearer "+CloudKey && auth != CloudKey {
@@ -98,8 +132,24 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]any{"data": data})
 		return
 	}
+	if r.URL.Path == "/openrouter/v1/key" {
+		send(w, 200, map[string]any{"data": map[string]any{"label": "sk-or-v1-abc...def", "is_free_tier": false}})
+		return
+	}
 	var body map[string]any
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		body = map[string]any{"prompt": r.FormValue("prompt")}
+		if f, h, err := r.FormFile("image"); err == nil {
+			b, _ := io.ReadAll(f)
+			body["image"] = "data:" + h.Header.Get("Content-Type") + ";base64," + base64.StdEncoding.EncodeToString(b)
+		}
+	} else {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	if len(body) == 0 && r.URL.Path == "/plugsky/v1/chat/completions" { // Genwell testing the key, which is free
+		send(w, 400, map[string]any{"error": map[string]any{"code": "400", "type": "invalid_request_error", "message": "messages is required"}})
+		return
+	}
 	c.Asked = append(c.Asked, Asked{strings.TrimPrefix(r.URL.Path, "/"), body})
 	switch {
 	case c.Drop:
@@ -142,6 +192,22 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/grok/v1/images/generations", "/grok/v1/images/edits":
 		pw, ph := shaped(str(body, "aspect_ratio"))
 		send(w, 200, map[string]any{"data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0)}}})
+	case "/openrouter/v1/images":
+		pw, ph := shaped(str(body, "aspect_ratio"))
+		send(w, 200, map[string]any{"created": 1, "data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0), "media_type": "image/png"}}})
+	case "/plugsky/v1/images/generations":
+		pw, ph := wh(str(body, "size"), "x")
+		if pw < 256 || ph < 256 || max(pw, ph) > 1792 {
+			send(w, 400, map[string]any{"error": map[string]any{"message": "Invalid size '" + str(body, "size") + "'"}})
+			return
+		}
+		send(w, 200, map[string]any{"data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0)}}})
+	case "/plugsky/v1/images/edits":
+		if str(body, "image") == "" {
+			send(w, 400, map[string]any{"error": map[string]any{"message": "image is required"}})
+			return
+		}
+		send(w, 200, map[string]any{"data": []any{map[string]any{"url": "http://" + r.Host + strings.TrimSuffix(r.RequestURI, r.URL.Path) + "/files/x.png"}}})
 	case "/gemini/v1beta/interactions":
 		f, _ := body["response_format"].(map[string]any)
 		pw, ph := shaped(str(f, "aspect_ratio"))
@@ -160,7 +226,7 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		said := c.think(map[string]any{"json_schema": text["format"]}, body["input"])
 		send(w, 200, map[string]any{"status": "completed", "output": []any{map[string]any{"type": "reasoning"},
 			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": said}}}}})
-	case "/gemini/v1beta/openai/chat/completions", "/qwen/compatible-mode/v1/chat/completions":
+	case "/gemini/v1beta/openai/chat/completions", "/qwen/compatible-mode/v1/chat/completions", "/openrouter/v1/chat/completions", "/plugsky/v1/chat/completions":
 		if body["stream"] == true {
 			c.stream(w, "chat", c.Say)
 			return
@@ -201,6 +267,16 @@ func (c *Cloud) stream(w http.ResponseWriter, style, text string) {
 
 // think answers like the stand-in koboldcpp does.
 func (c *Cloud) think(format, messages any) string {
+	if f, _ := format.(map[string]any); f == nil || f["type"] == "json_object" { // the instructions say which JSON
+		if list, _ := messages.([]any); len(list) > 0 {
+			m, _ := list[0].(map[string]any)
+			text, _ := m["content"].(string)
+			var schema any
+			if _, after, ok := strings.Cut(text, "matching this JSON schema:\n"); ok && json.Unmarshal([]byte(after), &schema) == nil {
+				format = map[string]any{"type": "json_schema", "json_schema": map[string]any{"schema": schema}}
+			}
+		}
+	}
 	c.thinks.SetOptions(func(o *Options) { o.CleanChecks = c.Clean })
 	user := messages
 	if list, _ := messages.([]any); len(list) > 0 { // the words of the last message

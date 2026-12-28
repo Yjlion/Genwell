@@ -152,6 +152,8 @@ func (a *App) refer(req *backend.ImageRequest, refs []reference, conn Conn) {
 	}
 	if conn.Caps.Kind == "horde" { // it takes a single one
 		refs = refs[:1]
+	} else if n := conn.Caps.Refs; n > 0 && len(refs) > n {
+		refs = refs[:n]
 	}
 	var names []string
 	for _, r := range refs {

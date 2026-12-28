@@ -49,8 +49,19 @@ type jobView struct {
 	Progress *backend.Progress `json:"progress,omitempty"`
 }
 
+// doneView is a job that is over: done, failed or stopped.
+type doneView struct {
+	jobView
+	Picture string    `json:"picture,omitempty"` // what it made or looked at
+	Ended   time.Time `json:"ended"`
+}
+
+// maxDone is how many finished jobs are remembered, until Genwell quits.
+const maxDone = 200
+
 type job struct {
 	jobView
+	saved    string // the picture it finished with
 	prio     int
 	seq      int64
 	tries    int
@@ -92,25 +103,55 @@ func (a *App) poke() {
 // cancelLocked must be called with a.mu held.
 func (a *App) cancelLocked(match func(*job) bool) {
 	kept := a.jobs[:0]
+	var over []doneView
 	for _, j := range a.jobs {
 		if match(j) {
 			if j.cancel != nil {
 				j.cancel()
 			}
 			a.emit("job-gone", j.ID)
+			switch {
+			case j.Status == "failed": // already remembered
+			case j.saved != "":
+				over = append(over, j.over("done"))
+			default:
+				over = append(over, j.over("stopped"))
+			}
 		} else {
 			kept = append(kept, j)
 		}
 	}
 	a.jobs = kept
+	a.remember(over...)
 }
 
-// Cancel stops one job, a whole batch, or everything if both are empty.
+func (j *job) over(status string) doneView {
+	v := doneView{jobView: j.jobView, Picture: j.saved, Ended: time.Now()}
+	v.Status, v.Progress = status, nil
+	if v.Picture == "" {
+		v.Picture = j.ImageID
+	}
+	return v
+}
+
+// remember must be called with a.mu held. The window hears of all of them at
+// once, because it would be dropped if it fell too many events behind.
+func (a *App) remember(over ...doneView) {
+	if len(over) == 0 {
+		return
+	}
+	a.done = append(a.done, over...)
+	a.done = slices.Clone(a.done[max(0, len(a.done)-maxDone):])
+	a.emit("jobs-done", over)
+}
+
+// Cancel stops one job, a whole batch, or everything if both are empty. In
+// that case failed jobs stay, so that they can still be tried again.
 func (a *App) Cancel(id, batch string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cancelLocked(func(j *job) bool {
-		return (id == "" && batch == "") || (id != "" && j.ID == id) || (batch != "" && j.Batch == batch)
+		return (id == "" && batch == "" && j.Status != "failed") || (id != "" && j.ID == id) || (batch != "" && j.Batch == batch)
 	})
 }
 
@@ -121,6 +162,7 @@ func (a *App) Retry(id string) {
 	for _, j := range a.jobs {
 		if j.ID == id && j.Status == "failed" {
 			j.Status, j.Error, j.tries = "queued", "", 0
+			a.done = slices.DeleteFunc(a.done, func(d doneView) bool { return d.ID == id })
 			a.emit("job", j.jobView)
 		}
 	}
@@ -212,6 +254,8 @@ func (a *App) finish(j *job, ctx context.Context, b backend.Backend, err error) 
 		a.conn.Status, a.conn.Error = "password", err.Error()
 		a.emit("conn", a.conn)
 	}
+	j.Status, j.Error = "failed", err.Error()
+	a.remember(j.over("failed"))
 	if j.Kind == "check" {
 		// A failed check is a note on the picture, not a job to deal with.
 		a.cancelLocked(func(o *job) bool { return o == j })
@@ -220,7 +264,6 @@ func (a *App) finish(j *job, ctx context.Context, b backend.Backend, err error) 
 		}
 		return
 	}
-	j.Status, j.Error = "failed", err.Error()
 	a.emit("job", j.jobView)
 }
 
@@ -421,6 +464,7 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 	if err != nil {
 		return fmt.Errorf("the picture could not be saved: %w", err)
 	}
+	j.saved = saved.ID
 	a.emit("image", saved)
 	// A fix is looked at again, unless that would cost money unasked.
 	auto := a.prefs.AutoCheck && (im.App == "" || im.App == inComics)
@@ -476,6 +520,7 @@ func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) err
 	if !ok {
 		return nil
 	}
+	j.saved = im.ID
 	a.emit("image", im)
 	if a.prefs.AutoFix && j.auto && c.Proposal != nil && !c.Proposal.Empty() && im.Depth < maxAutoFixes && worthFixing(c.Issues) {
 		f := a.fixJob(im, *c.Proposal)

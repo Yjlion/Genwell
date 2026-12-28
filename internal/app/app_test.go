@@ -187,6 +187,72 @@ func TestCancel(t *testing.T) {
 	if n := len(r.Lib.List()); n != 0 {
 		t.Errorf("%d pictures after cancelling", n)
 	}
+	if got := r.over(); got != "stopped stopped stopped" {
+		t.Error("remembered:", got)
+	}
+}
+
+// over is how the remembered jobs ended, oldest first.
+func (r *rig) over() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, d := range r.done {
+		out = append(out, d.Status)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestFinishedJobsAreRemembered(t *testing.T) {
+	t.Parallel()
+	r := start(t, fakekobold.Options{CleanChecks: true}, nil).connect()
+	failed := func() (id string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if len(r.jobs) == 1 && r.jobs[0].Status == "failed" {
+			id = r.jobs[0].ID
+		}
+		return
+	}
+	r.generate(one("a fox"))
+	r.wait("picture and check", func() bool { return r.idle() && r.over() == "done done" })
+	im := r.Lib.List()[0]
+	r.mu.Lock()
+	made, checked := r.done[0], r.done[1]
+	r.mu.Unlock()
+	if made.Kind != "image" || checked.Kind != "check" || made.Picture != im.ID || checked.Picture != im.ID || made.Progress != nil || made.Ended.IsZero() {
+		t.Errorf("%+v %+v", made, checked)
+	}
+
+	r.SetAuto(false, false)
+	r.fake.SetOptions(func(o *fakekobold.Options) { o.FailImages = true })
+	r.generate(one("a fox"))
+	r.wait("failure", func() bool { return r.over() == "done done failed" })
+	r.Cancel("", "") // leaves it to be tried again
+	id := failed()
+	if id == "" {
+		t.Fatal("stopping everything also dismissed the failed job")
+	}
+	r.fake.SetOptions(func(o *fakekobold.Options) { o.FailImages = false })
+	r.Retry(id)
+	r.wait("the second try", func() bool { return r.idle() && r.over() == "done done done" })
+
+	r.fake.SetOptions(func(o *fakekobold.Options) { o.FailImages = true })
+	r.generate(one("a fox"))
+	r.wait("another failure", func() bool { return failed() != "" })
+	r.Cancel(failed(), "")
+	if got := r.over(); !r.idle() || got != "done done done failed" {
+		t.Error("after dismissing it:", got)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for range maxDone + 5 {
+		r.remember((&job{}).over("stopped"))
+	}
+	if len(r.done) != maxDone {
+		t.Error(len(r.done), "jobs are kept")
+	}
 }
 
 func TestDroppedConnectionIsRecovered(t *testing.T) {

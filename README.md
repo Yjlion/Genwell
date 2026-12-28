@@ -1,6 +1,6 @@
 # Genwell
 
-A simple desktop app for making pictures, characters, chats and comics with local AI models. It can run entirely on your own machine, with no cloud or account needed. If you prefer, it can also use OpenAI, Gemini, Grok or Qwen with your own API key.
+A simple desktop app for making pictures, characters, chats and comics with local AI models. It can run entirely on your own machine, with no cloud or account needed. If you prefer, it can also use OpenAI, Google AI Studio (Gemini), Grok, Qwen, OpenRouter or Plugsky with your own API key.
 
 ![A picture in Genwell with one issue found and a Fix button](docs/screenshots/problem.png)
 

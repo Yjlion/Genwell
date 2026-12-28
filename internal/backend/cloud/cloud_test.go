@@ -56,7 +56,7 @@ func TestProbe(t *testing.T) {
 			t.Fatalf("%+v %v", caps, err)
 		}
 		for _, m := range append(caps.TextModels, caps.Models...) {
-			for _, no := range []string{"embedding", "transcribe", "video", "coder"} {
+			for _, no := range []string{"embed", "transcribe", "video", "coder", "batch", "~", "maker/", "pro-image", "micro", "glimmer", "qwen-vl"} {
 				if strings.Contains(m, no) {
 					t.Errorf("%s is offered", m)
 				}
@@ -78,6 +78,9 @@ func TestRetiredModel(t *testing.T) {
 	if m, l := pick([]string{"b-2"}, "mine", "a-1"); m != "mine" || !slices.Contains(l, "mine") {
 		t.Error("the chosen model was dropped:", m, l)
 	}
+	if m, _ := pick([]string{"google/gemini-3.7-flash", "google/gemini-3.9-flash", "zed/zed-1"}, "", "google/gemini-3.8-flash"); m != "google/gemini-3.9-flash" {
+		t.Error("replaced by something quite different:", m)
+	}
 	if m, _ := pick(nil, "", "a-1"); m != "a-1" {
 		t.Error("no list:", m)
 	}
@@ -86,6 +89,9 @@ func TestRetiredModel(t *testing.T) {
 func TestGenerate(t *testing.T) {
 	each(t, func(t *testing.T, id string) {
 		c, fake := client(t, id, fakekobold.CloudKey)
+		if _, err := c.Probe(bg); err != nil {
+			t.Fatal(err)
+		}
 		b, err := c.Generate(bg, backend.ImageRequest{Prompt: "a fox <lora:x:1>", Width: 1344, Height: 768, Seed: 7}, func(backend.Progress) {})
 		if err != nil {
 			t.Fatal(err)
@@ -110,10 +116,12 @@ func TestGenerate(t *testing.T) {
 			t.Error("first:", sent[0])
 		}
 		want := map[string][]string{
-			"openai": {`"size":"1344x768"`, `openai/v1/images/generations`},
-			"grok":   {`"aspect_ratio":"16:9"`, `"response_format":"b64_json"`},
-			"gemini": {`"aspect_ratio":"16:9"`, `"image_size":"1K"`, `"store":false`},
-			"qwen":   {`"size":"1344*768"`, `"seed":7`, `"prompt_extend":false`},
+			"openai":     {`"size":"1344x768"`, `openai/v1/images/generations`},
+			"grok":       {`"aspect_ratio":"16:9"`, `"response_format":"b64_json"`},
+			"gemini":     {`"aspect_ratio":"16:9"`, `"image_size":"1K"`, `"store":false`},
+			"openrouter": {`"aspect_ratio":"16:9"`, `"resolution":"1K"`, `"output_format":"png"`, `openrouter/v1/images"`},
+			"plugsky":    {`"size":"1792x1024"`, `"model":"plugsky-flux"`, `plugsky/v1/images/generations`},
+			"qwen":       {`"size":"1344*768"`, `"seed":7`, `"prompt_extend":false`},
 		}[id]
 		for _, w := range want {
 			if !strings.Contains(sent[0], w) {
@@ -146,7 +154,7 @@ func TestChat(t *testing.T) {
 		if !strings.Contains(string(j), "data:image/png;base64,") || !strings.Contains(string(j), "matching this JSON schema") || a.Body["model"] != c.ChatModel() {
 			t.Errorf("%.400s", j)
 		}
-		if _, has := a.Body["temperature"]; has && id != "qwen" {
+		if _, has := a.Body["temperature"]; has && id != "qwen" && id != "plugsky" {
 			t.Error("temperature is not accepted by every model")
 		}
 		if (id == "openai" || id == "grok") && a.Body["store"] != false {
@@ -247,7 +255,8 @@ func TestSizes(t *testing.T) {
 
 // Runs only with real keys, and costs a few cents for each: one question, one
 // picture and one edit. GENWELL_OPENAI_KEY, GENWELL_GEMINI_KEY,
-// GENWELL_GROK_KEY, GENWELL_QWEN_KEY and GENWELL_QWEN_REGION (intl, us or cn).
+// GENWELL_GROK_KEY, GENWELL_OPENROUTER_KEY, GENWELL_PLUGSKY_KEY,
+// GENWELL_QWEN_KEY and GENWELL_QWEN_REGION (intl, us or cn).
 func TestReal(t *testing.T) {
 	each(t, func(t *testing.T, id string) {
 		key := os.Getenv("GENWELL_" + strings.ToUpper(id) + "_KEY")

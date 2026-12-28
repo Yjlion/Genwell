@@ -7,7 +7,7 @@ import { Checks, Notes } from './Shared'
 import { Viewer } from './Viewer'
 import type { Picture, State } from './types'
 
-export function Images({ s, onConnect }: { s: State; onConnect: () => void }) {
+export function Images({ s, id, onConnect }: { s: State; id: string; onConnect: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const [plan, setPlan] = useState<Plan | null>(null)
   const [reuse, setReuse] = useState<Reuse | null>(null)
@@ -18,6 +18,12 @@ export function Images({ s, onConnect }: { s: State; onConnect: () => void }) {
   }, [s.images, s.jobs, filter.everything])
   const shown = useMemo(() => all.filter((st) => matches(st, filter)), [all, filter])
 
+  // A picture opened from elsewhere, once. location.replace leaves no trace for the back button.
+  useEffect(() => {
+    if (!id) return
+    setOpen(id)
+    location.replace('#images')
+  }, [id])
   useEffect(() => {
     if (open && !s.images.some((i) => i.id === open)) setOpen(null)
   }, [s.images, open])

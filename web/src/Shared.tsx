@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post } from './api'
 import { checker } from './Connect'
+import { chargesFor } from './costs'
 import type { Character, Picture, State } from './types'
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
@@ -43,7 +44,7 @@ export function Checks({ s }: { s: State }) {
   const online = conn.status === 'online'
   const looks = checker(s)
   return <>
-    <label className="switch" title={!conn.caps.vision ? 'Needs a vision model in koboldcpp, or a paid service' : 'Look at each new picture for mistakes' + (looks ? `. ${looks} charges for every check` : '')}>
+    <label className="switch" title={!conn.caps.vision ? 'Needs a vision model in koboldcpp, or a paid service' : 'Look at each new picture for mistakes' + (looks ? `. ${chargesFor(looks, 'check')}` : '')}>
       <input type="checkbox" checked={prefs.autoCheck} disabled={online && !conn.caps.vision}
         onChange={(e) => attempt(() => post('auto', { check: e.target.checked, fix: prefs.autoFix }))} />
       Check pictures

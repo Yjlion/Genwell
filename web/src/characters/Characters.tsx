@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { attempt, post, say } from '../api'
+import { chargedBy } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
 import { toPNG } from '../Import'
 import { go } from '../nav'
@@ -105,7 +106,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   const online = s.conn.status === 'online'
   const canThink = online && s.conn.caps.text
   const canDraw = online && s.conn.caps.image
-  const paid = s.prefs.services.find((x) => x.id === s.conn.service)?.name
+  const paid = s.prefs.services.find((x) => x.id === s.conn.service)
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
   async function write(what: string, f: (signal: AbortSignal) => Promise<Partial<Record<Key, string>>>) {
@@ -195,7 +196,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
           <Chips options={styles} value={c.style ?? ''} onPick={(style) => set({ style })} />
         </div>
         <button className="primary wide" disabled={!canDraw || !(c.look || c.about || c.idea)} onClick={draw}>Draw 4 portraits</button>
-        {paid && canDraw && <small>4 pictures, charged by {paid}.</small>}
+        {paid && canDraw && <small>4 pictures, {chargedBy(paid)}.</small>}
         <div className="row wrap">
           <button onClick={() => input.current!.click()}>Use my own picture</button>
           <input ref={input} type="file" accept="image/*" hidden aria-label="Portrait file" onChange={(e) => { own(e.target.files?.[0]); e.target.value = '' }} />

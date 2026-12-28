@@ -12,9 +12,9 @@ export type Conn = {
   service?: string // the paid service that draws, instead of url
   thinker?: { service: string; name: string; model: string; models?: string[]; error?: string } // writes and checks, if that is not left to whatever draws
 }
-/** A paid service, and what was chosen for it. */
+/** A service that needs a key, and what was chosen for it. plan: requests count towards a plan. passes: it hands them to other companies. */
 export type Service = {
-  id: string; name: string; regions?: { id: string; name: string }[]
+  id: string; name: string; known?: string; regions?: { id: string; name: string }[]; plan?: boolean; passes?: boolean
   ok: boolean; hasKey: boolean; kept: boolean; region: string; imageModel: string; chatModel: string
 }
 export type Box = { left: number; top: number; right: number; bottom: number }
@@ -33,9 +33,11 @@ export type Job = {
   status: 'queued' | 'running' | 'failed'; error?: string; imageId?: string; width: number; height: number
   progress?: { fraction: number; step: number; steps: number; eta: number; note?: string; preview?: string }
 }
+/** A job that is over. picture is what it made or looked at. */
+export type Done = Omit<Job, 'status' | 'progress'> & { status: 'done' | 'failed' | 'stopped'; picture?: string; ended: string }
 export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[]; app: string; me: { name: string; about: string } }
 export type State = {
-  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; images: Picture[]; draft: unknown; tray: boolean
+  version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; done: Done[]; images: Picture[]; draft: unknown; tray: boolean
   characters: Character[]; chats: ChatInfo[]; comics: ComicInfo[]; replies: Reply[]
 }
 export type Character = {

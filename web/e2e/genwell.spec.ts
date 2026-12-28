@@ -371,16 +371,36 @@ test.describe('slow pictures', () => {
     await page.getByRole('button', { name: 'Generate 4 pictures' }).click()
     await expect(page.getByText(/Step [5-9] of 28/)).toBeVisible()
     await shot('extra/progress')
-    await page.getByRole('button', { name: /Stop everything/ }).click()
+    await page.getByRole('button', { name: 'Jobs (4)' }).click()
+    const pending = page.getByRole('region', { name: 'Pending' })
+    const over = page.getByRole('region', { name: 'Completed' })
+    await expect(pending.getByRole('listitem')).toHaveCount(4)
+    await expect(pending.getByText(/Step \d+ of 28/)).toBeVisible()
+    await shot('extra/jobs-pending')
+    await pending.getByRole('button', { name: /^Stop (?!all)/ }).last().click()
+    await expect(pending.getByRole('listitem')).toHaveCount(3)
+    await pending.getByRole('button', { name: 'Stop all' }).click()
+    await expect(pending.getByText('Nothing is waiting.')).toBeVisible()
+    await expect(pending.getByRole('button', { name: 'Stop all' })).toBeDisabled()
+    await expect(over.getByText('Stopped')).toHaveCount(4)
+    await page.getByRole('button', { name: 'Close' }).click()
     await expect(page.getByText('Your pictures appear here')).toBeVisible()
     await rig.options({ FailImages: true, StepTime: 1e6 })
     await page.getByLabel('Pictures', { exact: true }).fill('1')
     await page.getByRole('button', { name: 'Generate', exact: true }).click()
     await expect(page.getByText(/video memory/)).toBeVisible({ timeout: 15_000 })
     await shot('extra/failed')
+    await page.getByRole('button', { name: 'Jobs', exact: true }).click()
+    await expect(over.getByText('Failed')).toBeVisible()
     await rig.options({ FailImages: false })
-    await page.getByRole('button', { name: 'Try again' }).click()
-    await expect(page.getByText('No issues found')).toBeVisible({ timeout: 15_000 })
+    await over.getByRole('button', { name: 'Try again' }).click()
+    await expect(over.getByText('Failed')).toHaveCount(0)
+    await expect(over.getByText('Done')).toHaveCount(2, { timeout: 15_000 }) // the picture and its check
+    await shot('jobs')
+    await over.getByRole('button', { name: /^Open/ }).first().click()
+    await expect(page.getByRole('button', { name: 'Show file' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('No issues found')).toBeVisible()
   })
 })
 
@@ -407,14 +427,45 @@ test('missing text model and changed settings', async ({ rig }) => {
 test('AI Horde asks before sending anything', async ({ rig }) => {
   const { page, shot } = rig
   await page.getByTitle('Connection').click()
-  await page.getByLabel('Address').fill('https://lite.koboldai.net/')
+  await page.getByLabel('Draw with').selectOption('lite.koboldai.net (AI Horde)')
+  await expect(page.getByLabel('Address')).toHaveCount(0)
+  await expect(page.getByLabel('AI Horde API key')).toHaveValue('')
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(page.getByText('not private')).toBeVisible()
   await shot('extra/horde')
   await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByLabel('Draw with').selectOption('koboldcpp')
+  await expect(page.getByLabel('Address')).toHaveValue(rig.fake)
   await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByTitle('Connection')).toContainText('juggernaut')
 })
+
+for (const [name, model, notice, by] of [
+  ['Google AI Studio', 'gemini-nano-banana-3', 'costs money', 'charged by Google AI Studio'],
+  ['OpenRouter', 'google/gemini-nano-banana-3', 'It passes them on', 'charged by OpenRouter'],
+  ['Plugsky', 'plugsky-flux', 'uses your plan', 'counted towards your Plugsky plan'],
+]) {
+  test(`${name} can be chosen and draws`, async ({ rig }) => {
+    const { page, shot } = rig
+    await page.getByTitle('Connection').click()
+    await page.getByLabel('Draw with').selectOption(name === 'Google AI Studio' ? name + ' (Gemini)' : name)
+    await page.getByLabel(name + ' API key').fill('test-key')
+    await page.getByRole('button', { name: 'Use ' + name }).click()
+    await expect(page.getByText(notice)).toBeVisible()
+    expect(await page.locator('.dialog').evaluate((d) => d.scrollWidth - d.clientWidth)).toBe(0) // nothing is cut off
+    await shot('extra/service-' + name.split(' ')[0].toLowerCase())
+    await page.getByRole('button', { name: 'Agree and use ' + name }).click()
+    await expect(page.getByLabel('Image model')).toHaveValue(model)
+    await page.getByRole('button', { name: 'Close' }).click()
+    await idea(page).fill('A red fox')
+    await page.getByRole('button', { name: 'Improve my prompt' }).click()
+    await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+    await expect(page.getByText('1 picture, ' + by)).toBeVisible()
+    await page.getByRole('button', { name: 'Generate', exact: true }).click()
+    await expect(page.getByRole('button', { name: /^Open (?!folder)/ })).toBeVisible({ timeout: 15_000 })
+    await shot('extra/drawn-' + name.split(' ')[0].toLowerCase())
+  })
+}
 
 test('a paid service draws, edits, checks and hands back', async ({ rig }) => {
   const { page, shot, data } = rig
@@ -461,7 +512,7 @@ test('a paid service draws, edits, checks and hands back', async ({ rig }) => {
   await page.keyboard.press('Escape')
 
   await page.getByTitle('Connection').click()
-  await page.getByLabel('Draw with').selectOption('koboldcpp or AI Horde')
+  await page.getByLabel('Draw with').selectOption('koboldcpp')
   await expect(page.getByLabel('Address')).toHaveValue(rig.fake)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(page.getByTitle('Connection')).toContainText('juggernaut')

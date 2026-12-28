@@ -2,10 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post, say } from './api'
 import type { Conn, Service, State } from './types'
 
-/** The paid service that looks at pictures, if any. */
-export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service))?.name
+/** The service that looks at pictures, if any. */
+export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service))
 
 export const modelName = (c: Conn) => c.caps.imageModel || (c.caps.image ? 'Image model' : 'No image model')
+
+const hordeURL = 'https://lite.koboldai.net/'
 
 /** A modal that uses the browser's own dialog, so focus and Esc just work. */
 export function Dialog({ title, onClose, children, side }: { title: string; onClose: () => void; children: ReactNode; side?: boolean }) {
@@ -27,17 +29,17 @@ export function Dialog({ title, onClose, children, side }: { title: string; onCl
 export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   const { conn, prefs } = s
   const horde = conn.caps.kind === 'horde'
-  const home = conn.url || prefs.url // the last server that was not a paid service
-  const [draw, setDraw] = useState(conn.service ?? '')
+  const home = conn.url || prefs.url // the last server that needed no API key
+  const [draw, setDraw] = useState(conn.service ?? (home === hordeURL ? 'horde' : ''))
   const [think, setThink] = useState(conn.thinker?.service ?? '')
-  const [url, setUrl] = useState(home)
+  const [url, setUrl] = useState(home === hordeURL ? prefs.recent.find((u) => u !== hordeURL) ?? 'http://127.0.0.1:5001' : home)
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(prefs.remember)
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function go(extra: object = {}, to = url) {
+  async function go(extra: object = {}, to = draw === 'horde' ? hordeURL : url) {
     setBusy(true)
     setError('')
     try {
@@ -56,30 +58,31 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   const c = conn.caps
   const online = conn.status === 'online'
   const service = (id: string) => prefs.services.find((x) => x.id === id)
-  const choices = prefs.services.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)
+  const choices = prefs.services.map((x) => <option key={x.id} value={x.id}>{x.known ? `${x.name} (${x.known})` : x.name}</option>)
   return (
     <Dialog title="Connection" onClose={onClose}>
       <label className="field">
         <span>Draw with</span>
-        <select value={draw} onChange={(e) => setDraw(e.target.value)}>
-          <option value="">koboldcpp or AI Horde</option>
-          <optgroup label="Paid services">{choices}</optgroup>
+        <select value={draw} onChange={(e) => { setDraw(e.target.value); setPassword(''); setConsent(false); setError('') }}>
+          <option value="">koboldcpp</option>
+          <option value="horde">lite.koboldai.net (AI Horde)</option>
+          <optgroup label="Services that need a key">{choices}</optgroup>
         </select>
       </label>
       {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} model={c.imageModel} models={c.models} checks={!conn.thinker} />}
-      {!draw && <form onSubmit={(e) => { e.preventDefault(); go() }}>
-        <label className="field">
+      {(!draw || draw === 'horde') && <form onSubmit={(e) => { e.preventDefault(); go() }}>
+        {!draw && <label className="field">
           <span>Address</span>
           <input value={url} list="recent" autoFocus spellCheck={false} onChange={(e) => { setUrl(e.target.value); setConsent(false) }} placeholder="http://127.0.0.1:5001" />
-          <datalist id="recent">{['http://127.0.0.1:5001', 'https://lite.koboldai.net/', ...prefs.recent].filter((u, i, l) => l.indexOf(u) === i).map((u) => <option key={u} value={u} />)}</datalist>
-          <small>Your own koboldcpp, one elsewhere on your network, a tunnel address, or lite.koboldai.net.</small>
-        </label>
+          <datalist id="recent">{['http://127.0.0.1:5001', ...prefs.recent].filter((u, i, l) => u !== hordeURL && l.indexOf(u) === i).map((u) => <option key={u} value={u} />)}</datalist>
+          <small>Your own koboldcpp, one elsewhere on your network, or a tunnel address.</small>
+        </label>}
         <label className="field">
-          <span>Password or AI Horde key</span>
+          <span>{draw ? 'AI Horde API key' : 'Password'}</span>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off"
-            placeholder={prefs.hasPassword ? 'Leave empty to keep the current one' : 'Only if the server has one'} />
+            placeholder={prefs.hasPassword && (draw ? hordeURL : url) === home ? 'Leave empty to keep the current one' : draw ? 'Optional. Without one you wait longer' : 'Only if the server has one'} />
         </label>
-        <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Remember the password</label>
+        <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />{draw ? 'Remember the key' : 'Remember the password'}</label>
         {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it.</small>}
         {error && <p className="error" role="alert">{error}</p>}
         {consent ? (
@@ -88,7 +91,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
             <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, chats, characters and comic scripts, and any pictures you check, fix or change, including your own photos, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
             <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>Use AI Horde</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
           </div>
-        ) : <div className="row"><button className="primary" disabled={busy || !url.trim()}>{busy ? 'Connecting…' : 'Connect'}</button></div>}
+        ) : <div className="row"><button className="primary" disabled={busy || (!draw && !url.trim())}>{busy ? 'Connecting…' : 'Connect'}</button></div>}
       </form>}
 
       <label className="field">
@@ -98,7 +101,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           if (!e.target.value && conn.thinker) attempt(() => post('think', {}))
         }}>
           <option value="">The same as drawing</option>
-          <optgroup label="Paid services">{choices}</optgroup>
+          <optgroup label="Services that need a key">{choices}</optgroup>
         </select>
         <small>Writes prompts, plans sets and looks for mistakes.</small>
       </label>
@@ -113,7 +116,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
       )}
       {online && !horde && !conn.service && !draw && (c.admin ? <Switch onDone={onClose} />
         : <small>To change models from here, turn on admin mode in koboldcpp and choose a folder with your saved settings files (.kcpps).</small>)}
-      {online && horde && c.models && (
+      {online && horde && (!draw || draw === 'horde') && c.models && (
         <label className="field">
           <span>Image model on AI Horde</span>
           <select value={c.imageModel} disabled={busy} onChange={(e) => go({ hordeModel: e.target.value }, conn.url)}>{c.models.map((m) => <option key={m}>{m}</option>)}</select>
@@ -136,9 +139,9 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   )
 }
 
-/** Chooses a paid service, for drawing ("cloud") or for writing and checking ("think"). */
+/** Chooses a service, for drawing ("cloud") or for writing and checking ("think"). */
 function Paid({ service, path, active, model, models, checks }: { service: Service; path: 'cloud' | 'think'; active: boolean; model: string; models?: string[]; checks: boolean }) {
-  const { id, name, regions } = service
+  const { id, name, regions, plan, passes } = service
   const [key, setKey] = useState('')
   const [region, setRegion] = useState(service.region || regions?.[0].id || '')
   const [remember, setRemember] = useState(service.kept)
@@ -169,7 +172,7 @@ function Paid({ service, path, active, model, models, checks }: { service: Servi
         <span>{name} API key</span>
         <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off"
           placeholder={service.hasKey ? 'Leave empty to keep the current one' : 'From your account with ' + name} />
-        <small>{name} charges your account for API use. A subscription to its app normally does not cover it.</small>
+        <small>{plan ? `Requests count towards your ${name} plan. The free plan can write and check, but not draw.` : passes ? `${name} charges your account for API use.` : `${name} charges your account for API use. A subscription to its app normally does not cover it.`}</small>
       </label>
       {regions && (
         <label className="field">
@@ -179,7 +182,7 @@ function Paid({ service, path, active, model, models, checks }: { service: Servi
         </label>
       )}
       <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Remember the key</label>
-      {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it and spend your money.</small>}
+      {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it and {plan ? 'use up your plan' : 'spend your money'}.</small>}
       {active && models && models.length > 0 && (
         <label className="field">
           <span>{path === 'cloud' ? 'Image model' : 'Text and vision model'}</span>
@@ -189,10 +192,10 @@ function Paid({ service, path, active, model, models, checks }: { service: Servi
       {error && <p className="error" role="alert">{error}</p>}
       {consent ? (
         <div className="consent">
-          <h3>This sends your work to {name} and costs money</h3>
-          <p>Your prompts{checks || path === 'think' ? ', chats, characters and comic scripts' : ' and character portraits'}, and any pictures you {path === 'think' ? 'check' : checks ? 'edit, fix or check' : 'edit or fix'}, including your own photos, are sent to {name}, whose terms and privacy policy apply. Every {path === 'cloud' ? checks ? 'picture, piece of writing, chat reply and check' : 'picture' : 'piece of writing, chat reply and check'} is charged to your account there.</p>
+          <h3>This sends your work to {name} and {plan ? 'uses your plan' : 'costs money'}</h3>
+          <p>Your prompts{checks || path === 'think' ? ', chats, characters and comic scripts' : ' and character portraits'}, and any pictures you {path === 'think' ? 'check' : checks ? 'edit, fix or check' : 'edit or fix'}, including your own photos, are sent to {name}, whose terms and privacy policy apply.{passes && ' It passes them on to the company behind the model you choose, which has its own.'} Every {path === 'cloud' ? checks ? 'picture, piece of writing, chat reply and check' : 'picture' : 'piece of writing, chat reply and check'} {plan ? 'counts towards your plan' : 'is charged to your account'} there.</p>
           {checks && <p>Automatic checks will be switched off, so pictures are only checked when you ask. You can switch them back on at the top of the window.</p>}
-          <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>{busy ? 'Connecting…' : `Agree and use ${name}`}</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
+          <div className="row wrap"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>{busy ? 'Connecting…' : `Agree and use ${name}`}</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
         </div>
       ) : (!active || changed) && <div className="row"><button className="primary" disabled={busy || (!key.trim() && !service.hasKey)}>{busy ? 'Connecting…' : active ? 'Save' : `Use ${name}`}</button></div>}
     </form>

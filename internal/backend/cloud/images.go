@@ -1,13 +1,17 @@
 package cloud
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +71,10 @@ func (c *Client) Generate(ctx context.Context, r backend.ImageRequest, progress 
 		return c.gemini(ctx, r, inputs, busy)
 	case "qwen":
 		return c.qwen(ctx, r, inputs, busy)
+	case "openrouter":
+		return c.viaOpenRouter(ctx, r, inputs, busy)
+	case "plugsky":
+		return c.viaPlugsky(ctx, r, inputs, busy)
 	}
 	return c.openAI(ctx, r, inputs, busy)
 }
@@ -106,6 +114,11 @@ func (c *Client) openAI(ctx context.Context, r backend.ImageRequest, inputs [][]
 			body["images"] = list
 		}
 	}
+	return c.draw(ctx, path, body, busy)
+}
+
+// draw sends a request that is answered the way OpenAI does.
+func (c *Client) draw(ctx context.Context, path string, body any, busy func()) ([]byte, error) {
 	var out struct {
 		Data []struct {
 			B64 string `json:"b64_json"`
@@ -124,6 +137,60 @@ func (c *Client) openAI(ctx context.Context, r backend.ImageRequest, inputs [][]
 		}
 	}
 	return nil, c.nothing("")
+}
+
+// viaOpenRouter only sends what the model is listed to understand, because some
+// refuse anything else.
+func (c *Client) viaOpenRouter(ctx context.Context, r backend.ImageRequest, inputs [][]byte, busy func()) ([]byte, error) {
+	d := c.drawer(r.Model)
+	body := map[string]any{"model": r.Model, "prompt": words(r), "n": 1}
+	if slices.Contains(d.formats, "png") {
+		body["output_format"] = "png"
+	}
+	res := "1K"
+	if max(r.Width, r.Height) >= large {
+		res = "2K"
+	}
+	if slices.Contains(d.resolutions, res) {
+		body["resolution"] = res
+	}
+	if d.seed && r.Seed > 0 {
+		body["seed"] = r.Seed
+	}
+	if len(inputs) == 0 && len(d.shapes) > 0 { // an edited picture keeps its own shape
+		body["aspect_ratio"] = nearest(r.Width, r.Height, d.shapes...)
+	}
+	var list []any
+	for _, b := range inputs {
+		list = append(list, map[string]any{"type": "image_url", "image_url": map[string]any{"url": dataURL(b)}})
+	}
+	if len(list) > 0 {
+		body["input_references"] = list
+	}
+	return c.draw(ctx, "/v1/images", body, busy)
+}
+
+// viaPlugsky changes one picture at a time, with a model of its own choosing.
+func (c *Client) viaPlugsky(ctx context.Context, r backend.ImageRequest, inputs [][]byte, busy func()) ([]byte, error) {
+	if len(inputs) == 0 {
+		shape := map[string]string{"1:1": "1024x1024", "16:9": "1792x1024", "9:16": "1024x1792"}[nearest(r.Width, r.Height, "1:1", "16:9", "9:16")]
+		return c.draw(ctx, "/v1/images/generations", map[string]any{"model": r.Model, "prompt": words(r), "n": 1,
+			"size": shape, "response_format": "b64_json"}, busy)
+	}
+	kind := http.DetectContentType(inputs[0])
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	_ = w.WriteField("prompt", words(r))
+	part, err := w.CreatePart(textproto.MIMEHeader{"Content-Type": {kind},
+		"Content-Disposition": {`form-data; name="image"; filename="picture.` + strings.TrimPrefix(kind, "image/") + `"`}})
+	if err != nil {
+		return nil, err
+	}
+	_, _ = part.Write(inputs[0])
+	if err = w.Close(); err != nil {
+		return nil, err
+	}
+	return c.draw(ctx, "/v1/images/edits", upload{w.FormDataContentType(), b.Bytes()}, busy)
 }
 
 func (c *Client) gemini(ctx context.Context, r backend.ImageRequest, inputs [][]byte, busy func()) ([]byte, error) {
