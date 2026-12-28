@@ -400,6 +400,7 @@ test.describe('slow pictures', () => {
     await over.getByRole('button', { name: /^Open/ }).first().click()
     await expect(page.getByRole('button', { name: 'Show file' })).toBeVisible()
     await page.keyboard.press('Escape')
+    await expect(page.locator('dialog')).toHaveCount(0) // it is removed a moment after it closes
     await expect(page.getByText('No issues found')).toBeVisible()
   })
 })
