@@ -44,6 +44,7 @@ Rough times for one 1024×1024 picture on a laptop with an RTX 4060 (8 GB), usin
 | Model | Steps | New picture | Edit |
 |---|---|---|---|
 | Flux 2 klein 4B | 4 | 14 seconds | 25 seconds |
+| Z-Image Turbo | 9 | 32 seconds | – |
 | Flux 3 klein | 16 | 39 seconds | 1½ minutes |
 | MOSS-Image SFT | 30 | 2¾ minutes | – |
 
