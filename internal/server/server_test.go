@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -103,5 +104,13 @@ func TestPortAndTokenAreKept(t *testing.T) {
 	_ = os.WriteFile(file, []byte("short"), 0o600)
 	if tok := KeptToken(file); len(tok) != 48 || tok != KeptToken(file) {
 		t.Error("a damaged key should be replaced")
+	}
+}
+
+func TestFilesAreNeverShown(t *testing.T) {
+	w := httptest.NewRecorder()
+	download(w, []byte("<script>"), `Ünsafe "page".html`, "application/octet-stream")
+	if how := w.Header().Get("Content-Disposition"); !strings.HasPrefix(how, "attachment; filename") || w.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Error(w.Header())
 	}
 }

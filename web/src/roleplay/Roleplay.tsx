@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { attempt, openChat, post, useChat } from '../api'
 import { Dialog } from '../Connect'
-import { Failed, Progress, stacks } from '../Gallery'
+import { Drawn, Edit, useFollow, Versions } from '../chat/Conversation'
+import { stacks } from '../Gallery'
 import { go } from '../nav'
 import { Chips, Empty, Face, Notes, useAutosave } from '../Shared'
 import { styles } from '../characters/Characters'
@@ -10,11 +11,12 @@ import type { Chat, Message, State } from '../types'
 
 type Props = { s: State; id: string; onConnect: () => void }
 
-export function ChatRoom({ s, id, onConnect }: Props) {
+export function Roleplay({ s, id, onConnect }: Props) {
   const chat = useChat()
+  const chats = s.chats.filter((c) => !c.kind)
   const [picking, setPicking] = useState(false)
   const [me, setMe] = useState(false)
-  const known = s.chats.some((c) => c.id === id)
+  const known = chats.some((c) => c.id === id)
   useEffect(() => { attempt(() => openChat(known ? id : '')) }, [id, known])
   useEffect(() => () => { openChat('') }, [])
 
@@ -23,8 +25,8 @@ export function ChatRoom({ s, id, onConnect }: Props) {
       <aside className="composer">
         <button className="primary wide" onClick={() => setPicking(true)}>New chat</button>
         <nav className="chats" aria-label="Chats">
-          {s.chats.map((c) => (
-            <a key={c.id} href={'#chat/' + c.id} aria-current={c.id === id ? 'page' : undefined}>
+          {chats.map((c) => (
+            <a key={c.id} href={'#roleplay/' + c.id} aria-current={c.id === id ? 'page' : undefined}>
               <span className="faces">{c.members.slice(0, 3).map((m) => <Face key={m} s={s} c={s.characters.find((x) => x.id === m)} name={c.names[m]} />)}</span>
               <span><b>{c.title}</b><small>{s.replies.some((r) => r.chat === c.id) ? 'Writing…' : new Date(c.updated).toLocaleDateString([], { day: 'numeric', month: 'short' })}</small></span>
             </a>
@@ -35,13 +37,13 @@ export function ChatRoom({ s, id, onConnect }: Props) {
       {chat && chat.id === id ? <Room key={id} s={s} chat={chat} onConnect={onConnect} /> : (
         <main className="stage">
           <Notes s={s} onConnect={onConnect} pictures={false} />
-          {!known && <Empty title={s.chats.length ? 'Choose a chat' : 'Who would you like to talk to?'}>
+          {!known && <Empty title={chats.length ? 'Choose a chat' : 'Who would you like to talk to?'}>
             <p>{s.characters.length ? 'Start a new chat with one character, or with several at once.' : 'Build a character first, or import a card. Then you can chat with them here.'}</p>
             <button className="primary" onClick={() => (s.characters.length ? setPicking(true) : go('characters'))}>{s.characters.length ? 'New chat' : 'Go to Characters'}</button>
           </Empty>}
         </main>
       )}
-      {picking && <Picker s={s} onClose={() => setPicking(false)} onPick={(members) => attempt(async () => { go('chat', (await post<{ id: string }>('chats/new', { members })).id); setPicking(false) })} />}
+      {picking && <Picker s={s} onClose={() => setPicking(false)} onPick={(members) => attempt(async () => { go('roleplay', (await post<{ id: string }>('chats/new', { members })).id); setPicking(false) })} />}
       {me && <Me s={s} onClose={() => setMe(false)} />}
     </div>
   )
@@ -97,8 +99,6 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
   const [options, setOptions] = useState(false)
   const [editing, setEditing] = useState('')
   const [open, setOpen] = useState<string | null>(null)
-  const list = useRef<HTMLDivElement>(null)
-  const follow = useRef(true) // stay at the end while text arrives
   const path = 'chats/' + chat.id
   const reply = s.replies.find((r) => r.chat === chat.id)
   const online = s.conn.status === 'online' && s.conn.caps.text
@@ -109,9 +109,8 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
   const pics = stacks(s.images.filter(mine), s.jobs.filter(mine))
   const person = (id: string) => s.characters.find((c) => c.id === id)
   const nameOf = (id: string) => (id ? person(id)?.name || chat.names[id] || 'Unnamed' : s.prefs.me.name || 'You')
-  const down = () => { if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight }
+  const { list, follow, down, onScroll } = useFollow([chat.messages, reply?.text, reply?.who, s.jobs, s.images])
 
-  useLayoutEffect(down, [chat.messages, reply?.text, reply?.who, s.jobs, s.images])
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
   const send = () => {
@@ -130,24 +129,12 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
         <h2>{chat.title}</h2><span className="grow" />
         <button className="quiet" onClick={() => setOptions(true)}>Chat settings</button>
       </header>
-      <div className="messages" ref={list} role="log" aria-label="Messages" tabIndex={0} onScroll={(e) => { const d = e.currentTarget; follow.current = d.scrollHeight - d.scrollTop - d.clientHeight < 60 }}>
+      <div className="messages" ref={list} role="log" aria-label="Messages" tabIndex={0} onScroll={onScroll}>
         <Notes s={s} onConnect={onConnect} pictures={false} />
         {chat.scenario && <p className="scene hint">{chat.scenario}</p>}
         {!chat.messages.length && <p className="scene hint">Write the first message.</p>}
         {chat.messages.map((m) => {
-          if (m.picture) {
-            const st = pics.find((x) => x.batch === m.id)
-            const pic = st?.versions.at(-1)
-            const job = st?.making ?? st?.fixing
-            return (
-              <figure key={m.id} className="drawn">
-                {pic && <button className="open" aria-label="Open the picture" onClick={() => setOpen(pic.id)}><img src={`/api/images/${pic.id}/file`} alt="The scene" onLoad={down} style={{ aspectRatio: `${pic.settings.width} / ${pic.settings.height}` }} /></button>}
-                {job && (job.status === 'failed' ? <Failed job={job} /> : <Progress job={job} />)}
-                {!st && <p className="hint">This picture was not drawn.</p>}
-                <button className="quiet small" onClick={() => change(m, { delete: true })}>Remove picture</button>
-              </figure>
-            )
-          }
+          if (m.picture) return <Drawn key={m.id} s={s} m={m} pics={pics} onOpen={setOpen} onLoad={down} onRemove={() => change(m, { delete: true })} />
           const again = reply?.message === m.id
           const shown = again ? reply!.text : m.texts[m.at] ?? ''
           const name = nameOf(m.who)
@@ -158,11 +145,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
                 <b>{name}</b>
                 {editing === m.id ? <Edit text={shown} onCancel={() => setEditing('')} onSave={(t) => change(m, { text: t })} /> : shown ? <Text text={shown} /> : <p className="hint">{waiting}</p>}
                 {editing !== m.id && !reply && <div className="acts">
-                  {m.texts.length > 1 && <span className="row">
-                    <button className="quiet small" aria-label="Previous version" disabled={m.at === 0} onClick={() => change(m, { at: m.at - 1 })}>‹</button>
-                    <small>{m.at + 1} of {m.texts.length}</small>
-                    <button className="quiet small" aria-label="Next version" disabled={m.at === m.texts.length - 1} onClick={() => change(m, { at: m.at + 1 })}>›</button>
-                  </span>}
+                  <Versions m={m} onPick={(at) => change(m, { at })} />
                   {m === last && m.who && <button className="quiet small" disabled={!online} onClick={() => { follow.current = true; change(m, { rewrite: true }) }}>Regenerate</button>}
                   <button className="quiet small" onClick={() => setEditing(m.id)}>Edit</button>
                   <button className="quiet small" onClick={() => confirm('Delete this message?') && change(m, { delete: true })}>Delete</button>
@@ -201,16 +184,6 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
   )
 }
 
-function Edit({ text, onSave, onCancel }: { text: string; onSave: (t: string) => void; onCancel: () => void }) {
-  const [t, setT] = useState(text)
-  return (
-    <div className="field">
-      <textarea aria-label="Edit message" rows={5} value={t} autoFocus onChange={(e) => setT(e.target.value)} />
-      <div className="row"><button className="primary" disabled={!t.trim()} onClick={() => onSave(t)}>Save</button><button onClick={onCancel}>Cancel</button></div>
-    </div>
-  )
-}
-
 function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => void }) {
   const [v, setV] = useState({ title: chat.title, scenario: chat.scenario, takeTurns: chat.takeTurns, style: chat.style, members: chat.members })
   const [memory, setMemory] = useState<string | null>(null) // as edited here
@@ -237,7 +210,7 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
           <small>Once a chat gets long, older messages are summarised here, so that they are not forgotten. You can correct it or add to it.</small>
           {memory !== null && memory !== chat.memory && <button onClick={() => attempt(async () => { await post(`chats/${chat.id}/change`, { memory }); setMemory(null) })}>Save memory</button>}
         </div>
-        <button onClick={() => confirm('Delete this chat and its pictures? This cannot be undone.') && attempt(async () => { await post(`chats/${chat.id}/delete`); onClose(); go('chat') })}>Delete chat</button>
+        <button onClick={() => confirm('Delete this chat and its pictures? This cannot be undone.') && attempt(async () => { await post(`chats/${chat.id}/delete`); onClose(); go('roleplay') })}>Delete chat</button>
       </div>
     </Dialog>
   )

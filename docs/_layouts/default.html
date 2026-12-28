@@ -16,7 +16,7 @@
 <header class="top">
   <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/icon.svg' | relative_url }}" alt="" width="28" height="28">Genwell</a>
   <nav aria-label="Pages">
-    {% assign names = "getting-started,using-genwell,characters,chat,comics,models,building" | split: "," %}{% assign labels = "Getting started,Images,Characters,Chat,Comics,Models,Building" | split: "," %}
+    {% assign names = "getting-started,using-genwell,chat,characters,roleplay,comics,models,building" | split: "," %}{% assign labels = "Getting started,Images,Chat,Characters,Roleplay,Comics,Models,Building" | split: "," %}
     {% for n in names %}{% assign url = "/" | append: n | append: ".html" %}<a href="{{ url | relative_url }}"{% if page.url == url %} aria-current="page"{% endif %}>{{ labels[forloop.index0] }}</a>
     {% endfor %}<a href="https://github.com/yjlion/genwell">GitHub</a>
   </nav>

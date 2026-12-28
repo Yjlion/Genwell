@@ -223,6 +223,8 @@ func (a *App) overlay(c backend.Caps) backend.Caps {
 	if t := a.conn.Thinker; t != nil {
 		ok := t.Error == ""
 		c.Text, c.Vision, c.TextModel, c.Context = ok, ok, t.Model, 32768
+		// Speech and search stay with koboldcpp, but this model hears nothing.
+		c.Hear = false
 	}
 	return c
 }

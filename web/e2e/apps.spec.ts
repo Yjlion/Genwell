@@ -1,4 +1,4 @@
-// Tests of the home screen, Characters, Chat and Comics.
+// Tests of the home screen, Characters, Roleplay and Comics.
 import type { Page } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,7 +24,7 @@ test.describe('home', () => {
     const { page, shot } = rig
     await expect(page.getByRole('heading', { name: 'What would you like to make?' })).toBeVisible()
     await shot('home')
-    for (const [app, sign] of [['Images', 'Your pictures appear here'], ['Characters', 'Nobody here yet'], ['Chat', 'Who would you like to talk to?'], ['Comics', 'No comics yet']]) {
+    for (const [app, sign] of [['Images', 'Your pictures appear here'], ['Chat', 'What can I help with?'], ['Characters', 'Nobody here yet'], ['Roleplay', 'Who would you like to talk to?'], ['Comics', 'No comics yet']]) {
       await button(page, 'Genwell home').click()
       await page.getByRole('main').getByRole('link', { name: new RegExp('^' + app) }).click()
       await expect(page.getByText(sign)).toBeVisible()
@@ -108,7 +108,7 @@ test('character cards go out and come back', async ({ rig }) => {
   await expect(page.getByRole('alert')).toContainText('no character in this file')
 })
 
-test('chat: answer, rewrite, edit, delete', async ({ rig }) => {
+test('roleplay: answer, rewrite, edit, delete', async ({ rig }) => {
   const { page, shot } = rig
   await build(rig)
   await button(page, 'Comic book').click()
@@ -148,7 +148,7 @@ test('chat: answer, rewrite, edit, delete', async ({ rig }) => {
   await button(page, 'Draw this scene').click()
   await expect(page.getByRole('img', { name: 'The scene' })).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: 'Regenerate' }).waitFor() // still there after a picture
-  await shot('chat')
+  await shot('roleplay')
   await page.reload()
   await expect(page.getByText('What about the storm?').first()).toBeVisible()
   page.on('dialog', (d) => d.accept())
@@ -161,7 +161,7 @@ test('chat: answer, rewrite, edit, delete', async ({ rig }) => {
   await page.getByLabel('What they remember').fill('Ann owes Mira money.')
   await button(page, 'Save memory').click()
   await expect(button(page, 'Save memory')).toHaveCount(0)
-  await shot('extra/chat-settings')
+  await shot('extra/roleplay-settings')
   await button(page, 'Close').click()
   await expect(page.getByText('A cellar under the harbour')).toBeVisible()
 })
@@ -188,7 +188,7 @@ test('a group takes turns, or waits to be asked', async ({ rig }) => {
   const { page, shot } = rig
   await build(rig)
   await build(rig, 'Tom')
-  await nav(page, 'Chat').click()
+  await nav(page, 'Roleplay').click()
   await button(page, 'New chat').first().click()
   await page.getByLabel('Mira').check()
   await page.getByLabel('Tom').check()
@@ -297,7 +297,7 @@ test('a comic, from an idea to a file', async ({ rig }) => {
 test('without a text model, everything can be done by hand', async ({ rig }) => {
   const { page } = rig
   await rig.options({ NoText: true })
-  await nav(page, 'Chat').click()
+  await nav(page, 'Roleplay').click()
   await expect(page.getByText('Chatting needs a text model')).toBeVisible({ timeout: 10_000 })
   await nav(page, 'Comics').click()
   await button(page, 'New comic').click()
@@ -315,10 +315,10 @@ test('narrow windows and the dark theme', async ({ rig }) => {
   await build(rig)
   await button(page, 'Chat with Mira').click()
   await page.emulateMedia({ colorScheme: 'dark' })
-  await shot('extra/dark-chat')
+  await shot('extra/dark-roleplay')
   await page.setViewportSize({ width: 600, height: 800 })
   await expect(page.getByLabel('Your message')).toBeInViewport()
-  await shot('extra/narrow-chat')
+  await shot('extra/narrow-roleplay')
   for (const app of ['Characters', 'Comics', 'Images']) {
     await nav(page, app).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(600)

@@ -52,7 +52,7 @@ If AI Horde or a [paid service](getting-started.md#paid-services) does the work,
 - **Pending:** what is being made now and what comes after it. Stop one, or press **Stop all**.
 - **Completed:** what finished, failed or was stopped since Genwell started, up to the last 200. Open a picture, or try a failed one again.
 
-Chat replies and improved prompts are not in the list. They have a button of their own.
+Chat and roleplay replies and improved prompts are not in the list. They have a button of their own.
 
 ![The list of jobs, with pending ones above completed ones](screenshots/jobs.png)
 

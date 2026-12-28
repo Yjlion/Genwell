@@ -2,7 +2,7 @@ export type Settings = { width: number; height: number; steps: number; cfg: numb
 export type Override = { steps?: number; cfg?: number; guidance?: number; sampler?: string; scheduler?: string; side?: number }
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean; oneStep: boolean; maxSide: number }
 export type Caps = {
-  kind: string; version: string; image: boolean; text: boolean; vision: boolean; context: number; admin: number; upscaler: boolean; imageModel: string; textModel: string
+  kind: string; version: string; image: boolean; text: boolean; vision: boolean; context: number; hear: boolean; transcribe: boolean; speak: boolean; search: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
   models?: string[]; textModels?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {
@@ -45,13 +45,18 @@ export type Character = {
   greetings?: string[]; examples: string; look: string; style?: string; avatar?: string
 }
 export type ChatInfo = {
-  id: string; title: string; members: string[]; names: Record<string, string>; scenario: string; takeTurns: boolean; style: string
+  id: string; kind?: 'assistant'; title: string; instructions?: string; members: string[]; names: Record<string, string>; scenario: string; takeTurns: boolean; style: string
   memory: string; ownMemory: boolean; upto: string; created: string; updated: string
 }
-export type Message = { id: string; who: string; texts: string[]; at: number; picture?: boolean; created: string }
+/** Something added to a message. said is what a sound says, once it was written down. */
+export type Attachment = { id: string; name: string; kind: 'picture' | 'sound' | 'file'; size: number; said?: string; heard?: boolean }
+export type Message = {
+  id: string; who: string; texts: string[]; at: number; picture?: boolean; created: string
+  files?: Attachment[]; draw?: boolean; web?: boolean; query?: string; found?: { title: string; url: string; text: string }[]; note?: string
+}
 export type Chat = ChatInfo & { messages: Message[] }
 /** A message that is being written. */
-export type Reply = { chat: string; who: string; message?: string; text: string }
+export type Reply = { chat: string; who: string; message?: string; text: string; step?: string }
 export type ComicInfo = { id: string; title: string; pages: number; cover?: string; rev: number; created: string; updated: string }
 export type Item = { title: string; prompt: string }
 export type Shape = 'square' | 'portrait' | 'landscape' | 'wide'

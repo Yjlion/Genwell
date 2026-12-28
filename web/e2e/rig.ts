@@ -13,7 +13,7 @@ const bin = resolve('..', 'dist', 'genwell-test' + exe)
 const fakeBin = resolve('..', 'dist', 'fakekobold' + exe)
 const shots = process.env.SHOTS
 
-export type Rig = { page: Page; data: string; fake: string; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null }>; shot: (name: string) => Promise<void> }
+export type Rig = { page: Page; data: string; fake: string; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null; extras: any[] }>; shot: (name: string) => Promise<void> }
 
 const freePort = () => new Promise<number>((ok) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)) })

@@ -6,14 +6,15 @@ A simple desktop app for making pictures, characters, chats and comics with loca
 
 *The picture shown is a test pattern, not the output of an image model.*
 
-Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together. It is one program with four apps:
+Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together. It is one program with five apps:
 
 - **Images** turns an idea into pictures, looks for mistakes and fixes them.
+- **Chat** answers questions, reads your pictures, documents and sound, and can draw, search the web and read aloud.
 - **Characters** builds someone from a sentence, with a story, a voice and a portrait. It reads and writes SillyTavern character cards.
-- **Chat** lets you talk with your characters, one at a time or in a group, and draws the scene when you ask.
+- **Roleplay** lets you talk with your characters, one at a time or in a group, and draws the scene when you ask.
 - **Comics** goes from an idea to a script, drawn panels and speech bubbles, and exports PDF, CBZ or PNG.
 
-A character you build once can be in your chats and your comics.
+A character you build once can be in your roleplay and your comics.
 
 ![A comic page in Genwell, with a speech bubble being placed](docs/screenshots/comics.png)
 
@@ -35,8 +36,9 @@ This is an early version. It works with real image models, but not every support
 
 - [Getting started](docs/getting-started.md): download, set up koboldcpp, connect
 - [Images](docs/using-genwell.md): prompts, sets, checking and fixing
+- [Chat](docs/chat.md): questions, files, sound and web search
 - [Characters](docs/characters.md): build, draw, import and export them
-- [Chat](docs/chat.md): groups, scenes and memory
+- [Roleplay](docs/roleplay.md): groups, scenes and memory
 - [Comics](docs/comics.md): script, pages, lettering and export
 - [Models and settings](docs/models.md): what is supported, and trying a new model
 - [Building](docs/building.md): build it yourself, run the tests

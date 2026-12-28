@@ -1,6 +1,6 @@
 # Characters
 
-The **Characters** app builds people for your chats and comics.
+The **Characters** app builds people for your roleplay and comics.
 
 The pictures in these screenshots are test patterns, not the output of an image model.
 

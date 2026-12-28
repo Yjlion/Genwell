@@ -1,31 +1,58 @@
 # Chat
 
-The **Chat** app lets you talk with your [characters](characters.md). It needs a text model.
+The **Chat** app answers questions, like other AI chats. It uses the text model you have connected: koboldcpp, AI Horde or a [paid service](getting-started.md#paid-services). To talk with your characters, use [Roleplay](roleplay.md).
 
-The pictures in these screenshots are test patterns, not the output of an image model.
+The pictures and answers in these screenshots come from a stand-in, not from real models.
 
-## Talk with someone
+## Ask something
 
-Press **New chat** and choose a character. Enter sends your message, and Shift+Enter starts a new line.
+Type a message and press Enter. Shift+Enter starts a new line.
 
-![A chat with a character, with a drawn scene in it](screenshots/chat.png)
+![A question with a picture and two files attached, and a formatted answer](screenshots/chat.png)
 
 - **Stop** ends an answer and keeps what was written so far.
 - **Regenerate** writes the last answer again. The arrows go back to earlier ones.
-- **Edit** changes any message, yours or theirs. The character then remembers it that way.
+- **Edit** changes your message. **Save and ask again** then deletes everything after it and writes a new answer.
 
-An answer keeps being written if you switch to another app or close the window while Genwell stays in the tray.
+**Chat settings** has the title and the **Instructions**, such as "Answer briefly, in plain words". They count for that chat only.
 
-**About you** gives you a name and a description. Every character knows it, and it can be made up. Set your name first: characters call you "You" until then, and a greeting that is already in a chat does not change.
+When a chat gets too long for the model, the oldest messages are left out, and long files are shortened. Genwell says so under the answer. The model sees only the four newest pictures.
 
-## Groups
+## Attach files
 
-Choose several characters for a group. With **Take turns**, each of them answers your message once and then waits for you. Without it, you choose who speaks next. A group never keeps talking by itself. You can add or remove characters later, under **Chat settings**.
+Press **Attach**, or drop or paste files. A message can have 10 files.
 
-## Draw the scene
+| File | What it needs |
+|---|---|
+| Pictures | a text model with vision |
+| Text, code, CSV, JSON, Markdown, PDF and Word (`.docx`) | nothing more. Only the text is read, not the pictures inside |
+| Sound, up to 10 minutes | a speech-to-text model in koboldcpp, or a text model that can hear |
 
-**Draw this scene** puts a picture of the moment into the chat. It needs an image model too. Choose the art style under **Chat settings**.
+A document can have 20 MB, and all files in a message together 45 MB. A scanned PDF has no text to read, so attach pictures of its pages instead. Video is not supported.
 
-## Long chats
+## Draw
 
-A model can only take in so much text at once. When a chat gets too long, Genwell summarises the older messages. You can read and correct the summary under **Chat settings**, in **What they remember**. Your messages all stay in the chat.
+Switch on **Draw** and describe a picture. Attach one picture to change that one instead. Click a picture to open it large, with the same tools as in [Images](using-genwell.md).
+
+## Speak and listen
+
+These need [speech models in koboldcpp](getting-started.md#loras-sound-web-search-and-changing-models). They also work when a paid service writes the answers and koboldcpp draws.
+
+- **Dictate** writes down what you say, so that you can correct it before sending.
+- **Record** attaches a recording. A model in koboldcpp that can hear gets the sound itself. Otherwise it is written down first, and you see the words.
+- **Read aloud** speaks an answer. Choose the voice under **Chat settings**.
+
+The microphone is only on while you see **Recording**.
+
+## Search the web
+
+Switch on **Search the web** before sending. The model writes a search from your question, koboldcpp runs it, and the answer lists its sources. It stays on until you switch it off. koboldcpp must be started with `--websearch`.
+
+The search goes from koboldcpp to DuckDuckGo, and koboldcpp then opens the pages it found. Those sites see the internet address of the PC koboldcpp runs on. Answers can still be wrong, so check the sources.
+
+## Download
+
+- **Download chat** saves the conversation as a Markdown file. It mentions pictures and files, but does not contain them.
+- Pictures, attached documents, blocks of code and answers read aloud have their own download button or link.
+
+Deleting a chat also deletes its pictures and files.

@@ -98,6 +98,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
             {online && s.conn.caps.kind === 'kobold' && (s.conn.caps.upscaler
               ? [2, 4].map((n) => <button key={n} disabled={!!job || longest * n > 4096} title={longest * n > 4096 ? 'The result would be larger than 4096 pixels' : ''} onClick={() => upscale(n)}>Upscale {n}×</button>)
               : s.conn.caps.image && <button disabled={!!job || !!tooLarge} title={tooLarge || 'The image model redraws it, so small details may change. With an upscaler in koboldcpp, they stay the same.'} onClick={() => upscale(0)}>Upscale 1.5×</button>)}
+            <a className="button" href={`/api/images/${pic.id}/file`} download={fileName(pic)}>Download</a>
             <button onClick={() => attempt(() => post(`images/${pic.id}/reveal`))}>Show file</button>
             <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post('delete', { ids: [pic.id] }))}>Delete</button>
           </div>
@@ -118,6 +119,9 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
     </Dialog>
   )
 }
+
+/** What a downloaded copy is called. */
+export const fileName = (p: Picture) => (p.title.replace(/\.(png|jpe?g|webp|gif|avif|bmp)$/i, '').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'picture') + '.png'
 
 const fit = (p: Picture) => ({ aspectRatio: `${p.settings.width} / ${p.settings.height}`, ['--ratio' as string]: p.settings.width / p.settings.height })
 
