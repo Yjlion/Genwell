@@ -1,7 +1,9 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { attempt, openChat, post, useChat } from '../api'
 import { Dialog } from '../Connect'
 import { Drawn, Edit, useFollow, Versions } from '../chat/Conversation'
+import { Aloud, canSpeak, joined, Mic, readsReplies, usualVoice, Voice } from '../chat/Sound'
+import { chargesFor } from '../costs'
 import { stacks } from '../Gallery'
 import { go } from '../nav'
 import { Chips, Empty, Face, Notes, useAutosave } from '../Shared'
@@ -99,6 +101,8 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
   const [options, setOptions] = useState(false)
   const [editing, setEditing] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  const [mic, setMic] = useState(false) // dictation is going on
+  const box = useRef<HTMLTextAreaElement>(null)
   const path = 'chats/' + chat.id
   const reply = s.replies.find((r) => r.chat === chat.id)
   const online = s.conn.status === 'online' && s.conn.caps.text
@@ -113,8 +117,21 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
 
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
+  // New replies wait here to be read aloud, one after the other.
+  const [queue, setQueue] = useState<string[]>([])
+  const version = (m: Message) => `${m.id} ${m.texts.length}`
+  const known = useRef(new Set(chat.messages.map(version)))
+  useEffect(() => {
+    const fresh = chat.messages.filter((m) => !known.current.has(version(m)))
+    fresh.forEach((m) => known.current.add(version(m)))
+    const read = fresh.filter((m) => m.who && !m.picture && m.texts[m.at]).map((m) => m.id)
+    if (read.length && readsReplies.get() && canSpeak(s)) setQueue((q) => [...q, ...read])
+  }, [chat.messages])
+  const next = queue.find((id) => chat.messages.some((m) => m.id === id))
+  const wasRead = (id: string, stopped: boolean) => { if (id === next) setQueue((q) => (stopped ? [] : q.filter((x) => x !== id))) }
+
   const send = () => {
-    if (!text.trim() || reply || !online) return
+    if (!text.trim() || mic || reply || !online) return
     follow.current = true
     attempt(async () => { await post(path + '/say', { text }); setText('') })
   }
@@ -127,6 +144,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
       <header>
         <span className="faces">{chat.members.slice(0, 4).map((m) => <Face key={m} s={s} c={person(m)} name={chat.names[m]} />)}</span>
         <h2>{chat.title}</h2><span className="grow" />
+        <a className="button quiet" href={`/api/${path}/export`} download title="The whole chat as a Markdown file">Download chat</a>
         <button className="quiet" onClick={() => setOptions(true)}>Chat settings</button>
       </header>
       <div className="messages" ref={list} role="log" aria-label="Messages" tabIndex={0} onScroll={onScroll}>
@@ -144,11 +162,14 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
               <div className="says">
                 <b>{name}</b>
                 {editing === m.id ? <Edit text={shown} onCancel={() => setEditing('')} onSave={(t) => change(m, { text: t })} /> : shown ? <Text text={shown} /> : <p className="hint">{waiting}</p>}
-                {editing !== m.id && !reply && <div className="acts">
+                {editing !== m.id && !again && <div className="acts">
+                  {!reply && <>
                   <Versions m={m} onPick={(at) => change(m, { at })} />
                   {m === last && m.who && <button className="quiet small" disabled={!online} onClick={() => { follow.current = true; change(m, { rewrite: true }) }}>Regenerate</button>}
                   <button className="quiet small" onClick={() => setEditing(m.id)}>Edit</button>
                   <button className="quiet small" onClick={() => confirm('Delete this message?') && change(m, { delete: true })}>Delete</button>
+                  </>}
+                  {m.who && shown && <Aloud key={m.at + shown} s={s} chat={chat.id} m={m} voice={person(m.who)?.voice} auto={m.id === next} onDone={(stopped) => wasRead(m.id, stopped)} />}
                 </div>}
               </div>
             </article>
@@ -169,11 +190,12 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
           </div>
         )}
         <div className="row">
-          <textarea aria-label="Your message" rows={2} value={text} autoFocus placeholder={`Write to ${chat.title}`} onChange={(e) => setText(e.target.value)}
+          <textarea ref={box} aria-label="Your message" rows={2} value={text} autoFocus placeholder={`Write to ${chat.title}`} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
+          <Mic s={s} onBusy={setMic} onText={(t) => { setText((x) => joined(x, t)); box.current?.focus() }} />
           <div className="send">
             {reply ? <button onClick={() => attempt(() => post(path + '/stop'))}><i className="spin" />Stop</button>
-              : <button className="primary" disabled={!online || !text.trim()} onClick={send}>Send</button>}
+              : <button className="primary" disabled={!online || mic || !text.trim()} onClick={send}>Send</button>}
             <button disabled={!online || !s.conn.caps.image || !said.length} title={s.conn.caps.image ? 'Puts a picture of this moment into the chat' : 'Needs an image model in koboldcpp'} onClick={() => { follow.current = true; attempt(() => post(path + '/draw')) }}>Draw this scene</button>
           </div>
         </div>
@@ -187,6 +209,9 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
 function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => void }) {
   const [v, setV] = useState({ title: chat.title, scenario: chat.scenario, takeTurns: chat.takeTurns, style: chat.style, members: chat.members })
   const [memory, setMemory] = useState<string | null>(null) // as edited here
+  const [voice, setVoice] = useState(usualVoice.get())
+  const [aloud, setAloud] = useState(!!readsReplies.get())
+  const speaker = s.prefs.services.find((x) => x.id === s.conn.speaker?.service)
   useAutosave(v, (x) => post(`chats/${chat.id}/change`, x.members.length ? x : { ...x, members: undefined }))
   const group = v.members.length > 1
   return (
@@ -204,6 +229,11 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
           <input id="scene-style" value={v.style} onChange={(e) => setV({ ...v, style: e.target.value })} placeholder="Same as the portrait" />
           <Chips options={styles} value={v.style} onPick={(style) => setV({ ...v, style })} />
         </div>
+        <div className="field">
+          <label className="switch"><input type="checkbox" checked={aloud} disabled={!canSpeak(s) && !aloud} onChange={(e) => { setAloud(e.target.checked); readsReplies.set(e.target.checked ? 'yes' : '') }} />Read replies aloud</label>
+          <small>New replies are read as soon as they are written, in every roleplay.{speaker && !speaker.freeSpeech && ` ${chargesFor(speaker, 'reply that is read')}.`}</small>
+        </div>
+        <Voice s={s} label="Voice for reading aloud" usual="The usual voice" help="For characters without a voice of their own. You can give them one under Characters." value={voice} onChange={(v) => { setVoice(v); usualVoice.set(v) }} />
         <div className="field">
           <label htmlFor="memory">What they remember</label>
           <textarea id="memory" rows={7} value={memory ?? chat.memory} onChange={(e) => setMemory(e.target.value)} placeholder="Nothing yet" />

@@ -220,7 +220,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
           <div className="actions">
             {busy ? <button className="wide" onClick={() => abort.current?.abort()}><i className="spin" />{busy}… Cancel</button>
               : <button className={'wide' + (doc.pages.length ? '' : ' primary')} disabled={!canThink || !doc.idea.trim()} onClick={writeScript}>{doc.pages.length ? 'Write a new script' : 'Write the script'}</button>}
-            {online && !conn.caps.text && !conn.thinker && <small>Writing needs a text model in koboldcpp, or a paid service. You can also add pages and describe the panels yourself.</small>}
+            {online && !conn.caps.text && !conn.thinker && <small>Writing needs a text model in koboldcpp, or an online service. You can also add pages and describe the panels yourself.</small>}
             <button className="quiet small" onClick={remove}>Delete comic</button>
           </div>
         </> : panel ? (

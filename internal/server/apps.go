@@ -112,8 +112,8 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		wav, err := a.Aloud(r.Context(), id, v.Message, v.Voice)
-		return map[string][]byte{"sound": wav}, err
+		sound, kind, err := a.Aloud(r.Context(), id, v.Message, v.Voice)
+		return map[string]any{"sound": sound, "type": kind}, err
 	case "chats/*/speak":
 		v, err := read[struct{ Who string }](r)
 		if err != nil {

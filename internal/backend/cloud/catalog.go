@@ -3,18 +3,24 @@ package cloud
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/yjlion/genwell/internal/backend"
 )
 
-// OpenRouter and Plugsky pass requests on to many models. Their lists say what
-// each model can do, which decides what may be sent to it.
+// OpenRouter, Plugsky and NanoGPT pass requests on to many models. Their lists
+// say what each model can do, which decides what may be sent to it.
+
+// fresh is how long a list is used. The free models change from day to day.
+const fresh = 5 * time.Hour
 
 // drawer is what is known about an image model.
 type drawer struct {
@@ -27,6 +33,8 @@ type drawer struct {
 
 // writer is what is known about a text model.
 type writer struct {
+	sees        bool // it can look at pictures
+	free        bool
 	low         bool // it can be told to think only a little
 	temperature bool
 	schema      bool
@@ -35,6 +43,7 @@ type writer struct {
 }
 
 type catalog struct {
+	at      time.Time
 	caps    backend.Caps
 	drawers map[string]drawer
 	writers map[string]writer
@@ -54,13 +63,50 @@ func (c *Client) writer() writer {
 	return writer{}
 }
 
-// openRouter tests the key, which its public lists do not, and reads them once.
-func (c *Client) openRouter(ctx context.Context) (backend.Caps, error) {
+// recent is the list, unless it has to be read (again).
+func (c *Client) recent() *catalog {
+	if l := c.list.Load(); l != nil && time.Since(l.at) < fresh {
+		return l
+	}
+	return nil
+}
+
+// checkKey tests the key of a service whose lists are public.
+func (c *Client) checkKey(ctx context.Context) error {
+	if c.Service.ID == "nanogpt" {
+		return c.testKey(ctx, c.Base+"/check-balance")
+	}
 	var key struct{}
-	if err := c.do(ctx, "GET", c.Base+"/v1/key", nil, &key, nil); err != nil {
+	return c.do(ctx, "GET", c.Base+"/v1/key", nil, &key, nil)
+}
+
+// costless reports whether every price in a list is zero. Some have further
+// prices for long questions, and some a price of -1 for "it depends".
+func costless(prices map[string]json.RawMessage) bool {
+	if prices["prompt"] == nil || prices["completion"] == nil {
+		return false
+	}
+	for _, p := range prices {
+		var s string
+		if string(p) == "null" {
+			continue
+		}
+		if json.Unmarshal(p, &s) != nil {
+			return false
+		}
+		if f, err := strconv.ParseFloat(s, 64); err != nil || f != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// openRouter tests the key, which its public lists do not, and reads them.
+func (c *Client) openRouter(ctx context.Context) (backend.Caps, error) {
+	if err := c.checkKey(ctx); err != nil {
 		return backend.Caps{}, err
 	}
-	if l := c.list.Load(); l != nil {
+	if l := c.recent(); l != nil {
 		return l.caps, nil
 	}
 	var text struct {
@@ -70,7 +116,8 @@ func (c *Client) openRouter(ctx context.Context) (backend.Caps, error) {
 				In  []string `json:"input_modalities"`
 				Out []string `json:"output_modalities"`
 			} `json:"architecture"`
-			Takes     []string `json:"supported_parameters"`
+			Pricing   map[string]json.RawMessage `json:"pricing"`
+			Takes     []string                   `json:"supported_parameters"`
 			Reasoning struct {
 				Efforts []string `json:"supported_efforts"`
 			} `json:"reasoning"`
@@ -108,10 +155,10 @@ func (c *Client) openRouter(ctx context.Context) (backend.Caps, error) {
 		// Batch models answer hours later. A ~ marks a name that moves on to
 		// newer models by itself.
 		if strings.HasSuffix(m.ID, ":batch") || strings.HasPrefix(m.ID, "~") ||
-			!slices.Contains(m.Architecture.In, "image") || !slices.Equal(m.Architecture.Out, []string{"text"}) {
+			!slices.Contains(m.Architecture.In, "text") || !slices.Equal(m.Architecture.Out, []string{"text"}) {
 			continue
 		}
-		l.writers[m.ID] = writer{low: slices.Contains(m.Reasoning.Efforts, "low"), temperature: slices.Contains(m.Takes, "temperature"),
+		l.writers[m.ID] = writer{sees: slices.Contains(m.Architecture.In, "image"), free: costless(m.Pricing), low: slices.Contains(m.Reasoning.Efforts, "low"), temperature: slices.Contains(m.Takes, "temperature"),
 			schema: slices.Contains(m.Takes, "structured_outputs"), most: m.Provider.Most}
 	}
 	for _, m := range pictures.Data {
@@ -129,7 +176,7 @@ func (c *Client) openRouter(ctx context.Context) (backend.Caps, error) {
 // plugsky does the same. It has no address for testing a key, but it looks at
 // the key before it finds that a request is empty.
 func (c *Client) plugsky(ctx context.Context) (backend.Caps, error) {
-	if l := c.list.Load(); l != nil { // a free key only gets a few requests a day
+	if l := c.recent(); l != nil { // a free key only gets a few requests a day
 		return l.caps, nil
 	}
 	if err := c.testKey(ctx, c.chatBase()+"/chat/completions"); err != nil {
@@ -151,8 +198,84 @@ func (c *Client) plugsky(ctx context.Context) (backend.Caps, error) {
 	l := &catalog{writers: map[string]writer{}, drawers: map[string]drawer{"plugsky-flux": {refs: 1}, "dall-e-3": {refs: 1}}}
 	for _, m := range text.Data {
 		if m.Vision && !m.Legacy && slices.Contains(m.Features, "chat") && slices.Contains(m.Features, "streaming") {
-			l.writers[m.ID] = writer{temperature: true, json: slices.Contains(m.Features, "json-mode"), most: m.Most}
+			l.writers[m.ID] = writer{sees: true, temperature: true, json: slices.Contains(m.Features, "json-mode"), most: m.Most}
 		}
+	}
+	return c.settle(l), nil
+}
+
+// redoes finds models that only change pictures, in ways Genwell does not ask for.
+var redoes = regexp.MustCompile(`edit|upscale|layer|lora|inpaint`)
+
+// options is a list of words. One of the models gives a range in its place,
+// which must not make the other models unreadable.
+type options []string
+
+func (w *options) UnmarshalJSON(b []byte) error {
+	var l []string
+	if json.Unmarshal(b, &l) == nil {
+		*w = l
+	}
+	return nil
+}
+
+// nanoGPT does the same.
+func (c *Client) nanoGPT(ctx context.Context) (backend.Caps, error) {
+	if l := c.recent(); l != nil {
+		return l.caps, nil
+	}
+	if err := c.checkKey(ctx); err != nil {
+		return backend.Caps{}, err
+	}
+	var text struct {
+		Data []struct {
+			ID           string `json:"id"`
+			Available    *bool  `json:"available"`
+			Capabilities struct {
+				Vision bool `json:"vision"`
+				Schema bool `json:"structured_output"`
+			} `json:"capabilities"`
+			Takes   []string `json:"supported_parameters"`
+			Efforts []string `json:"reasoning_efforts"`
+			Most    int      `json:"max_output_tokens"`
+		} `json:"data"`
+	}
+	if err := c.do(ctx, "GET", c.Base+"/v1/models?detailed=true", nil, &text, nil); err != nil {
+		return backend.Caps{}, err
+	}
+	var pictures struct {
+		Data []struct {
+			ID           string `json:"id"`
+			Capabilities struct {
+				Draws bool `json:"image_generation"`
+				Edits bool `json:"image_to_image"`
+			} `json:"capabilities"`
+			Takes struct {
+				Refs        int             `json:"max_input_images"`
+				Seed        json.RawMessage `json:"seed"`
+				Shapes      options         `json:"aspect_ratio"`
+				Resolutions options         `json:"resolutions"`
+			} `json:"supported_parameters"`
+		} `json:"data"`
+	}
+	if err := c.do(ctx, "GET", c.Base+"/v1/image-models?detailed=true", nil, &pictures, nil); err != nil {
+		return backend.Caps{}, err
+	}
+	l := &catalog{drawers: map[string]drawer{}, writers: map[string]writer{}}
+	for _, m := range text.Data {
+		if m.Available != nil && !*m.Available {
+			continue
+		}
+		l.writers[m.ID] = writer{sees: m.Capabilities.Vision, low: slices.Contains(m.Efforts, "low"),
+			temperature: slices.Contains(m.Takes, "temperature"), schema: m.Capabilities.Schema, most: m.Most}
+	}
+	for _, m := range pictures.Data {
+		t := m.Takes
+		// Models without these sizes and shapes each have their own way of asking.
+		if !m.Capabilities.Draws || !m.Capabilities.Edits || t.Refs < 1 || len(t.Shapes) == 0 || !slices.Contains(t.Resolutions, "1k") || redoes.MatchString(m.ID) {
+			continue
+		}
+		l.drawers[m.ID] = drawer{refs: t.Refs, seed: len(t.Seed) > 0 && string(t.Seed) != "null" && string(t.Seed) != "false", shapes: t.Shapes, resolutions: t.Resolutions}
 	}
 	return c.settle(l), nil
 }
@@ -163,10 +286,19 @@ func (c *Client) settle(l *catalog) backend.Caps {
 	for id := range l.drawers {
 		caps.Models = append(caps.Models, id)
 	}
-	for id := range l.writers {
+	for id, w := range l.writers {
+		if c.chosen.Free && !w.free {
+			continue
+		}
 		caps.TextModels = append(caps.TextModels, id)
+		if !w.sees {
+			caps.Blind = append(caps.Blind, id)
+		}
 	}
+	slices.Sort(caps.Blind)
 	c.choose(&caps)
+	caps.Vision = !slices.Contains(caps.Blind, caps.TextModel)
+	l.at = time.Now()
 	caps.Refs = l.drawers[caps.ImageModel].refs
 	l.caps = caps
 	c.list.Store(l)

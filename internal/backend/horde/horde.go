@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ type Client struct {
 	ChatURL string // OpenAI-style gateway
 	Key     string
 	Model   string // image model to use; empty = the most available one
+	Text    string // text model to use; empty = any
 	Poll    time.Duration
 	http    *http.Client
 
@@ -154,6 +156,14 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			if text == "" {
 				text = w.Models[0]
 			}
+			for _, m := range w.Models {
+				if !slices.Contains(caps.TextModels, m) {
+					caps.TextModels = append(caps.TextModels, m)
+				}
+				if m == c.Text {
+					text = m
+				}
+			}
 			for _, f := range w.Chat.Features {
 				if f == "vision" && vision == "" {
 					vision = w.Models[0]
@@ -161,6 +171,7 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 			}
 		}
 	}
+	slices.Sort(caps.TextModels)
 	caps.Text, caps.TextModel = text != "", text
 	caps.Vision = vision != ""
 	c.mu.Lock()

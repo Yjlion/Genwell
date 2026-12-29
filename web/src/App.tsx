@@ -10,6 +10,7 @@ import { Images } from './Images'
 import { Jobs } from './Jobs'
 import { apps, go, useRoute } from './nav'
 import { Roleplay } from './roleplay/Roleplay'
+import { otherTheme, useTheme } from './theme'
 
 export function App() {
   const s = useApp()
@@ -21,6 +22,8 @@ export function App() {
   const [jobs, setJobs] = useState(false)
   const last = s?.prefs.app
   const app = route || last || 'home'
+
+  useTheme(s?.prefs.theme)
 
   // Opens with the app used last.
   useEffect(() => {
@@ -49,6 +52,9 @@ export function App() {
         {online && conn.caps.image && (
           <button className="quiet" onClick={() => setAdvanced(true)}>{conn.profile.name} settings</button>
         )}
+        <button className="quiet icon" aria-label="Switch between light and dark" title="Switch between light and dark" onClick={() => otherTheme(s.prefs.theme)}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" className="full" /></svg>
+        </button>
         <button className="pill" onClick={connect} title="Connection">
           <i className={'dot ' + conn.status} />
           {online ? (conn.caps.image ? modelName(conn) : conn.caps.textModel || modelName(conn)) : statusText(conn.status)}

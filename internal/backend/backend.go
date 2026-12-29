@@ -43,6 +43,7 @@ type Caps struct {
 	TextModel  string    `json:"textModel"`
 	Models     []string  `json:"models,omitempty"`     // image models to choose from (AI Horde, paid services)
 	TextModels []string  `json:"textModels,omitempty"` // the same for text (paid services)
+	Blind      []string  `json:"blind,omitempty"`      // those of TextModels that cannot look at pictures
 	Refs       int       `json:"-"`                    // most reference pictures it takes, 0 if unknown
 	Upscaler   bool      `json:"upscaler"`             // it has a model just for enlarging
 	Samplers   []Sampler `json:"samplers"`

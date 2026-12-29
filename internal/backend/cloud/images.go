@@ -71,7 +71,7 @@ func (c *Client) Generate(ctx context.Context, r backend.ImageRequest, progress 
 		return c.gemini(ctx, r, inputs, busy)
 	case "qwen":
 		return c.qwen(ctx, r, inputs, busy)
-	case "openrouter":
+	case "openrouter", "nanogpt":
 		return c.viaOpenRouter(ctx, r, inputs, busy)
 	case "plugsky":
 		return c.viaPlugsky(ctx, r, inputs, busy)
@@ -140,7 +140,7 @@ func (c *Client) draw(ctx context.Context, path string, body any, busy func()) (
 }
 
 // viaOpenRouter only sends what the model is listed to understand, because some
-// refuse anything else.
+// refuse anything else. NanoGPT takes the same fields.
 func (c *Client) viaOpenRouter(ctx context.Context, r backend.ImageRequest, inputs [][]byte, busy func()) ([]byte, error) {
 	d := c.drawer(r.Model)
 	body := map[string]any{"model": r.Model, "prompt": words(r), "n": 1}
@@ -151,8 +151,10 @@ func (c *Client) viaOpenRouter(ctx context.Context, r backend.ImageRequest, inpu
 	if max(r.Width, r.Height) >= large {
 		res = "2K"
 	}
-	if slices.Contains(d.resolutions, res) {
-		body["resolution"] = res
+	for _, known := range d.resolutions {
+		if strings.EqualFold(known, res) { // NanoGPT writes them small
+			body["resolution"] = known
+		}
 	}
 	if d.seed && r.Seed > 0 {
 		body["seed"] = r.Seed

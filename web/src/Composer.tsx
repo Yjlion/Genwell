@@ -243,7 +243,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
             <button disabled={!seed} onClick={() => setSeed(0)}>Clear</button>
           </div>
           {conn.status === 'online' && conn.caps.kind === 'kobold' && !conn.caps.loras?.length && <small>To choose LoRAs here, give koboldcpp a folder of them as its image LoRA.</small>}
-          <small>{conn.service === 'openrouter' ? 'Only some models on OpenRouter use the seed.' : paid && conn.service !== 'qwen' ? `${paid.name} does not use seeds, so every picture is different.` : seed && mode !== 'sequence' && count > 1 ? 'The first picture uses this seed, and each one after it the next number.' : 'The same seed, prompt and settings give the same picture.'}</small>
+          <small>{paid?.passes && conn.service !== 'plugsky' ? `Only some models on ${paid.name} use the seed.` : paid && conn.service !== 'qwen' ? `${paid.name} does not use seeds, so every picture is different.` : seed && mode !== 'sequence' && count > 1 ? 'The first picture uses this seed, and each one after it the next number.' : 'The same seed, prompt and settings give the same picture.'}</small>
         </div>
       </details>
 
@@ -266,7 +266,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
         )}
       </div>
       {online && paid && (mode === 'single' || rightAway) && <small>{count === 1 ? '1 picture' : `${count} pictures`}, {chargedBy(paid)}.</small>}
-      {conn.status === 'online' && !conn.caps.text && !conn.thinker && <small>Improving and planning need a text model in koboldcpp, or a paid service under Connection.</small>}
+      {conn.status === 'online' && !conn.caps.text && !conn.thinker && <small>Improving and planning need a text model in koboldcpp, or an online service under Connection.</small>}
     </aside>
   )
 }

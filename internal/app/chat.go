@@ -536,7 +536,7 @@ func (a *App) answer(ctx context.Context, r *reply, who, message string) error {
 		return err
 	}
 	if !conn.Caps.Text {
-		return conn.needs("chatting needs a text model in koboldcpp, or a paid service under Connection")
+		return conn.needs("chatting needs a text model in koboldcpp, or an online service under Connection")
 	}
 	if err := a.gate.acquire(ctx, prioPerson); err != nil {
 		return err

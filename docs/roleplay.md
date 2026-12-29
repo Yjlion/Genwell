@@ -26,6 +26,20 @@ Choose several characters for a group. With **Take turns**, each of them answers
 
 **Draw this scene** puts a picture of the moment into the chat. It needs an image model too. Choose the art style under **Chat settings**.
 
+## Speak and listen
+
+These need [speech models in koboldcpp](getting-started.md#loras-sound-web-search-and-changing-models) or a [service for speech](getting-started.md#speech-from-a-service).
+
+- The **microphone** beside the message box writes down what you say, so that you can correct it before sending.
+- **Read aloud** speaks a message.
+- **Read replies aloud**, under **Chat settings**, speaks every new reply. In a group, one is read after the other. Press pause to stop.
+
+Each character can have a voice of their own, chosen under [Characters](characters.md#give-them-a-voice). The others use the one under **Chat settings**.
+
+## Download
+
+**Download chat** saves the conversation as a Markdown file, with the situation at the top. It mentions pictures, but does not contain them.
+
 ## Long chats
 
 A model can only take in so much text at once. When a chat gets too long, Genwell summarises the older messages. You can read and correct the summary under **Chat settings**, in **What they remember**. Your messages all stay in the chat.

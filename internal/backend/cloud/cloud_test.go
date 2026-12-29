@@ -56,7 +56,7 @@ func TestProbe(t *testing.T) {
 			t.Fatalf("%+v %v", caps, err)
 		}
 		for _, m := range append(caps.TextModels, caps.Models...) {
-			for _, no := range []string{"embed", "transcribe", "video", "coder", "batch", "~", "maker/", "pro-image", "micro", "glimmer", "qwen-vl"} {
+			for _, no := range []string{"embed", "transcribe", "video", "coder", "batch", "~", "only-edits", "no-edits", "line-art", "paused", "words-to", "seedream", "upscale", "pro-image", "micro", "glimmer", "qwen-vl"} {
 				if strings.Contains(m, no) {
 					t.Errorf("%s is offered", m)
 				}
@@ -120,6 +120,7 @@ func TestGenerate(t *testing.T) {
 			"grok":       {`"aspect_ratio":"16:9"`, `"response_format":"b64_json"`},
 			"gemini":     {`"aspect_ratio":"16:9"`, `"image_size":"1K"`, `"store":false`},
 			"openrouter": {`"aspect_ratio":"16:9"`, `"resolution":"1K"`, `"output_format":"png"`, `openrouter/v1/images"`},
+			"nanogpt":    {`"aspect_ratio":"16:9"`, `"resolution":"1k"`, `"seed":7`, `nanogpt/v1/images"`},
 			"plugsky":    {`"size":"1792x1024"`, `"model":"plugsky-flux"`, `plugsky/v1/images/generations`},
 			"qwen":       {`"size":"1344*768"`, `"seed":7`, `"prompt_extend":false`},
 		}[id]

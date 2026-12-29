@@ -1,5 +1,5 @@
 // Package cloud talks to services that make pictures and answer questions:
-// OpenAI, Google AI Studio, Grok, Qwen, OpenRouter and Plugsky.
+// OpenAI, Google AI Studio, Grok, Qwen, OpenRouter, Plugsky and NanoGPT.
 package cloud
 
 import (
@@ -23,6 +23,17 @@ import (
 	"github.com/yjlion/genwell/internal/backend/kobold"
 )
 
+// site is how OpenRouter knows Genwell. Another address would be another app.
+const site = "https://yjlion.github.io/Genwell"
+
+// introduce tells OpenRouter which app is asking, for its public rankings. It
+// is the same for everyone, and says nothing about the person.
+func introduce(req *http.Request) {
+	req.Header.Set("HTTP-Referer", site)
+	req.Header.Set("X-OpenRouter-Title", "Genwell")
+	req.Header.Set("X-OpenRouter-Categories", "image-gen,roleplay") // two at most
+}
+
 // Region is one of several separate addresses a service has.
 type Region struct {
 	ID   string `json:"id"`
@@ -38,10 +49,16 @@ type Service struct {
 	Regions []Region `json:"regions,omitempty"` // the first is the usual one
 	Plan    bool     `json:"plan,omitempty"`    // requests count towards a plan, instead of being charged one by one
 	Passes  bool     `json:"passes,omitempty"`  // it passes requests on to other companies
+	Free    bool     `json:"free,omitempty"`    // some of its text models and voices cost nothing
+	Speech  bool     `json:"speech,omitempty"`  // it can read aloud and take dictation
 
 	base       string
 	imageModel string
 	chatModel  string
+	freeModel  string // the same if nothing may be charged
+	voiceModel string // reads aloud
+	freeVoice  string
+	earModel   string // writes down what is said
 	// Which names in the service's list are for pictures and for questions.
 	// Those without them have lists that say so (see catalog.go).
 	isImage, isChat, isOther *regexp.Regexp
@@ -67,8 +84,12 @@ var services = []Service{
 			{"cn", "China", "https://dashscope.aliyuncs.com"}},
 		isImage: regexp.MustCompile(`^qwen-image`), isChat: regexp.MustCompile(`^qwen`),
 		isOther: regexp.MustCompile(`image|audio|asr|tts|omni|embedding|rerank|coder|-mt|ocr|realtime|translate|math|-\d{4}-\d\d-\d\d$`)},
-	{ID: "openrouter", Name: "OpenRouter", base: "https://openrouter.ai/api", Passes: true,
-		imageModel: "google/gemini-nano-banana-3", chatModel: "google/gemini-3.8-flash"},
+	{ID: "openrouter", Name: "OpenRouter", base: "https://openrouter.ai/api", Passes: true, Free: true, Speech: true,
+		imageModel: "google/gemini-nano-banana-3", chatModel: "google/gemini-3.8-flash", freeModel: "openrouter/free",
+		voiceModel: "hexgrad/kokoro-82m", freeVoice: "fish-audio/s3-pro:free", earModel: "openai/whisper-large-v3-turbo"},
+	{ID: "nanogpt", Name: "NanoGPT", base: "https://nano-gpt.com/api", Passes: true, Speech: true,
+		imageModel: "nano-banana-3", chatModel: "google/gemini-3.8-flash",
+		voiceModel: "Kokoro-82m", earModel: "Whisper-Large-V3"},
 	{ID: "plugsky", Name: "Plugsky", base: "https://api.plugsky.com", Plan: true,
 		imageModel: "plugsky-flux", chatModel: "plugsky-lite"},
 }
@@ -91,6 +112,10 @@ type Config struct {
 	Region     string
 	ImageModel string
 	ChatModel  string
+	VoiceModel string
+	EarModel   string // or NoEars
+	Free       bool   // only text models that cost nothing
+	FreeSpeech bool   // the same for reading aloud
 }
 
 // Client is a connection to one service.
@@ -104,6 +129,7 @@ type Client struct {
 	image  atomic.Pointer[string]
 	chat   atomic.Pointer[string]
 	list   atomic.Pointer[catalog] // only for services that describe their models
+	speech atomic.Pointer[sounds]
 	chosen Config
 	http   *http.Client
 	plain  *http.Client // for downloads, which never get the key
@@ -128,6 +154,9 @@ func New(s Service, c Config) *Client {
 		http:  &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		plain: &http.Client{Timeout: 2 * time.Minute}}
 	im, ch := first(c.ImageModel, s.imageModel), first(c.ChatModel, s.chatModel)
+	if c.Free && !strings.HasSuffix(ch, freeMark) { // until the list is read
+		ch = s.freeModel
+	}
 	cl.image.Store(&im)
 	cl.chat.Store(&ch)
 	return cl
@@ -190,6 +219,9 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		} else {
 			req.Header.Set("Authorization", "Bearer "+c.key)
 		}
+		if c.Service.ID == "openrouter" {
+			introduce(req)
+		}
 		res, err := c.http.Do(req)
 		var data []byte
 		if stream, ok := out.(func(io.Reader) error); ok && err == nil && res.StatusCode == http.StatusOK {
@@ -220,6 +252,9 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		if err != errBusy {
 			return err
 		}
+		if try >= 3 && free(in) {
+			return busyFree(name)
+		}
 		if try >= 3 {
 			return final("%s is not taking more requests at the moment. Wait a little, or check the limits of your account", name)
 		}
@@ -229,6 +264,9 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		pause := c.Pause << try
 		if s, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && s >= 0 {
 			pause = time.Duration(s) * time.Second
+			if pause > patience && free(in) {
+				return busyFree(name)
+			}
 			if pause > patience && c.Service.Plan {
 				return final("%s says your plan has reached its limit for now. Try again later", name)
 			}
@@ -240,6 +278,20 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		case <-time.After(pause):
 		}
 	}
+}
+
+// freeMark ends the names of models that cost nothing.
+const freeMark = ":free"
+
+// free reports whether a request is to a model that costs nothing.
+func free(in any) bool {
+	body, _ := in.(map[string]any)
+	model, _ := body["model"].(string)
+	return strings.HasSuffix(model, freeMark) || model == "openrouter/free"
+}
+
+func busyFree(name string) error {
+	return final("%s is not taking more free requests at the moment. It allows 20 a minute and 50 a day, or 1,000 a day once you have bought 10 credits. Try again later, or choose another model", name)
 }
 
 var errBusy = errors.New("busy")
@@ -343,6 +395,8 @@ func (c *Client) look(ctx context.Context) (backend.Caps, error) {
 		return c.openRouter(ctx)
 	case "plugsky":
 		return c.plugsky(ctx)
+	case "nanogpt":
+		return c.nanoGPT(ctx)
 	}
 	var list struct {
 		Data []struct {
@@ -373,7 +427,14 @@ func (c *Client) choose(caps *backend.Caps) {
 	s := c.Service
 	var im, ch string
 	im, caps.Models = pick(caps.Models, c.chosen.ImageModel, s.imageModel)
-	ch, caps.TextModels = pick(caps.TextModels, c.chosen.ChatModel, s.chatModel)
+	chosen, usual := c.chosen.ChatModel, s.chatModel
+	if c.chosen.Free {
+		usual = s.freeModel
+		if !slices.Contains(caps.TextModels, chosen) { // free models come and go
+			chosen = "" // and never one that costs money instead
+		}
+	}
+	ch, caps.TextModels = pick(caps.TextModels, chosen, usual)
 	c.image.Store(&im)
 	c.chat.Store(&ch)
 	caps.ImageModel, caps.TextModel = im, ch

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/yjlion/genwell/internal/ai"
 	"github.com/yjlion/genwell/internal/backend"
@@ -16,6 +17,10 @@ type Saved struct {
 	Region     string `json:"region,omitempty"`
 	ImageModel string `json:"imageModel,omitempty"`
 	ChatModel  string `json:"chatModel,omitempty"`
+	VoiceModel string `json:"voiceModel,omitempty"`
+	EarModel   string `json:"earModel,omitempty"`
+	Free       bool   `json:"free,omitempty"` // only text models that cost nothing
+	FreeSpeech bool   `json:"freeSpeech,omitempty"`
 }
 
 // Thinker is the service that writes prompts and checks pictures, if that is
@@ -25,6 +30,7 @@ type Thinker struct {
 	Name    string   `json:"name"`
 	Model   string   `json:"model"`
 	Models  []string `json:"models,omitempty"`
+	Blind   []string `json:"blind,omitempty"` // those that cannot look at pictures
 	Error   string   `json:"error,omitempty"` // why it cannot be used
 }
 
@@ -38,52 +44,77 @@ type CloudRequest struct {
 	Region     string `json:"region"`
 	ImageModel string `json:"imageModel"`
 	ChatModel  string `json:"chatModel"`
+	VoiceModel string `json:"voiceModel"`
+	EarModel   string `json:"earModel"`
+	Free       *bool  `json:"free"`
+	FreeSpeech *bool  `json:"freeSpeech"`
 	Remember   bool   `json:"remember"`
 	Consent    bool   `json:"consent"`
 }
 
+// probe is what try does to draw or write.
+func probe(ctx context.Context, caps *backend.Caps) func(*cloud.Client) error {
+	return func(c *cloud.Client) (err error) {
+		*caps, err = c.Probe(ctx)
+		return
+	}
+}
+
 // try connects to a service without changing anything yet. keep, called with
 // a.mu held, remembers what worked.
-func (a *App) try(ctx context.Context, r CloudRequest) (c *cloud.Client, caps backend.Caps, keep func(), err error) {
+func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client) error) (c *cloud.Client, keep func(), err error) {
 	s, ok := cloud.Find(r.Service)
 	if !ok {
-		return nil, caps, nil, errors.New("unknown service")
+		return nil, nil, errors.New("unknown service")
 	}
 	a.mu.Lock()
 	saved, key := a.prefs.Services[s.ID], a.keys[s.ID]
 	a.mu.Unlock()
 	if !saved.OK && !r.Consent {
-		return nil, caps, nil, ErrCloudConsent
+		return nil, nil, ErrCloudConsent
 	}
 	for _, v := range []struct {
 		to   *string
 		from string
-	}{{&key, trim(r.Key)}, {&saved.Region, r.Region}, {&saved.ImageModel, r.ImageModel}, {&saved.ChatModel, r.ChatModel}} {
+	}{{&key, trim(r.Key)}, {&saved.Region, r.Region}, {&saved.ImageModel, r.ImageModel}, {&saved.ChatModel, r.ChatModel},
+		{&saved.VoiceModel, r.VoiceModel}, {&saved.EarModel, r.EarModel}} {
 		if v.from != "" {
 			*v.to = v.from
 		}
 	}
+	if r.Free != nil {
+		saved.Free = *r.Free && s.Free
+	}
+	if r.FreeSpeech != nil {
+		saved.FreeSpeech = *r.FreeSpeech && s.Free
+	}
 	if key == "" {
-		return nil, caps, nil, errors.New("enter your API key for " + s.Name)
+		return nil, nil, errors.New("enter your API key for " + s.Name)
 	}
 	c = a.NewCloud(s, saved.config(key))
-	if caps, err = c.Probe(ctx); err != nil {
+	if err = probe(c); err != nil {
 		if errors.Is(err, backend.ErrOffline) {
 			err = unreachable(s.Name)
 		}
-		return nil, caps, nil, err
+		return nil, nil, err
 	}
-	return c, caps, func() {
+	return c, func() {
 		saved.OK, saved.Key = true, ""
 		if r.Remember {
 			saved.Key = key
 		}
 		a.keys[s.ID], a.prefs.Services[s.ID] = key, saved
+		if a.prefs.Speech == s.ID { // the key may be new
+			if a.useSpeaker(nil, nil); a.speaker != nil {
+				go a.lookAtSpeaker(a.speaker)
+			}
+		}
 	}, nil
 }
 
 func (s Saved) config(key string) cloud.Config {
-	return cloud.Config{Key: key, Region: s.Region, ImageModel: s.ImageModel, ChatModel: s.ChatModel}
+	return cloud.Config{Key: key, Region: s.Region, ImageModel: s.ImageModel, ChatModel: s.ChatModel,
+		VoiceModel: s.VoiceModel, EarModel: s.EarModel, Free: s.Free, FreeSpeech: s.FreeSpeech}
 }
 
 func unreachable(name string) error {
@@ -101,7 +132,8 @@ func (a *App) client(id string) *cloud.Client {
 
 // ConnectCloud lets a service draw the pictures.
 func (a *App) ConnectCloud(ctx context.Context, r CloudRequest) error {
-	c, caps, keep, err := a.try(ctx, r)
+	var caps backend.Caps
+	c, keep, err := a.try(ctx, r, probe(ctx, &caps))
 	if err != nil {
 		return err
 	}
@@ -113,7 +145,7 @@ func (a *App) ConnectCloud(ctx context.Context, r CloudRequest) error {
 	}
 	before := a.checker()
 	a.b, a.prefs.Draw = c, r.Service
-	a.conn = Conn{Status: "connecting", Service: r.Service, Thinker: a.conn.Thinker}
+	a.conn = Conn{Status: "connecting", Service: r.Service, Thinker: a.conn.Thinker, Speaker: a.conn.Speaker}
 	a.checkerChanged(before)
 	if a.prefs.Think == r.Service { // the key may be new
 		a.useThinker(c, caps)
@@ -133,7 +165,7 @@ func (a *App) SetThinker(ctx context.Context, r CloudRequest) error {
 	keep := func() {}
 	if r.Service != "" {
 		var err error
-		if c, caps, keep, err = a.try(ctx, r); err != nil {
+		if c, keep, err = a.try(ctx, r, probe(ctx, &caps)); err != nil {
 			return err
 		}
 	}
@@ -178,7 +210,7 @@ func (a *App) useThinker(c *cloud.Client, caps backend.Caps) {
 		if c == nil {
 			c = a.client(s.ID)
 		}
-		t := &Thinker{Service: s.ID, Name: s.Name, Models: caps.TextModels}
+		t := &Thinker{Service: s.ID, Name: s.Name, Models: caps.TextModels, Blind: caps.Blind}
 		a.conn.Thinker = t
 		if c == nil || a.keys[s.ID] == "" {
 			t.Error = "enter your API key for " + s.Name + " again, under Connection"
@@ -203,7 +235,7 @@ func (a *App) lookAtThinker(t thinker) {
 	now := *a.conn.Thinker
 	switch {
 	case err == nil:
-		now.Model, now.Models = caps.TextModel, caps.TextModels
+		now.Model, now.Models, now.Blind = caps.TextModel, caps.TextModels, caps.Blind
 	case errors.Is(err, backend.ErrPassword):
 		now.Error = err.Error() + ". Change it under Connection"
 		a.thinker = nil
@@ -222,9 +254,12 @@ func (a *App) lookAtThinker(t thinker) {
 func (a *App) overlay(c backend.Caps) backend.Caps {
 	if t := a.conn.Thinker; t != nil {
 		ok := t.Error == ""
-		c.Text, c.Vision, c.TextModel, c.Context = ok, ok, t.Model, 32768
+		c.Text, c.Vision, c.TextModel, c.Context = ok, ok && !slices.Contains(t.Blind, t.Model), t.Model, 32768
 		// Speech and search stay with koboldcpp, but this model hears nothing.
 		c.Hear = false
+	}
+	if s := a.conn.Speaker; s != nil {
+		c.Speak, c.Transcribe = s.Error == "" && s.Voice != "", s.Error == "" && s.Ear != ""
 	}
 	return c
 }
@@ -270,6 +305,9 @@ func (c Conn) needs(what string) error {
 	if c.Thinker != nil && c.Thinker.Error != "" {
 		return errors.New(c.Thinker.Error)
 	}
+	if c.Caps.Text && !c.Caps.Vision && (c.Thinker != nil || c.Service != "") {
+		return errors.New(c.Caps.TextModel + " cannot look at pictures. Choose another text model under Connection")
+	}
 	return errors.New(what)
 }
 
@@ -292,13 +330,15 @@ type publicService struct {
 	Region     string `json:"region"`
 	ImageModel string `json:"imageModel"`
 	ChatModel  string `json:"chatModel"`
+	OnlyFree   bool   `json:"onlyFree"`
+	FreeSpeech bool   `json:"freeSpeech"`
 }
 
 func (a *App) publicServices() []publicService {
 	var out []publicService
 	for _, s := range cloud.All() {
 		v := a.prefs.Services[s.ID]
-		out = append(out, publicService{s, v.OK, a.keys[s.ID] != "", v.Key != "", v.Region, v.ImageModel, v.ChatModel})
+		out = append(out, publicService{s, v.OK, a.keys[s.ID] != "", v.Key != "", v.Region, v.ImageModel, v.ChatModel, v.Free, v.FreeSpeech})
 	}
 	return out
 }

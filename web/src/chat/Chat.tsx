@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { attempt, get, openChat, post, say, useChat } from '../api'
+import { attempt, openChat, post, say, useChat } from '../api'
 import { Dialog } from '../Connect'
 import { stacks } from '../Gallery'
 import { useIncoming } from '../Import'
@@ -7,10 +7,10 @@ import { go } from '../nav'
 import { Notes, useAutosave } from '../Shared'
 import { Viewer } from '../Viewer'
 import type { Attachment, Chat as Whole, Message, Shape, State } from '../types'
-import { base64, MOST_FILES, soundUpload, toUpload, type Upload } from './Attach'
+import { MOST_FILES, soundUpload, toUpload, type Upload } from './Attach'
 import { Drawn, Edit, useFollow, Versions } from './Conversation'
 import { copy, Markdown } from './Markdown'
-import { chooseVoice, chosenVoice, clock, useRecorder } from './Sound'
+import { Aloud, clock, joined, Mic, usualVoice, useRecorder, Voice } from './Sound'
 
 const ME = 'assistant'
 
@@ -112,7 +112,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
                   <button className="quiet small" onClick={() => copy(shown)}>Copy</button>
                   {m === said.at(-1) && <button className="quiet small" disabled={!writes} onClick={() => { follow.current = true; change(m, { rewrite: true }) }}>Regenerate</button>}
                   <button className="quiet small" onClick={() => confirm('Delete this message?') && change(m, { delete: true })}>Delete</button>
-                  <Aloud key={m.at + shown} s={s} path={path} m={m} />
+                  <Aloud key={m.at + shown} s={s} chat={chat!.id} m={m} />
                 </div>}
               </div>
             </article>
@@ -167,27 +167,6 @@ function Sources({ of }: { of?: Message }) {
   )
 }
 
-/** Reads an answer aloud. */
-function Aloud({ s, path, m }: { s: State; path: string; m: Message }) {
-  const [sound, setSound] = useState('')
-  const [busy, setBusy] = useState<AbortController | null>(null)
-  const running = useRef<AbortController | null>(null)
-  useEffect(() => () => running.current?.abort(), [])
-  useEffect(() => () => { if (sound) URL.revokeObjectURL(sound) }, [sound])
-  const able = s.conn.status === 'online' && s.conn.caps.speak
-  const start = async () => {
-    const stop = running.current = new AbortController()
-    setBusy(stop)
-    const got = await attempt(() => post<{ sound: string }>(path + '/aloud', { message: m.id, voice: chosenVoice() }, stop.signal))
-    if (stop.signal.aborted) return
-    setBusy(null)
-    if (got) setSound(URL.createObjectURL(new Blob([Uint8Array.from(atob(got.sound), (c) => c.charCodeAt(0))], { type: 'audio/wav' })))
-  }
-  if (sound) return <span className="sound"><audio controls autoPlay src={sound} aria-label="Read aloud" /><a className="button quiet small" href={sound} download="answer.wav">Download sound</a></span>
-  if (busy) return <button className="quiet small" onClick={() => { busy.abort(); setBusy(null) }}><i className="spin" />Stop reading</button>
-  return <button className="quiet small" disabled={!able} title={able ? '' : 'Needs a text-to-speech model in koboldcpp'} onClick={start}>Read aloud</button>
-}
-
 const shapes: [Shape, string][] = [['square', 'Square'], ['portrait', 'Portrait'], ['landscape', 'Landscape'], ['wide', 'Wide']]
 
 function Input({ s, chat, writing, onSent, onStop }: { s: State; chat: string; writing: boolean; onSent: () => void; onStop: () => void }) {
@@ -196,7 +175,7 @@ function Input({ s, chat, writing, onSent, onStop }: { s: State; chat: string; w
   const picker = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const rec = useRecorder()
-  const [purpose, setPurpose] = useState<'dictate' | 'attach'>('dictate')
+  const [mic, setMic] = useState(false) // dictation is going on
   const recording = rec.seconds !== null
   // Kept outside, because a file can finish loading after another chat was opened.
   const edit = (f: (d: Draft) => Draft) => { const next = f(drafts.get(chat) ?? blank); drafts.set(chat, next); setD(next) }
@@ -206,11 +185,11 @@ function Input({ s, chat, writing, onSent, onStop }: { s: State; chat: string; w
   const hears = caps.hear || caps.transcribe
   const has = (kind: Upload['kind']) => d.files.some((f) => f.kind === kind)
   const problem = !online ? ''
-    : d.draw ? (!caps.image ? 'Drawing needs an image model in koboldcpp, or a paid service.' : d.files.length > 1 || has('file') || has('sound') ? 'A picture can be made from words and one other picture. Remove the other files.' : '')
-    : has('picture') && !caps.vision ? 'This text model cannot look at pictures. Load a vision model in koboldcpp, or remove the picture.'
-    : has('sound') && !hears ? 'Nothing here can listen to sound. Load a speech-to-text model in koboldcpp, or remove the sound.'
+    : d.draw ? (!caps.image ? 'Drawing needs an image model in koboldcpp, or an online service.' : d.files.length > 1 || has('file') || has('sound') ? 'A picture can be made from words and one other picture. Remove the other files.' : '')
+    : has('picture') && !caps.vision ? 'This text model cannot look at pictures. Choose one that can under Connection, or remove the picture.'
+    : has('sound') && !hears ? 'Nothing here can listen to sound. Load a speech-to-text model in koboldcpp, choose an online service for speech, or remove the sound.'
     : d.web && !caps.search ? 'Searching the web needs koboldcpp, started with WebSearch enabled.' : ''
-  const ready = online && !busy && !recording && !writing && !problem && (d.draw ? !!d.text.trim() : caps.text && (!!d.text.trim() || d.files.length > 0))
+  const ready = online && !busy && !recording && !mic && !writing && !problem && (d.draw ? !!d.text.trim() : caps.text && (!!d.text.trim() || d.files.length > 0))
 
   const add = async (files: File[]) => {
     if (busy) return say('Wait until the last file is ready', true)
@@ -247,22 +226,15 @@ function Input({ s, chat, writing, onSent, onStop }: { s: State; chat: string; w
   }
 
   const finish = async () => {
-    setBusy(purpose === 'dictate' ? 'Writing down what you said…' : 'Preparing the recording…')
+    setBusy('Preparing the recording…')
     await attempt(async () => {
-      const wav = await rec.done()
-      if (purpose === 'attach') {
-        const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '.')
-        const up = await soundUpload(wav, `Recording ${time}.wav`)
-        edit((d) => ({ ...d, files: [...d.files, up] }))
-      } else {
-        const { text } = await post<{ text: string }>('chats/dictate', { sound: await base64(wav) })
-        edit((d) => ({ ...d, text: (d.text.trimEnd() + ' ' + text).trimStart() }))
-      }
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(/:/g, '.')
+      const up = await soundUpload(await rec.done(), `Recording ${time}.wav`)
+      edit((d) => ({ ...d, files: [...d.files, up] }))
     })
     setBusy('')
     box.current?.focus()
   }
-  const record = (p: 'dictate' | 'attach') => { setPurpose(p); rec.start() }
 
   return (
     <footer>
@@ -284,16 +256,18 @@ function Input({ s, chat, writing, onSent, onStop }: { s: State; chat: string; w
       <div className="row wrap">
         {recording ? <>
           <span role="status"><i className="dot rec" /> Recording {clock(rec.seconds!)}</span>
-          <button className="primary" onClick={finish}>{purpose === 'dictate' ? 'Write it down' : 'Attach recording'}</button>
+          <button className="primary" onClick={finish}>Attach recording</button>
           <button onClick={rec.cancel}>Cancel</button>
         </> : <>
+          <Mic s={s} disabled={!!busy} onBusy={setMic} onText={(t) => { edit((d) => ({ ...d, text: joined(d.text, t) })); box.current?.focus() }} />
+          {!mic && <>
           <button disabled={!!busy} title="Pictures, sound, text, PDF and Word files. You can also drop or paste them." onClick={() => picker.current!.click()}>Attach</button>
-          <button disabled={!!busy || !online || !caps.transcribe} title={caps.transcribe ? 'Speak, and it is written into the message' : 'Needs a speech-to-text model in koboldcpp'} onClick={() => record('dictate')}>Dictate</button>
-          <button disabled={!!busy || !online || !hears} title={hears ? 'Record a sound and attach it' : 'Needs a speech-to-text model in koboldcpp, or a text model that can hear'} onClick={() => record('attach')}>Record</button>
+          <button disabled={!!busy || !online || !hears} title={hears ? 'Record a sound and attach it' : 'Needs a speech-to-text model in koboldcpp, or a text model that can hear'} onClick={rec.start}>Record</button>
           <button aria-pressed={d.web && !d.draw} disabled={!d.web && (d.draw || !online || !caps.search)} title={caps.search ? 'koboldcpp searches the web before the answer is written' : 'Needs koboldcpp, started with WebSearch enabled'} onClick={() => edit((d) => ({ ...d, web: !d.web }))}>Search the web</button>
-          <button aria-pressed={d.draw} disabled={!d.draw && (!online || !caps.image)} title={caps.image ? 'Answer with a picture, or change the attached one' : 'Needs an image model in koboldcpp, or a paid service'} onClick={() => edit((d) => ({ ...d, draw: !d.draw, web: false }))}>Draw</button>
+          <button aria-pressed={d.draw} disabled={!d.draw && (!online || !caps.image)} title={caps.image ? 'Answer with a picture, or change the attached one' : 'Needs an image model in koboldcpp, or an online service'} onClick={() => edit((d) => ({ ...d, draw: !d.draw, web: false }))}>Draw</button>
           {d.draw && !d.files.length && <select className="auto" aria-label="Shape" value={d.shape} onChange={(e) => edit((d) => ({ ...d, shape: e.target.value as Shape }))}>{shapes.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select>}
           <span className="hint" role="status">{busy}</span>
+          </>}
         </>}
         <span className="grow" />
         {writing ? <button onClick={onStop}><i className="spin" />Stop</button> : <button className="primary" disabled={!ready} onClick={send}>Send</button>}
@@ -306,22 +280,14 @@ function Input({ s, chat, writing, onSent, onStop }: { s: State; chat: string; w
 
 function Options({ s, chat, onClose }: { s: State; chat: Whole; onClose: () => void }) {
   const [v, setV] = useState({ title: chat.title, instructions: chat.instructions ?? '' })
-  const [voices, setVoices] = useState<string[]>([])
-  const [voice, setVoice] = useState(chosenVoice())
-  const speaks = s.conn.status === 'online' && s.conn.caps.speak
+  const [voice, setVoice] = useState(usualVoice.get())
   useAutosave(v, (x) => post(`chats/${chat.id}/change`, x))
-  useEffect(() => { if (speaks) attempt(async () => setVoices((await get<{ voices: string[] | null }>('voices')).voices ?? [])) }, [speaks])
   return (
     <Dialog title="Chat settings" onClose={onClose} side>
       <div className="settings">
         <label className="field"><span>Title</span><input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></label>
         <label className="field"><span>Instructions</span><textarea rows={5} value={v.instructions} onChange={(e) => setV({ ...v, instructions: e.target.value })} placeholder="Answer briefly, in plain words" /><small>The model follows them in this chat only.</small></label>
-        <label className="field"><span>Voice for reading aloud</span>
-          <select value={voices.includes(voice) ? voice : ''} disabled={!voices.length} onChange={(e) => { setVoice(e.target.value); chooseVoice(e.target.value) }}>
-            <option value="">koboldcpp's own choice</option>{voices.map((x) => <option key={x}>{x}</option>)}
-          </select>
-          <small>{speaks ? 'Used in every chat.' : 'Needs a text-to-speech model in koboldcpp.'}</small>
-        </label>
+        <Voice s={s} label="Voice for reading aloud" usual="The usual voice" help="Used in every chat, except for characters with a voice of their own." value={voice} onChange={(v) => { setVoice(v); usualVoice.set(v) }} />
         <button onClick={() => confirm('Delete this chat with its pictures and files? This cannot be undone.') && attempt(async () => { await post(`chats/${chat.id}/delete`); drafts.delete(chat.id); onClose(); go('chat') })}>Delete chat</button>
       </div>
     </Dialog>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { attempt, post, say } from '../api'
+import { Voice } from '../chat/Sound'
 import { chargedBy } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
 import { toPNG } from '../Import'
@@ -142,6 +143,10 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
     const r = await post<{ id: string }>(`characters/${c.id}/portrait`, { picture: await toPNG(f) })
     set({ avatar: r.id })
   })
+  const discard = (n: number, ids: string[]) => confirm(`Delete picture ${n} of ${c.name || 'this character'}${ids.length > 1 ? ', with all its versions' : ''}? This cannot be undone.`) && attempt(async () => {
+    await post('delete', { ids })
+    if (ids.includes(latest.current.avatar ?? '')) set({ avatar: '' }) // the newest of the others takes its place
+  })
   const chat = () => attempt(async () => {
     await flush()
     go('roleplay', (await post<{ id: string }>('chats/new', { members: [c.id] })).id)
@@ -185,6 +190,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
             return (
               <div key={st.key}>
                 {pic && <button aria-pressed={st.versions.some((v) => v.id === avatar?.id)} aria-label={`Use picture ${st.index + 1}`} onClick={() => set({ avatar: pic.id })}><img src={`/api/images/${pic.id}/thumb`} alt="" /></button>}
+                {pic && !job && <button className="quiet small" aria-label={`Delete picture ${st.index + 1}`} onClick={() => discard(st.index + 1, st.versions.map((v) => v.id))}>Delete</button>}
                 {job && (job.status === 'failed' ? <Failed job={job} /> : <Progress job={job} />)}
               </div>
             )
@@ -200,7 +206,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
         <div className="row wrap">
           <button onClick={() => input.current!.click()}>Use my own picture</button>
           <input ref={input} type="file" accept="image/*" hidden aria-label="Portrait file" onChange={(e) => { own(e.target.files?.[0]); e.target.value = '' }} />
-          {avatar && <button disabled={!!busy || !online || !s.conn.caps.vision} title={s.conn.caps.vision ? 'Fills in Looks from the portrait' : 'Needs a vision model in koboldcpp, or a paid service'}
+          {avatar && <button disabled={!!busy || !online || !s.conn.caps.vision} title={s.conn.caps.vision ? 'Fills in Looks from the portrait' : 'Needs a vision model in koboldcpp, or an online service'}
             onClick={() => write('look', (signal) => post<{ look: string }>('characters/look', { picture: avatar.id }, signal))}>Describe looks from it</button>}
         </div>
         <div className="actions">
@@ -236,6 +242,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
             <small id={k + '-help'}>{help}</small>
           </div>
         ))}
+        <Voice s={s} label="Voice" usual="The usual voice" help="Reads their messages aloud in Roleplay." value={c.voice ?? ''} onChange={(voice) => set({ voice })} />
       </main>
       {open && <Viewer s={s} all={made} shown={made} id={open} onOpen={setOpen} use={{ label: 'Use as avatar', chosen: avatar?.id, onUse: (p) => set({ avatar: p.id }) }} />}
     </div>

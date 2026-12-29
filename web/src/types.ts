@@ -3,19 +3,21 @@ export type Override = { steps?: number; cfg?: number; guidance?: number; sample
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; fast: boolean; oneStep: boolean; maxSide: number }
 export type Caps = {
   kind: string; version: string; image: boolean; text: boolean; vision: boolean; context: number; hear: boolean; transcribe: boolean; speak: boolean; search: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
-  models?: string[]; textModels?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
+  models?: string[]; textModels?: string[]; blind?: string[]; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {
   status: 'connecting' | 'loading' | 'online' | 'offline' | 'password' | 'error'; url: string; error?: string; caps: Caps
   detection: { family: string; fast: boolean; source: string }; profile: Profile; auto: Settings; active: Settings; override: Override
   why: string; negative: string; usesNegative: boolean; askKind: boolean
   service?: string // the paid service that draws, instead of url
-  thinker?: { service: string; name: string; model: string; models?: string[]; error?: string } // writes and checks, if that is not left to whatever draws
+  thinker?: { service: string; name: string; model: string; models?: string[]; blind?: string[]; error?: string } // writes and checks, if that is not left to whatever draws
+  speaker?: { service: string; name: string; voice: string; voices?: string[]; ear: string; ears?: string[]; error?: string } // reads aloud and takes dictation, if that is not left to koboldcpp
 }
-/** A service that needs a key, and what was chosen for it. plan: requests count towards a plan. passes: it hands them to other companies. */
+/** A service that needs a key, and what was chosen for it. plan: requests count towards a plan. passes: it hands them to other companies. free: it has free models too. */
 export type Service = {
-  id: string; name: string; known?: string; regions?: { id: string; name: string }[]; plan?: boolean; passes?: boolean
+  id: string; name: string; known?: string; regions?: { id: string; name: string }[]; plan?: boolean; passes?: boolean; free?: boolean; speech?: boolean
   ok: boolean; hasKey: boolean; kept: boolean; region: string; imageModel: string; chatModel: string
+  onlyFree: boolean; freeSpeech: boolean // chosen by the person
 }
 export type Box = { left: number; top: number; right: number; bottom: number }
 export type Issue = { problem: string; kind: string; severity: string; confidence: string; local: boolean; box: Box }
@@ -35,14 +37,16 @@ export type Job = {
 }
 /** A job that is over. picture is what it made or looked at. */
 export type Done = Omit<Job, 'status' | 'progress'> & { status: 'done' | 'failed' | 'stopped'; picture?: string; ended: string }
-export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[]; app: string; me: { name: string; about: string } }
+export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[]; app: string; me: { name: string; about: string }; theme: Theme }
+/** Empty = like the system. */
+export type Theme = '' | 'light' | 'dark'
 export type State = {
   version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; done: Done[]; images: Picture[]; draft: unknown; tray: boolean
   characters: Character[]; chats: ChatInfo[]; comics: ComicInfo[]; replies: Reply[]
 }
 export type Character = {
   id: string; created: string; updated: string; idea?: string; name: string; about: string; personality: string; scenario: string; greeting: string
-  greetings?: string[]; examples: string; look: string; style?: string; avatar?: string
+  greetings?: string[]; examples: string; look: string; style?: string; avatar?: string; voice?: string
 }
 export type ChatInfo = {
   id: string; kind?: 'assistant'; title: string; instructions?: string; members: string[]; names: Record<string, string>; scenario: string; takeTurns: boolean; style: string

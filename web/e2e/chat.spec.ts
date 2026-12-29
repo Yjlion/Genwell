@@ -196,7 +196,7 @@ test('what koboldcpp cannot do is off, and says why', async ({ rig }) => {
   const { page } = rig
   await rig.options({ NoVision: true, NoVoice: true, NoSearch: true })
   await expect(button(page, 'Search the web')).toBeDisabled({ timeout: 10_000 })
-  await expect(button(page, 'Dictate')).toBeDisabled()
+  await expect(button(page, 'Dictate')).toHaveCount(0)
   await expect(button(page, 'Record')).toHaveAttribute('title', /speech-to-text/)
   await attach(page, { name: 'memo.wav', mimeType: 'audio/wav', buffer: wav() })
   await box(page).fill('What is this?')

@@ -160,7 +160,7 @@ function CheckPanel({ s, st, pic, onAdjust }: { s: State; st: Stack; pic: Pictur
       <div className="row">
         {c || checking ? <Badge pic={pic} checking={st.checking} /> : <span className="hint">Not checked yet</span>}
         <span className="grow" />
-        <button className="quiet" disabled={!vision || checking} title={vision ? '' : 'Needs a vision model in koboldcpp, or a paid service'} onClick={() => attempt(() => post(`images/${pic.id}/check`))}>{c ? 'Check again' : 'Check'}</button>
+        <button className="quiet" disabled={!vision || checking} title={vision ? '' : 'Needs a vision model in koboldcpp, or an online service'} onClick={() => attempt(() => post(`images/${pic.id}/check`))}>{c ? 'Check again' : 'Check'}</button>
       </div>
       {c?.status === 'failed' && <p className="hint">{c.error}.</p>}
       {c?.summary && <p>{c.summary}</p>}

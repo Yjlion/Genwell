@@ -245,13 +245,16 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 			return nil, err
 		}
 		return nil, a.Connect(r.Context(), v)
-	case "cloud", "think":
+	case "cloud", "think", "speech":
 		v, err := read[app.CloudRequest](r)
 		if err != nil {
 			return nil, err
 		}
 		if p[0] == "cloud" {
 			return nil, a.ConnectCloud(r.Context(), v)
+		}
+		if p[0] == "speech" {
+			return nil, a.SetSpeech(r.Context(), v)
 		}
 		return nil, a.SetThinker(r.Context(), v)
 	case "improve":

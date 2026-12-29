@@ -8,14 +8,18 @@ Windows may warn that the program is unknown, because it is not signed. Choose *
 **New**
 
 - **Five apps in one:** Genwell now opens with Images, Chat, Characters, Roleplay and Comics. Images is the Genwell you know, with your pictures and settings.
-- **[Chat](https://github.com/yjlion/genwell/blob/main/docs/chat.md):** ask anything, and attach pictures, text, PDF and Word files or sound. It can draw, and download what you want to keep. With koboldcpp it can also search the web, take dictation and read answers aloud.
-- **[Characters](https://github.com/yjlion/genwell/blob/main/docs/characters.md):** describe someone in a sentence, let Genwell fill in the rest, and draw their portrait. Reads and writes SillyTavern character cards.
-- **[Roleplay](https://github.com/yjlion/genwell/blob/main/docs/roleplay.md):** talk with one character or a group, and have the scene drawn. Long chats are summarised automatically.
+- **[Chat](https://github.com/yjlion/genwell/blob/main/docs/chat.md):** ask anything, and attach pictures, text, PDF and Word files or sound. It can draw, and download what you want to keep. It can also take dictation and read answers aloud, and search the web with koboldcpp.
+- **[Characters](https://github.com/yjlion/genwell/blob/main/docs/characters.md):** describe someone in a sentence, let Genwell fill in the rest, and draw their portrait. Portraits you do not want can be deleted. Reads and writes SillyTavern character cards.
+- **[Roleplay](https://github.com/yjlion/genwell/blob/main/docs/roleplay.md):** talk with one character or a group, and have the scene drawn. Dictate with the microphone, hear each character in a voice of their own, and download the chat. Long chats are summarised automatically.
 - **[Comics](https://github.com/yjlion/genwell/blob/main/docs/comics.md):** from an idea to a script, drawn panels and speech bubbles, saved as PDF, CBZ or PNG.
 - If you use a paid service or AI Horde for writing, your chats, attached files, characters and comic scripts are sent there too.
 - **Jobs:** the button at the top shows what is waiting and what has finished since Genwell started. Stop one job or all of them, try a failed one again, or open its picture.
 - **AI Horde** (lite.koboldai.net) can be chosen from the list under **Connection**, without typing its address.
-- **Paid services:** draw with OpenAI, Google AI Studio (Gemini), Grok, Qwen, OpenRouter or Plugsky, or let one of them improve prompts and check pictures while koboldcpp draws. You need your own API key, and [the service charges you](https://github.com/yjlion/genwell/blob/main/docs/getting-started.md#paid-services). Writing, drawing and editing have been tried with the real OpenRouter. The other services have only been tested against imitations, so please [report](https://github.com/yjlion/genwell/issues) what does not work.
+- **Paid services:** draw with OpenAI, Google AI Studio (Gemini), Grok, Qwen, OpenRouter, NanoGPT or Plugsky, or let one of them improve prompts and check pictures while koboldcpp draws. You need your own API key, and [the service charges you](https://github.com/yjlion/genwell/blob/main/docs/getting-started.md#paid-services). Writing, drawing and editing have been tried with the real OpenRouter. The other services have only been tested against imitations, so please [report](https://github.com/yjlion/genwell/issues) what does not work.
+- **Free text models:** OpenRouter has some that cost nothing. Tick **Only free text models** to use [only those](https://github.com/yjlion/genwell/blob/main/docs/getting-started.md#free-text-models).
+- **Choose the text model** too, also when the same service draws and writes, and on AI Horde.
+- **[Speech from a service](https://github.com/yjlion/genwell/blob/main/docs/getting-started.md#speech-from-a-service):** OpenRouter or NanoGPT can read aloud and take dictation, if koboldcpp has no speech models. Genwell reads their real lists of models, but speaking and listening with them has only been tested against an imitation. So have the free models.
+- **Light and dark:** switch in the top bar, or follow the system.
 - **Flux 3 klein and MOSS-Image** are recognised and get their own settings. They need koboldcpp 1.124 or later.
 - **Tray icon (Windows):** Genwell keeps running when you close its window, and finishes waiting pictures. Click the icon to reopen it, or right-click it to quit. You can switch this off under **Connection**.
 - **Start over** empties the prompt in one click, and **Undo** brings it back.

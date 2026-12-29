@@ -4,6 +4,9 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Rig } from './rig'
 
+// A microphone that beeps, and nobody has to allow it.
+test.use({ launchOptions: { executablePath: process.env.CHROMIUM || undefined, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } })
+
 const button = (p: Page, name: string | RegExp) => p.getByRole('button', { name, exact: typeof name === 'string' })
 const nav = (p: Page, name: string) => p.getByRole('navigation', { name: 'Apps' }).getByRole('link', { name })
 const thumbs = (p: Page) => p.getByRole('group', { name: 'Avatars' }).locator('img')
@@ -75,6 +78,106 @@ test('build a character, draw them, keep everything', async ({ rig }) => {
   await expect(page.locator('.tile')).toHaveCount(0)
   await button(page, 'From all apps').click()
   await expect(page.locator('.tile')).toHaveCount(4)
+})
+
+test('delete portraits', async ({ rig }) => {
+  const { page, shot } = rig
+  await build(rig)
+  await button(page, 'Draw 4 portraits').click()
+  await expect(thumbs(page)).toHaveCount(4, { timeout: 20_000 })
+  await button(page, 'Use picture 2').click()
+  await shot('extra/portraits')
+  page.once('dialog', (d) => d.dismiss())
+  await button(page, 'Delete picture 2').click()
+  await expect(thumbs(page)).toHaveCount(4)
+  page.on('dialog', (d) => d.accept())
+  await button(page, 'Delete picture 2').click()
+  await expect(thumbs(page)).toHaveCount(3)
+  await expect(button(page, 'Use picture 2')).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Avatars' }).locator('[aria-pressed=true]')).toHaveCount(1) // another one takes its place
+  for (const n of [1, 3, 4]) await button(page, `Delete picture ${n}`).click()
+  await expect(page.getByText('Their portrait appears here.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Their portrait appears here.')).toBeVisible()
+})
+
+test('roleplay: dictate, read aloud, download', async ({ rig }) => {
+  const { page, shot } = rig
+  await build(rig)
+  const choice = page.getByRole('combobox', { name: /^Voice/ })
+  const voice = (await choice.locator('option').nth(1).textContent())!
+  await choice.selectOption(voice)
+  await button(page, 'Chat with Mira').click()
+  await expect(page.getByText("You're late, You.")).toBeVisible()
+  await button(page, 'Dictate').click()
+  await expect(page.getByText(/Recording 0:01/)).toBeVisible()
+  await shot('extra/roleplay-recording')
+  await button(page, 'Write it down').click()
+  await expect(page.getByLabel('Your message')).toHaveValue('When is high tide today?')
+  await button(page, 'Read aloud').click()
+  await expect(page.locator('audio')).toHaveCount(1)
+  const tts = async () => (await rig.requests()).extras.filter((e) => e.path.endsWith('/tts'))
+  expect((await tts())[0].voice).toBe(voice)
+
+  // Off until it is switched on, then every new reply is read.
+  await button(page, 'Send').click()
+  await expect(button(page, 'Regenerate')).toBeVisible()
+  expect(await tts()).toHaveLength(1)
+  await button(page, 'Chat settings').click()
+  await page.getByLabel('Read replies aloud').check()
+  await shot('extra/roleplay-voice')
+  await button(page, 'Close').click()
+  await button(page, 'Regenerate').click()
+  await expect.poll(async () => (await tts()).length).toBe(2)
+  await page.getByLabel('Your message').fill('And then?')
+  await button(page, 'Send').click()
+  await expect.poll(async () => (await tts()).length, { timeout: 15_000 }).toBe(3)
+  await shot('extra/roleplay-aloud')
+
+  const saved = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download chat' }).click()
+  const file = await saved
+  expect(file.suggestedFilename()).toMatch(/\.md$/)
+  const text = readFileSync(await file.path(), 'utf8')
+  for (const x of ['Mira', "You're late", 'When is high tide today?', 'And then?']) expect(text).toContain(x)
+
+  // The microphone and the voice go away with the models.
+  await rig.options({ NoVoice: true })
+  await expect(button(page, 'Dictate')).toHaveCount(0, { timeout: 15_000 })
+})
+
+test('an online service speaks and listens', async ({ rig }) => {
+  const { page, shot } = rig
+  await rig.options({ NoVoice: true })
+  await build(rig)
+  await button(page, 'Chat with Mira').click()
+  await expect(page.getByLabel('Your message')).toBeVisible()
+  await expect(button(page, 'Dictate')).toHaveCount(0, { timeout: 15_000 })
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Speech with').selectOption('NanoGPT')
+  await page.getByLabel('NanoGPT API key').fill('test-key')
+  await button(page, 'Use NanoGPT').click()
+  await expect(page.getByText('costs money')).toBeVisible()
+  await shot('extra/speech-consent')
+  await button(page, 'Agree and use NanoGPT').click()
+  await expect(page.getByLabel('Voice model')).toHaveValue('Kokoro-82m')
+  await expect(page.getByLabel('Dictation model')).toHaveValue('Whisper-Large-V3')
+  await shot('extra/speech-on')
+  await button(page, 'Close').click()
+  await button(page, 'Dictate').click()
+  await expect(page.getByText(/Recording 0:01/)).toBeVisible()
+  await button(page, 'Write it down').click()
+  await expect(page.getByLabel('Your message')).toHaveValue('The lamp is lit.')
+  await button(page, 'Read aloud').click()
+  const player = page.locator('audio')
+  await expect.poll(() => player.evaluate((a) => (a as HTMLAudioElement).duration)).toBeGreaterThan(0)
+  const saved = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download sound' }).click()
+  expect((await saved).suggestedFilename()).toBe('answer.mp3')
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Dictation model').selectOption('No dictation')
+  await button(page, 'Close').click()
+  await expect(button(page, 'Dictate')).toHaveCount(0)
 })
 
 test('an untouched character does not stay behind', async ({ rig }) => {

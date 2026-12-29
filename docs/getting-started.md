@@ -38,12 +38,18 @@ These are optional, and are set in koboldcpp before it starts:
 |---|---|---|
 | Choose LoRAs in Genwell | a folder of image LoRAs | `--sdlora <folder>` |
 | Upscale without changing details | an ESRGAN upscaling model | `--sdupscaler <file>` |
-| Dictate, or use sound in Chat | a speech-to-text model, such as Whisper | `--transcribemodel <file>` |
-| Have answers read aloud | a text-to-speech model | `--ttsmodel <file>` |
+| Dictate in Chat and Roleplay, or use sound in Chat | a speech-to-text model, such as Whisper | `--transcribemodel <file>` |
+| Have answers and roleplay read aloud | a text-to-speech model | `--ttsmodel <file>` |
 | Search the web in Chat | nothing more | `--websearch` |
 | Change models from Genwell | admin mode, and a folder of saved settings files (`.kcpps`) | `--admin --admindir <folder>` |
 
 To change models, click the model name at the top right and choose under **Change models**. If koboldcpp has an admin password (`--adminpassword`), Genwell asks for it. Save a settings file for each combination of image and text model you use. Anyone who can reach a koboldcpp in admin mode without a password can change its models too.
+
+If you have no speech models, an [online service](#speech-from-a-service) can read aloud and take dictation instead.
+
+## Light or dark
+
+Genwell follows your system. The half-filled circle in the top bar switches between light and dark. To follow the system again, click the model name at the top right and choose it under **Colours**.
 
 ## The five apps
 
@@ -61,32 +67,54 @@ If you tick **Remember the password**, it and any admin password are stored unen
 
 ## AI Horde
 
-To draw without a graphics card of your own, click the model name at the top right and choose **lite.koboldai.net (AI Horde)** under **Draw with**. An AI Horde key is optional, and shortens the wait.
+To draw without a graphics card of your own, click the model name at the top right and choose **lite.koboldai.net (AI Horde)** under **Draw with**. You can then choose the image model and the text model from what volunteers offer at that moment. An AI Horde key is optional, and shortens the wait.
 
 lite.koboldai.net has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts, chats, attached files and pictures sent there are **not private**, so Genwell asks first.
 
 ## Paid services
 
-Instead of a model on your own PC, Genwell can use **OpenAI**, **Google AI Studio (Gemini)**, **Grok**, **Qwen**, **OpenRouter** or **Plugsky**. Click the model name at the top right and choose:
+Instead of a model on your own PC, Genwell can use **OpenAI**, **Google AI Studio (Gemini)**, **Grok**, **Qwen**, **OpenRouter**, **NanoGPT** or **Plugsky**. Click the model name at the top right and choose:
 
 - **Draw with:** what makes and edits the pictures.
 - **Improve and check with:** what writes prompts, characters, chat replies and comic scripts, and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
+- **Speech with:** what reads aloud and takes dictation, see [below](#speech-from-a-service).
+
+Once connected, you can choose the **Image model** and the **Text model**. Type a part of the name to search a long list. Some text models cannot look at pictures. The list says which, and checking is off while you use one.
 
 You need an **API key** from your account with the service. For Gemini, make one in [Google AI Studio](https://aistudio.google.com/). Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
 
-- **OpenRouter** gives access to models of many companies with one key. Genwell lists the image models that can both draw and edit, and the text models that can look at pictures.
+- **OpenRouter** gives access to models of many companies with one key. Genwell lists the image models that can both draw and edit, and all text models. Some of them are [free](#free-text-models).
+- **NanoGPT** also gives access to models of many companies with one key, paid from a balance. Genwell lists the image models that can both draw and edit.
 - **Plugsky** is a subscription with a free plan. The free plan has a daily limit, and can write and check but not draw. When Plugsky edits or draws characters, it sees only one picture, so it knows what only one of them looks like.
 
-**Cost.** The service charges your account for every picture, chat reply, check and piece of writing. With Plugsky they count towards your plan instead. A long chat costs more for each reply, because the conversation is sent again every time. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
+### Free text models
+
+OpenRouter has text models that cost nothing, and which ones changes from day to day. Tick **Only free text models** under its key to see only those. Genwell reads the list again every few hours. **openrouter/free** picks one for you each time. If the model you chose stops being free, Genwell goes back to **openrouter/free**, never to one that costs money.
+
+- You still need an API key. OpenRouter allows about 20 free requests a minute and 50 a day, or 1,000 a day once you have bought 10 credits. It can change these limits.
+- Companies that offer free models may keep what you send, and train on it.
+- OpenRouter has no free image models, so pictures still cost money when it draws them. You can draw with koboldcpp and only write with OpenRouter.
+
+### Speech from a service
+
+Under **Speech with**, choose OpenRouter or NanoGPT to have messages read aloud and to dictate, whatever draws and writes. Then choose a voice model and a dictation model. With **No dictation**, the microphone is not shown.
+
+On OpenRouter, **Only free voices** uses voice models that cost nothing. It has no free dictation models, so dictation is off until you choose one.
+
+### Cost, privacy and limits
+
+**Cost.** Except for free models, the service charges your account for every picture, chat reply, check, piece of writing, message read aloud and dictation. With Plugsky they count towards your plan instead. A long chat costs more for each reply, because the conversation is sent again every time. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
 
 - **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
 - A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
 
-**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. So are the pictures and the text of the files you attach in Chat, the words of attached sound, and what a web search found. OpenRouter passes them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
+**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. So are the pictures and the text of the files you attach in Chat, the words of attached sound, and what a web search found. A service for speech gets the messages it reads aloud, what you dictate and the sounds you attach. OpenRouter and NanoGPT pass them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
+
+Genwell also tells OpenRouter its own name and website with each request, so OpenRouter counts what you use in its [public app rankings](https://openrouter.ai/apps). The rankings show totals for Genwell, not who used it or what was sent.
 
 **Your key** is sent only to that service. If you tick **Remember the key**, it is stored unencrypted in Genwell's folder. Otherwise Genwell asks for it again after a restart.
 
-**Limits.** Services ignore LoRAs and negative prompts, and Genwell cannot upscale with them. Only Qwen and some models on OpenRouter use the seed. Gemini, Grok, OpenRouter and Plugsky have a few fixed shapes and sizes.
+**Limits.** Services ignore LoRAs and negative prompts, and Genwell cannot upscale with them. Only Qwen and some models on OpenRouter and NanoGPT use the seed. Gemini, Grok, OpenRouter, NanoGPT and Plugsky have a few fixed shapes and sizes.
 
 ## Close the window
 

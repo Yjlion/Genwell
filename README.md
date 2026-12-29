@@ -1,6 +1,6 @@
 # Genwell
 
-A simple desktop app for making pictures, characters, chats and comics with local AI models. It can run entirely on your own machine, with no cloud or account needed. If you prefer, it can also use OpenAI, Google AI Studio (Gemini), Grok, Qwen, OpenRouter or Plugsky with your own API key.
+A simple desktop app for making pictures, characters, chats and comics with local AI models. It can run entirely on your own machine, with no cloud or account needed. If you prefer, it can also use OpenAI, Google AI Studio (Gemini), Grok, Qwen, OpenRouter, NanoGPT or Plugsky with your own API key. OpenRouter also has free text models.
 
 ![A picture in Genwell with one issue found and a Fix button](docs/screenshots/problem.png)
 
@@ -11,7 +11,7 @@ Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and make
 - **Images** turns an idea into pictures, looks for mistakes and fixes them.
 - **Chat** answers questions, reads your pictures, documents and sound, and can draw, search the web and read aloud.
 - **Characters** builds someone from a sentence, with a story, a voice and a portrait. It reads and writes SillyTavern character cards.
-- **Roleplay** lets you talk with your characters, one at a time or in a group, and draws the scene when you ask.
+- **Roleplay** lets you talk with your characters, one at a time or in a group, draws the scene when you ask, and can read replies aloud.
 - **Comics** goes from an idea to a script, drawn panels and speech bubbles, and exports PDF, CBZ or PNG.
 
 A character you build once can be in your roleplay and your comics.

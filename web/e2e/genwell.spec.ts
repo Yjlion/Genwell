@@ -444,6 +444,7 @@ test('AI Horde asks before sending anything', async ({ rig }) => {
 for (const [name, model, notice, by] of [
   ['Google AI Studio', 'gemini-nano-banana-3', 'costs money', 'charged by Google AI Studio'],
   ['OpenRouter', 'google/gemini-nano-banana-3', 'It passes them on', 'charged by OpenRouter'],
+  ['NanoGPT', 'nano-banana-3', 'It passes them on', 'charged by NanoGPT'],
   ['Plugsky', 'plugsky-flux', 'uses your plan', 'counted towards your Plugsky plan'],
 ]) {
   test(`${name} can be chosen and draws`, async ({ rig }) => {
@@ -529,7 +530,7 @@ test('a paid service only improves and checks', async ({ rig }) => {
   await page.getByLabel('Qwen API key').fill('test-key')
   await page.getByRole('button', { name: 'Use Qwen' }).click()
   await page.getByRole('button', { name: 'Agree and use Qwen' }).click()
-  await expect(page.getByLabel('Text and vision model')).toHaveValue('qwen3.8-flash')
+  await expect(page.getByRole('combobox', { name: /^Text model/ })).toHaveValue('qwen3.8-flash')
   await shot('extra/paid-thinker')
   await page.getByRole('button', { name: 'Close' }).click()
   await idea(page).fill('A red fox')
@@ -544,6 +545,86 @@ test('a paid service only improves and checks', async ({ rig }) => {
   await page.getByLabel('Improve and check with').selectOption('The same as drawing')
   await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByText('Improving and planning need a text model')).toBeVisible()
+})
+
+test('only free models write, and the drawing service writes with the one that is chosen', async ({ rig }) => {
+  const { page, shot } = rig
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Improve and check with').selectOption('OpenRouter')
+  await page.getByLabel('OpenRouter API key').fill('test-key')
+  await page.getByLabel('Only free text models').check()
+  await page.getByRole('button', { name: 'Use OpenRouter' }).click()
+  await expect(page.getByText('Only free models are used.')).toBeVisible()
+  await expect(page.getByText('costs money')).toHaveCount(0)
+  await shot('extra/free')
+  await page.getByRole('button', { name: 'Agree and use OpenRouter' }).click()
+  const model = page.getByRole('combobox', { name: /^Text model/ })
+  await expect(model).toHaveValue('openrouter/free')
+  await expect(model.locator('option')).toHaveCount(3)
+  await model.selectOption('z-ai/glm-5.3:free')
+  await expect(page.getByText('This one cannot look at pictures')).toBeVisible()
+  await shot('extra/free-on')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByLabel('Check pictures')).toBeDisabled()
+  await idea(page).fill('A red fox')
+  await page.getByRole('button', { name: 'Improve my prompt' }).click()
+  await expect(page.getByLabel('Improved prompt')).toHaveValue(/golden/)
+  expect((await rig.requests()).cloud!.map((r) => r.body.model)).toEqual(['z-ai/glm-5.3:free'])
+
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Improve and check with').selectOption('The same as drawing')
+  await page.getByLabel('Draw with').selectOption('OpenRouter')
+  await page.getByRole('button', { name: 'Use OpenRouter' }).click()
+  await expect(page.getByLabel('Image model')).toHaveValue('google/gemini-nano-banana-3')
+  await expect(model).toHaveValue('z-ai/glm-5.3:free')
+  await page.getByLabel('Only free text models').uncheck()
+  await expect(model.locator('option', { hasText: 'google/gemini-3.8-flash' })).toHaveCount(1)
+  await model.selectOption('google/gemini-3.8-flash')
+  await expect(model).toHaveValue('google/gemini-3.8-flash')
+  await page.getByLabel('Only free text models').check()
+  await expect(model).toHaveValue('openrouter/free')
+})
+
+test('a long list of models can be searched', async ({ rig }) => {
+  const { page, shot } = rig
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Improve and check with').selectOption('NanoGPT')
+  await page.getByLabel('NanoGPT API key').fill('test-key')
+  await page.getByRole('button', { name: 'Use NanoGPT' }).click()
+  await expect(page.getByRole('button', { name: 'Agree and use NanoGPT' })).toBeInViewport({ ratio: 1 })
+  await page.getByRole('button', { name: 'Agree and use NanoGPT' }).click()
+  const model = page.getByRole('combobox', { name: /^Text model/ })
+  await expect(model).toHaveValue('google/gemini-3.8-flash')
+  await model.click()
+  await shot('extra/search-models')
+  await model.fill('nobody/nothing')
+  await model.press('Enter')
+  await expect(page.getByText('There is no model called nobody/nothing')).toBeVisible()
+  await model.fill('maker/text-17')
+  await model.press('Enter')
+  await expect(page.getByText('This one cannot look at pictures')).toBeVisible()
+  await expect(page.locator('.checks')).toContainText('maker/text-17')
+  await page.getByLabel('NanoGPT API key').click() // leaving it untouched changes nothing
+  await expect(model).toHaveValue('maker/text-17')
+})
+
+test('light, dark, or like the system', async ({ rig }) => {
+  const { page } = rig
+  const dark = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(21, 23, 24)')
+  await page.emulateMedia({ colorScheme: 'light' })
+  expect(await dark()).toBe(false)
+  await page.getByRole('button', { name: 'Switch between light and dark' }).click()
+  await expect.poll(dark).toBe(true)
+  await page.reload()
+  await expect(page.getByTitle('Connection')).toBeVisible()
+  expect(await dark()).toBe(true)
+  await page.getByTitle('Connection').click()
+  await expect(page.getByLabel('Colours')).toHaveValue('dark')
+  await page.getByLabel('Colours').selectOption('Light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(dark).toBe(false)
+  await page.getByLabel('Colours').selectOption('Like the system')
+  await expect.poll(dark).toBe(true)
 })
 
 test.describe('unknown model', () => {

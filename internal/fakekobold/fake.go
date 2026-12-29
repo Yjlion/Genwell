@@ -476,7 +476,8 @@ func (h *Horde) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/v2/workers":
 		send(w, 200, []any{
 			map[string]any{"online": true, "models": []string{"koboldcpp/old"}},
-			map[string]any{"online": true, "models": []string{"koboldcpp/Qwen3-VL"}, "chat": map[string]any{"features": []string{"vision"}}}})
+			map[string]any{"online": true, "models": []string{"koboldcpp/Qwen3-VL"}, "chat": map[string]any{"features": []string{"vision"}}},
+			map[string]any{"online": true, "models": []string{"koboldcpp/Mistral"}, "chat": map[string]any{"features": []string{}}}})
 	case p == "/api/v2/generate/async":
 		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
