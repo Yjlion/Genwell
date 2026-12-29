@@ -29,19 +29,11 @@ func (c ChatInfo) app() string {
 	return inRoleplay
 }
 
-// voice is what koboldcpp can do besides writing and drawing.
-type voice interface {
-	Transcribe(ctx context.Context, wav []byte) (string, error)
-	Voices(ctx context.Context) ([]string, error)
-	Speak(ctx context.Context, text, voice string) ([]byte, error)
-	Search(ctx context.Context, query string) ([]backend.Found, error)
-}
-
 var (
-	errNoEars   = errors.New("sound needs koboldcpp with a speech-to-text model, or a text model that can hear")
-	errNoVoice  = errors.New("reading aloud needs a text-to-speech model in koboldcpp")
+	errNoEars   = errors.New("sound needs koboldcpp with a speech-to-text model, a text model that can hear, or a service under \"Speech with\" in Connection")
+	errNoVoice  = errors.New("reading aloud needs a text-to-speech model in koboldcpp, or a service under \"Speech with\" in Connection")
 	errNoSearch = errors.New("searching the web needs koboldcpp, started with WebSearch enabled")
-	errNoEyes   = "looking at pictures needs a vision model in koboldcpp, or a paid service"
+	errNoEyes   = "looking at pictures needs a vision model in koboldcpp, or an online service"
 )
 
 // NewAssistantChat starts a regular chat.
@@ -80,13 +72,13 @@ func (q Question) possible(conn Conn) error {
 	case q.Text == "" && (len(q.Files) == 0 || q.Draw):
 		return errors.New("write something first")
 	case q.Draw && !conn.Caps.Image:
-		return errors.New("drawing needs an image model in koboldcpp, or a paid service")
+		return errors.New("drawing needs an image model in koboldcpp, or an online service")
 	case q.Draw && (len(q.Files) > 1 || q.has("picture") != len(q.Files)):
 		return errors.New("a picture can be made from words and one other picture. Remove the other files")
 	case q.Draw:
 		return nil
 	case !conn.Caps.Text:
-		return conn.needs("chatting needs a text model in koboldcpp, or a paid service under Connection")
+		return conn.needs("chatting needs a text model in koboldcpp, or an online service under Connection")
 	case q.has("picture") > 0 && !conn.Caps.Vision:
 		return conn.needs(errNoEyes)
 	case q.has("sound") > 0 && !conn.Caps.Hear && !conn.Caps.Transcribe:
@@ -268,7 +260,8 @@ const maxMedia = 4
 // first, where needed. The gate must be held.
 func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.Backend, conn Conn, model ai.Streamer) (req backend.ChatRequest, note string, err error) {
 	defer a.step(r, "")
-	extra, _ := b.(voice)
+	ears := a.listener(b)
+	web, _ := b.(searcher)
 	c, err := a.Chat(id)
 	if err != nil {
 		return
@@ -278,7 +271,7 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 			if f.Kind != "sound" || f.Heard || conn.Caps.Hear {
 				continue
 			}
-			if extra == nil || !conn.Caps.Transcribe {
+			if ears == nil || !conn.Caps.Transcribe {
 				return req, "", errNoEars
 			}
 			a.step(r, "Listening to "+f.Name)
@@ -286,7 +279,7 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 			if err != nil {
 				return req, "", errors.New("the sound " + f.Name + " no longer exists")
 			}
-			said, err := extra.Transcribe(ctx, wav)
+			said, err := ears.Transcribe(ctx, wav)
 			if err != nil {
 				return req, "", fmt.Errorf("the sound could not be written down: %w", err)
 			}
@@ -302,7 +295,7 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 	t := ai.Assist{Instructions: c.Orders, Lines: lines, Today: time.Now()}
 	if question.Web {
 		if question.Query == "" {
-			if extra == nil || !conn.Caps.Search {
+			if web == nil || !conn.Caps.Search {
 				return req, "", errNoSearch
 			}
 			a.step(r, "Searching the web")
@@ -313,7 +306,7 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 				return req, "", errors.New("write what to search the web for")
 			}
 			a.step(r, "Searching the web for “"+question.Query+"”")
-			if question.Found, err = extra.Search(ctx, question.Query); err != nil {
+			if question.Found, err = web.Search(ctx, question.Query); err != nil {
 				return req, "", fmt.Errorf("the web could not be searched: %w", err)
 			}
 			if err = a.learn(id, question.ID, func(m *Message) { m.Query, m.Found = question.Query, question.Found }); err != nil {
@@ -421,82 +414,6 @@ func (a *App) said(c Chat, until string, conn Conn) (lines []ai.Said, question M
 	return
 }
 
-// extras gives f koboldcpp for itself.
-func (a *App) extras(ctx context.Context, can func(backend.Caps) bool, missing error, f func(voice) error) error {
-	b, conn, err := a.online()
-	if err != nil {
-		return err
-	}
-	v, ok := b.(voice)
-	if !ok || !can(conn.Caps) {
-		return missing
-	}
-	if err := a.gate.acquire(ctx, prioPerson); err != nil {
-		return err
-	}
-	defer a.gate.release()
-	return f(v)
-}
-
-// Dictate writes down what is said in a WAV file.
-func (a *App) Dictate(ctx context.Context, wav []byte) (text string, err error) {
-	if !isWAV(wav) || len(wav) > maxFile {
-		return "", errors.New("the recording could not be read")
-	}
-	err = a.extras(ctx, func(c backend.Caps) bool { return c.Transcribe }, errNoEars, func(v voice) (err error) {
-		text, err = v.Transcribe(ctx, wav)
-		return
-	})
-	if err == nil && text == "" {
-		err = errors.New("no speech was recognised. Try again closer to the microphone")
-	}
-	return
-}
-
-// Voices lists who can read aloud.
-func (a *App) Voices(ctx context.Context) (list []string, err error) {
-	b, conn, err := a.online()
-	if err != nil {
-		return nil, err
-	}
-	v, ok := b.(voice)
-	if !ok || !conn.Caps.Speak {
-		return nil, errNoVoice
-	}
-	return v.Voices(ctx) // it answers while busy
-}
-
-// Aloud reads a message, and returns a WAV file.
-func (a *App) Aloud(ctx context.Context, id, message, voiceName string) ([]byte, error) {
-	c, err := a.Chat(id)
-	if err != nil {
-		return nil, err
-	}
-	i := c.find(message)
-	if i < 0 {
-		return nil, errors.New("that message no longer exists")
-	}
-	pieces := ai.Breaths(ai.Aloud(c.Messages[i].text()), 400)
-	if len(pieces) == 0 {
-		return nil, errors.New("there is nothing to read aloud in this answer")
-	}
-	var parts [][]byte
-	err = a.extras(ctx, func(c backend.Caps) bool { return c.Speak }, errNoVoice, func(v voice) error {
-		for _, p := range pieces {
-			wav, err := v.Speak(ctx, p, voiceName)
-			if err != nil {
-				return err
-			}
-			parts = append(parts, wav)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return joinWAV(parts)
-}
-
 // ExportChat writes a whole chat as Markdown.
 func (a *App) ExportChat(id string) (text, name string, err error) {
 	c, err := a.Chat(id)
@@ -512,6 +429,9 @@ func (a *App) ExportChat(id string) (text, name string, err error) {
 	}
 	var out strings.Builder
 	out.WriteString("# " + title + "\n")
+	if s := trim(c.Scenario); s != "" {
+		out.WriteString("\n> " + strings.ReplaceAll(s, "\n", "\n> ") + "\n")
+	}
 	var found []backend.Found
 	for _, m := range c.Messages {
 		who := me

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post } from './api'
 import { checker } from './Connect'
-import { chargesFor } from './costs'
+import { checksCost } from './costs'
 import type { Character, Picture, State } from './types'
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
@@ -31,8 +31,11 @@ export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: 
     {online && pictures && !conn.caps.image && (
       <div className="note"><span>koboldcpp is running without an image model.</span><button onClick={onConnect}>What to load</button></div>
     )}
+    {conn.speaker?.error && !pictures && (
+      <div className="note"><span>{conn.speaker.name} cannot read aloud or take dictation: {conn.speaker.error}.</span><button onClick={onConnect}>Enter key</button></div>
+    )}
     {online && !pictures && !conn.caps.text && !conn.thinker && (
-      <div className="note"><span>Chatting needs a text model in koboldcpp, or a paid service.</span><button onClick={onConnect}>What to load</button></div>
+      <div className="note"><span>Chatting needs a text model in koboldcpp, or an online service.</span><button onClick={onConnect}>What to load</button></div>
     )}
     {online && pictures && conn.askKind && <AskKind s={s} />}
   </>
@@ -44,7 +47,7 @@ export function Checks({ s }: { s: State }) {
   const online = conn.status === 'online'
   const looks = checker(s)
   return <>
-    <label className="switch" title={!conn.caps.vision ? 'Needs a vision model in koboldcpp, or a paid service' : 'Look at each new picture for mistakes' + (looks ? `. ${chargesFor(looks, 'check')}` : '')}>
+    <label className="switch" title={!conn.caps.vision ? 'Needs a vision model in koboldcpp, or an online service' : 'Look at each new picture for mistakes' + (looks ? `. ${checksCost(looks)}` : '')}>
       <input type="checkbox" checked={prefs.autoCheck} disabled={online && !conn.caps.vision}
         onChange={(e) => attempt(() => post('auto', { check: e.target.checked, fix: prefs.autoFix }))} />
       Check pictures

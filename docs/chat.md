@@ -26,7 +26,7 @@ Press **Attach**, or drop or paste files. A message can have 10 files.
 |---|---|
 | Pictures | a text model with vision |
 | Text, code, CSV, JSON, Markdown, PDF and Word (`.docx`) | nothing more. Only the text is read, not the pictures inside |
-| Sound, up to 10 minutes | a speech-to-text model in koboldcpp, or a text model that can hear |
+| Sound, up to 10 minutes | a speech-to-text model in koboldcpp, a service for speech, or a text model that can hear |
 
 A document can have 20 MB, and all files in a message together 45 MB. A scanned PDF has no text to read, so attach pictures of its pages instead. Video is not supported.
 
@@ -36,9 +36,9 @@ Switch on **Draw** and describe a picture. Attach one picture to change that one
 
 ## Speak and listen
 
-These need [speech models in koboldcpp](getting-started.md#loras-sound-web-search-and-changing-models). They also work when a paid service writes the answers and koboldcpp draws.
+These need [speech models in koboldcpp](getting-started.md#loras-sound-web-search-and-changing-models) or a [service for speech](getting-started.md#speech-from-a-service).
 
-- **Dictate** writes down what you say, so that you can correct it before sending.
+- The **microphone** writes down what you say, so that you can correct it before sending.
 - **Record** attaches a recording. A model in koboldcpp that can hear gets the sound itself. Otherwise it is written down first, and you see the words.
 - **Read aloud** speaks an answer. Choose the voice under **Chat settings**.
 

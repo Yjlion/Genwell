@@ -30,6 +30,7 @@ type Character struct {
 	Look        string    `json:"look"`
 	Style       string    `json:"style,omitempty"`  // of the avatar
 	Avatar      string    `json:"avatar,omitempty"` // picture ID
+	Voice       string    `json:"voice,omitempty"`  // for reading aloud, as the speech model calls it
 	// Extra is the rest of an imported card, given back when it is exported.
 	Extra map[string]json.RawMessage `json:"extra,omitempty"`
 }

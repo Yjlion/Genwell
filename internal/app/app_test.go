@@ -420,6 +420,10 @@ func TestHorde(t *testing.T) {
 	if p, err := r.Improve(ctx, "fox"); err != nil || p.Prompt != "horde fox" {
 		t.Errorf("%+v %v", p, err)
 	}
+	r.must(r.Connect(ctx, ConnectRequest{URL: "https://lite.koboldai.net/", HordeText: "koboldcpp/Mistral"}))
+	if c, _ := r.now(); c.Caps.TextModel != "koboldcpp/Mistral" || len(c.Caps.TextModels) != 2 || !c.Caps.Vision {
+		t.Errorf("%+v", c.Caps)
+	}
 	h.Look(func(h *fakekobold.Horde) { h.Stuck = true })
 	r.generate(one("a fox"))
 	r.wait("submission", func() (ok bool) { h.Look(func(h *fakekobold.Horde) { ok = len(h.Submitted) == 2 }); return })

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post, say } from './api'
-import type { Conn, Service, State } from './types'
+import { setTheme } from './theme'
+import type { Conn, Service, State, Theme } from './types'
 
 /** The service that looks at pictures, if any. */
 export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service))
@@ -32,6 +33,7 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   const home = conn.url || prefs.url // the last server that needed no API key
   const [draw, setDraw] = useState(conn.service ?? (home === hordeURL ? 'horde' : ''))
   const [think, setThink] = useState(conn.thinker?.service ?? '')
+  const [speak, setSpeak] = useState(conn.speaker?.service ?? '')
   const [url, setUrl] = useState(home === hordeURL ? prefs.recent.find((u) => u !== hordeURL) ?? 'http://127.0.0.1:5001' : home)
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(prefs.remember)
@@ -69,7 +71,10 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <optgroup label="Services that need a key">{choices}</optgroup>
         </select>
       </label>
-      {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} model={c.imageModel} models={c.models} checks={!conn.thinker} />}
+      {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} checks={!conn.thinker} picks={[
+        { label: 'Image model', name: 'imageModel', value: c.imageModel, list: c.models },
+        ...(conn.thinker ? [] : [{ label: 'Text model', name: 'chatModel', value: c.textModel, list: c.textModels, blind: c.blind, help: 'Writes, chats, and looks for mistakes.' }]),
+      ]} />}
       {(!draw || draw === 'horde') && <form onSubmit={(e) => { e.preventDefault(); go() }}>
         {!draw && <label className="field">
           <span>Address</span>
@@ -105,13 +110,31 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
         </select>
         <small>Writes prompts, plans sets and looks for mistakes.</small>
       </label>
-      {service(think) && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} model={conn.thinker?.model ?? ''} models={conn.thinker?.models} checks />}
+      {service(think) && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} picks={[
+        { label: 'Text model', name: 'chatModel', value: conn.thinker?.model ?? '', list: conn.thinker?.models, blind: conn.thinker?.blind },
+      ]} />}
+
+      <label className="field">
+        <span>Speech with</span>
+        <select value={speak} onChange={(e) => {
+          setSpeak(e.target.value)
+          if (!e.target.value && conn.speaker) attempt(() => post('speech', {}))
+        }}>
+          <option value="">koboldcpp</option>
+          <optgroup label="Services that need a key">{prefs.services.filter((x) => x.speech).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+        </select>
+        <small>Reads replies aloud, and writes down what you say.{!speak && ' In koboldcpp, this needs a text-to-speech model and a speech-to-text model.'}</small>
+      </label>
+      {service(speak) && <Paid key={'speak' + speak} service={service(speak)!} path="speech" active={conn.speaker?.service === speak && !conn.speaker.error} picks={[
+        { label: 'Voice model', name: 'voiceModel', value: conn.speaker?.voice ?? '', list: conn.speaker?.voices },
+        { label: 'Dictation model', name: 'earModel', value: conn.speaker?.ear ?? '', list: conn.speaker?.ears, none: 'No dictation' },
+      ]} />}
 
       {online && (
         <ul className="checks">
           <Row ok={c.image} name="Image model" value={c.imageModel} help="In koboldcpp's launcher, open Image Gen and choose an image model, then launch again." />
           <Row ok={c.text} name="Text model" value={c.textModel} help={conn.thinker?.error ? 'Needs your API key again.' : horde ? 'No volunteer offers one right now.' : 'Needed to improve prompts and plan sets. Choose a GGUF text model on koboldcpp’s first page.'} />
-          <Row ok={c.vision} name="Vision" value={c.vision ? 'Can look at pictures' : ''} help={conn.thinker?.error ? 'Needs your API key again.' : horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
+          <Row ok={c.vision} name="Vision" value={c.vision ? 'Can look at pictures' : ''} help={conn.thinker?.error ? 'Needs your API key again.' : conn.thinker || conn.service ? 'Needed to check pictures. Choose another text model above.' : horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
         </ul>
       )}
       {online && !horde && !conn.service && !draw && (c.admin ? <Switch onDone={onClose} />
@@ -123,6 +146,17 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <small>The models most volunteers offer come first.</small>
         </label>
       )}
+      {online && horde && (!draw || draw === 'horde') && !conn.thinker && c.textModels && (
+        <Choice pick={{ label: 'Text model on AI Horde', name: 'hordeText', value: c.textModel, list: c.textModels, blind: c.blind }} busy={busy} onPick={(m) => go({ hordeText: m }, conn.url)} />
+      )}
+      <label className="field">
+        <span>Colours</span>
+        <select value={prefs.theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+          <option value="">Like the system</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
       <label className="field">
         <span>Open Genwell in</span>
         <select value={prefs.openTab ? 'tab' : 'window'} onChange={(e) => attempt(() => post('options', { openTab: e.target.value === 'tab' }))}>
@@ -139,32 +173,50 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   )
 }
 
-/** Chooses a service, for drawing ("cloud") or for writing and checking ("think"). */
-function Paid({ service, path, active, model, models, checks }: { service: Service; path: 'cloud' | 'think'; active: boolean; model: string; models?: string[]; checks: boolean }) {
+/** One thing to choose for a service: the name of its setting, what is in use, and what there is. */
+type Pick = { label: string; name: string; value: string; list?: string[]; blind?: string[]; none?: string; help?: string }
+
+const uses = {
+  cloud: { now: 'draws your pictures now', every: 'picture' },
+  think: { now: 'improves and checks now', every: 'piece of writing, chat reply and check' },
+  speech: { now: 'reads aloud and takes dictation now', every: 'message read aloud and every dictation' },
+}
+
+/** Chooses a service, for drawing ("cloud"), for writing and checking ("think") or for speech. */
+function Paid({ service, path, active, picks, checks }: { service: Service; path: keyof typeof uses; active: boolean; picks: Pick[]; checks?: boolean }) {
   const { id, name, regions, plan, passes } = service
   const [key, setKey] = useState('')
   const [region, setRegion] = useState(service.region || regions?.[0].id || '')
   const [remember, setRemember] = useState(service.kept)
+  const speech = path === 'speech'
+  const kept = speech ? service.freeSpeech : service.onlyFree
+  const [free, setFree] = useState(kept)
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const writes = path === 'think' || !!checks
+  const canFree = !!service.free && (speech || writes)
+  useEffect(() => setFree(kept), [kept])
 
   async function go(extra: object = {}) {
     setBusy(true)
     setError('')
     try {
-      await post(path, { service: id, key, region, remember, ...extra })
+      await post(path, { service: id, key, region, remember, ...(canFree && { [speech ? 'freeSpeech' : 'free']: free }), ...extra })
       setConsent(false)
       setKey('')
-      say(path === 'cloud' ? `${name} draws your pictures now` : `${name} improves and checks now`)
+      say(`${name} ${uses[path].now}`)
     } catch (e) {
       const m = (e as Error).message
       if (m === 'cloud-consent') setConsent(true)
       else setError(m.charAt(0).toUpperCase() + m.slice(1) + '.')
+      if (m !== 'cloud-consent') setFree(kept)
     }
     setBusy(false)
   }
   const changed = key.trim() !== '' || region !== (service.region || regions?.[0].id || '') || remember !== service.kept
+  const nothing = canFree && free && path !== 'cloud' // costs nothing
+  const every = path === 'cloud' && checks && !free ? 'picture, piece of writing, chat reply and check' : uses[path].every
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); go() }}>
@@ -172,7 +224,7 @@ function Paid({ service, path, active, model, models, checks }: { service: Servi
         <span>{name} API key</span>
         <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off"
           placeholder={service.hasKey ? 'Leave empty to keep the current one' : 'From your account with ' + name} />
-        <small>{plan ? `Requests count towards your ${name} plan. The free plan can write and check, but not draw.` : passes ? `${name} charges your account for API use.` : `${name} charges your account for API use. A subscription to its app normally does not cover it.`}</small>
+        <small>{plan ? `Requests count towards your ${name} plan. The free plan can write and check, but not draw.` : service.free ? `${name} charges your account for API use, except for its free models.` : passes ? `${name} charges your account for API use.` : `${name} charges your account for API use. A subscription to its app normally does not cover it.`}</small>
       </label>
       {regions && (
         <label className="field">
@@ -183,22 +235,64 @@ function Paid({ service, path, active, model, models, checks }: { service: Servi
       )}
       <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Remember the key</label>
       {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it and {plan ? 'use up your plan' : 'spend your money'}.</small>}
-      {active && models && models.length > 0 && (
-        <label className="field">
-          <span>{path === 'cloud' ? 'Image model' : 'Text and vision model'}</span>
-          <select value={model} disabled={busy} onChange={(e) => go({ [path === 'cloud' ? 'imageModel' : 'chatModel']: e.target.value, remember: service.kept })}>{models.map((m) => <option key={m}>{m}</option>)}</select>
-        </label>
-      )}
+      {canFree && <>
+        <label className="switch"><input type="checkbox" checked={free} disabled={busy} onChange={(e) => {
+          setFree(e.target.checked)
+          if (active) go({ [speech ? 'freeSpeech' : 'free']: e.target.checked, remember: service.kept })
+        }} />{speech ? 'Only free voices' : 'Only free text models'}</label>
+        <small className="indent">{speech ? 'Dictation has no free models. It stays off unless you choose one that costs money.' : `Which models are free changes from day to day. ${name} allows about 20 free requests a minute and 50 a day, or 1,000 a day once you have bought 10 credits.${path === 'cloud' ? ' Pictures still cost money.' : ''}`}</small>
+      </>}
+      {active && picks.map((p) => p.list && p.list.length > 0 && <Choice key={p.name} pick={p} busy={busy} onPick={(v) => go({ [p.name]: v, remember: service.kept })} />)}
       {error && <p className="error" role="alert">{error}</p>}
       {consent ? (
-        <div className="consent">
-          <h3>This sends your work to {name} and {plan ? 'uses your plan' : 'costs money'}</h3>
-          <p>Your prompts{checks || path === 'think' ? ', chats, characters and comic scripts' : ' and character portraits'}, and any pictures you {path === 'think' ? 'check' : checks ? 'edit, fix or check' : 'edit or fix'}, including your own photos, are sent to {name}, whose terms and privacy policy apply.{passes && ' It passes them on to the company behind the model you choose, which has its own.'} Every {path === 'cloud' ? checks ? 'picture, piece of writing, chat reply and check' : 'picture' : 'piece of writing, chat reply and check'} {plan ? 'counts towards your plan' : 'is charged to your account'} there.</p>
-          {checks && <p>Automatic checks will be switched off, so pictures are only checked when you ask. You can switch them back on at the top of the window.</p>}
+        <div className="consent" ref={bringIntoView}>
+          <h3>This sends your work to {name}{nothing ? '' : plan ? ' and uses your plan' : ' and costs money'}</h3>
+          <p>{speech ? 'Messages you have read aloud, what you dictate, and sounds you attach' : <>Your prompts{writes ? ', chats, characters and comic scripts' : ' and character portraits'}, and any pictures you {path === 'think' ? 'check' : checks ? 'edit, fix or check' : 'edit or fix'}, including your own photos,</>} are sent to {name}, whose terms and privacy policy apply.{passes && ' It passes them on to the company behind the model you choose, which has its own.'} {nothing ? 'Only free models are used.' : `Every ${every} ${plan ? 'counts towards your plan' : 'is charged to your account'} there.`}{canFree && free && ' Companies that offer free models may keep what you send, and train on it.'}</p>
+          {writes && <p>Automatic checks will be switched off, so pictures are only checked when you ask. You can switch them back on at the top of the window.</p>}
           <div className="row wrap"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>{busy ? 'Connecting…' : `Agree and use ${name}`}</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
         </div>
       ) : (!active || changed) && <div className="row"><button className="primary" disabled={busy || (!key.trim() && !service.hasKey)}>{busy ? 'Connecting…' : active ? 'Save' : `Use ${name}`}</button></div>}
     </form>
+  )
+}
+
+/** The question must not open below the visible part of the dialog. */
+const bringIntoView = (e: HTMLElement | null) => e?.scrollIntoView({ block: 'nearest' })
+
+const LONG = 25 // more than this is easier to search than to scroll through
+
+/** Chooses a model. A long list can be searched by typing. */
+function Choice({ pick, busy, onPick }: { pick: Pick; busy: boolean; onPick: (v: string) => void }) {
+  const { label, name, value, list = [], blind, none, help } = pick
+  const [typed, setTyped] = useState<string | null>(null) // null = not being changed
+  const note = (m: string) => (blind?.includes(m) ? 'cannot look at pictures' : '')
+  const choose = (v: string) => {
+    const got = v.trim()
+    if (got && got !== value && !list.includes(got) && got !== none) return say(`There is no model called ${got}`, true)
+    setTyped(null)
+    if (got && got !== (value || none)) onPick(got === none ? 'none' : got)
+  }
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {list.length <= LONG ? (
+        <select value={value || none} disabled={busy} onChange={(e) => choose(e.target.value)}>
+          {none && <option>{none}</option>}
+          {list.map((m) => <option key={m} value={m}>{note(m) ? `${m} (${note(m)})` : m}</option>)}
+        </select>
+      ) : <>
+        {/* Emptied while it is used, because only what matches is suggested. */}
+        <input value={typed ?? (value || none)} placeholder={value || none} list={'list-' + name} disabled={busy} spellCheck={false} autoComplete="off"
+          onFocus={() => setTyped('')} onBlur={() => (typed && list.includes(typed) ? choose(typed) : setTyped(null))}
+          onChange={(e) => {
+            const how = (e.nativeEvent as InputEvent).inputType
+            if ((!how || how === 'insertReplacementText') && (list.includes(e.target.value) || e.target.value === none)) { choose(e.target.value); e.target.blur() } else setTyped(e.target.value)
+          }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); choose(typed ?? '') } }} />
+        <datalist id={'list-' + name}>{none && <option value={none} />}{list.map((m) => <option key={m} value={m}>{note(m)}</option>)}</datalist>
+      </>}
+      <small>{list.length > LONG && `${list.length} to choose from. Type a part of the name, then choose one or press Enter. `}{note(value) && 'This one cannot look at pictures, so it cannot check them. '}{help}</small>
+    </label>
   )
 }
 

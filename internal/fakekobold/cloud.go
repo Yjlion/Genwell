@@ -21,8 +21,8 @@ type Asked struct {
 	Body map[string]any `json:"body"`
 }
 
-// Cloud imitates the parts of OpenAI, Google AI Studio, Grok, Qwen, OpenRouter
-// and Plugsky that Genwell uses, as their documentation describes them. Each lives under its own ID.
+// Cloud imitates the parts of OpenAI, Google AI Studio, Grok, Qwen, OpenRouter,
+// Plugsky and NanoGPT that Genwell uses, as their documentation describes them. Each lives under its own ID.
 type Cloud struct {
 	mu    sync.Mutex
 	Asked []Asked
@@ -36,7 +36,16 @@ type Cloud struct {
 	Clean  bool   // checks find no problem
 	Say    string // the streamed reply; empty is a refusal
 	Cut    bool   // streams end without saying so
+	NoFree bool   // the free models of the day are others
 	thinks *Server
+}
+
+// many makes up text models for NanoGPT, whose list is a long one.
+func many(n int) (list string) {
+	for i := range n {
+		list += fmt.Sprintf(`{"id":"maker/text-%d","capabilities":{"vision":false},"supported_parameters":[]},`, i+1)
+	}
+	return
 }
 
 func NewCloud() *Cloud { return &Cloud{thinks: New(Options{}), Say: "*nods* As you wish."} }
@@ -74,11 +83,15 @@ var cloudModels = map[string][]string{
 // Lists that anyone can read, in the form of the real ones.
 var publicLists = map[string]string{
 	"/openrouter/v1/models": `{"data":[
-		{"id":"google/gemini-3.8-flash","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["max_tokens","reasoning","response_format","structured_outputs"],"reasoning":{"mandatory":true,"supported_efforts":["high","medium","low"]},"top_provider":{"max_completion_tokens":65536}},
+		{"id":"google/gemini-3.8-flash","pricing":{"prompt":"0.00000075","completion":"0.0000045","overrides":[{"prompt":"1"}]},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["max_tokens","reasoning","response_format","structured_outputs"],"reasoning":{"mandatory":true,"supported_efforts":["high","medium","low"]},"top_provider":{"max_completion_tokens":65536}},
 		{"id":"google/gemini-3.8-flash:batch","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":[]},
 		{"id":"~anthropic/claude-haiku-latest","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":[]},
 		{"id":"qwen/qwen3-vl-8b-instruct","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["max_tokens","temperature"],"reasoning":null,"top_provider":{"max_completion_tokens":null}},
-		{"id":"maker/words-only","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"supported_parameters":[]},
+		{"id":"z-ai/glm-5.3:free","pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text"],"output_modalities":["text"]},"supported_parameters":["max_tokens","temperature"]},
+		{"id":"google/gemma-4-31b-it:free","pricing":{"prompt":"0","completion":"0","image":null},"architecture":{"input_modalities":["image","text","video"],"output_modalities":["text"]},"supported_parameters":["max_tokens","temperature","response_format"]},
+		{"id":"openrouter/free","pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["max_tokens","temperature","response_format","structured_outputs"]},
+		{"id":"openrouter/auto","pricing":{"prompt":"-1","completion":"-1"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":[]},
+		{"id":"maker/words-only","pricing":{"prompt":"0","completion":"0","request":"0.01"},"architecture":{"input_modalities":["text"],"output_modalities":["text"]},"supported_parameters":[]},
 		{"id":"google/gemini-3-pro-image","architecture":{"input_modalities":["text","image"],"output_modalities":["image","text"]},"supported_parameters":[]}]}`,
 	"/openrouter/v1/images/models": `{"data":[
 		{"id":"google/gemini-nano-banana-3","supported_parameters":{"resolution":{"type":"enum","values":["1K","2K"]},"aspect_ratio":{"type":"enum","values":["auto","1:1","3:4","16:9"]},"output_format":{"type":"enum","values":["png","jpeg"]},"input_references":{"type":"range","min":0,"max":14}}},
@@ -86,6 +99,29 @@ var publicLists = map[string]string{
 		{"id":"maker/only-edits","supported_parameters":{"input_references":{"type":"range","min":1,"max":8}}},
 		{"id":"maker/no-edits","supported_parameters":{"aspect_ratio":{"type":"enum","values":["1:1"]}}},
 		{"id":"maker/line-art","supported_parameters":{"output_format":{"type":"enum","values":["svg"]},"input_references":{"type":"range","min":0,"max":1}}}]}`,
+	"/openrouter/v1/audio/speech/models": `{"data":[
+		{"id":"hexgrad/kokoro-82m","output_modalities":[{"type":"speech","supported_parameters":{"voice":{"type":"enum","values":["af_alloy","am_adam"]},"response_format":{"type":"enum","values":["mp3","pcm"]}}}]},
+		{"id":"fish-audio/s3-pro:free","output_modalities":[{"type":"speech","supported_parameters":{"voice":{"type":"unknown"},"response_format":{"type":"enum","values":["mp3","pcm"]}}}]},
+		{"id":"heygen/heygen-voice-1-turbo:free","output_modalities":[{"type":"speech","supported_parameters":{"voice":{"type":"enum","values":["nadine"]},"response_format":{"type":"enum","values":["pcm"]}}}]}]}`,
+	"/openrouter/v1/audio/transcriptions/models": `{"data":[{"id":"openai/whisper-large-v3-turbo"},{"id":"openai/whisper-1"}]}`,
+	"/nanogpt/v1/models": `{"object":"list","data":[
+		{"id":"google/gemini-3.8-flash","capabilities":{"vision":true,"structured_output":true},"supported_parameters":["reasoning_effort","response_format"],"reasoning_efforts":["minimal","low"],"max_output_tokens":65536},
+		{"id":"zai-org/glm-5.3","capabilities":{"vision":false,"structured_output":false},"supported_parameters":["temperature"],"max_output_tokens":null},` + many(30) + `
+		{"id":"maker/paused","available":false,"capabilities":{"vision":true},"supported_parameters":[]}]}`,
+	"/nanogpt/v1/image-models": `{"object":"list","data":[
+		{"id":"nano-banana-3","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k","2k","4k"],"aspect_ratio":["auto","1:1","3:4","16:9"],"max_input_images":14,"seed":{"type":"integer"}}},
+		{"id":"krea-v2/turbo","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k","2k"],"aspect_ratio":["1:1","16:9"],"max_input_images":1}},
+		{"id":"maker/words-to-picture","capabilities":{"image_generation":true,"image_to_image":false},"supported_parameters":{"resolutions":["1k"],"aspect_ratio":["1:1"]}},
+		{"id":"maker/any-shape","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k"],"aspect_ratio":{"min":"1:4","max":"4:1"},"seed":null,"max_input_images":10}},
+		{"id":"maker/seedream/edit","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k"],"aspect_ratio":["1:1"],"max_input_images":10}},
+		{"id":"maker/upscale","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["scale"],"max_input_images":1}}]}`,
+	"/nanogpt/v1/audio-models": `{"object":"list","data":[
+		{"id":"Kokoro-82m","category":"audio_tts","supported_parameters":{"max_chars":10000,"voices":["af_alloy","am_adam"]}},
+		{"id":"maker/voice-design","category":"audio_tts","supported_parameters":{"max_chars":500}},
+		{"id":"Whisper-Large-V3","category":"audio_stt","supported_parameters":{}},
+		{"id":"Elevenlabs-STT","category":"audio_stt","supported_parameters":{}},
+		{"id":"qwen-voice-clone","category":"audio_stt","supported_parameters":{}},
+		{"id":"maker/song","category":"audio_music","supported_parameters":{}}]}`,
 	"/plugsky/v1/models": `{"object":"list","data":[
 		{"id":"plugsky-micro","vision":false,"legacy":false,"features":["chat","streaming","json-mode"],"max_output_tokens":8192},
 		{"id":"plugsky-lite","vision":true,"legacy":false,"features":["chat","streaming","json-mode","vision"],"max_output_tokens":8192},
@@ -111,6 +147,9 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.NoList {
 			hangUp(w)
 			return
+		}
+		if c.NoFree {
+			list = strings.NewReplacer("glm-5.3:free", "glm-6:free", "gemma-4-31b-it:free", "gemma-5:free").Replace(list)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, list)
@@ -143,11 +182,19 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(f)
 			body["image"] = "data:" + h.Header.Get("Content-Type") + ";base64," + base64.StdEncoding.EncodeToString(b)
 		}
+		if f, h, err := r.FormFile("file"); err == nil {
+			b, _ := io.ReadAll(f)
+			body = map[string]any{"model": r.FormValue("model"), "file": h.Filename, "sound": string(b[:min(4, len(b))])}
+		}
 	} else {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
 	if len(body) == 0 && r.URL.Path == "/plugsky/v1/chat/completions" { // Genwell testing the key, which is free
 		send(w, 400, map[string]any{"error": map[string]any{"code": "400", "type": "invalid_request_error", "message": "messages is required"}})
+		return
+	}
+	if r.URL.Path == "/nanogpt/check-balance" {
+		send(w, 200, map[string]any{"usd_balance": "12.5"})
 		return
 	}
 	c.Asked = append(c.Asked, Asked{strings.TrimPrefix(r.URL.Path, "/"), body})
@@ -192,7 +239,7 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/grok/v1/images/generations", "/grok/v1/images/edits":
 		pw, ph := shaped(str(body, "aspect_ratio"))
 		send(w, 200, map[string]any{"data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0)}}})
-	case "/openrouter/v1/images":
+	case "/openrouter/v1/images", "/nanogpt/v1/images":
 		pw, ph := shaped(str(body, "aspect_ratio"))
 		send(w, 200, map[string]any{"created": 1, "data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0), "media_type": "image/png"}}})
 	case "/plugsky/v1/images/generations":
@@ -226,15 +273,32 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		said := c.think(map[string]any{"json_schema": text["format"]}, body["input"])
 		send(w, 200, map[string]any{"status": "completed", "output": []any{map[string]any{"type": "reasoning"},
 			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": said}}}}})
-	case "/gemini/v1beta/openai/chat/completions", "/qwen/compatible-mode/v1/chat/completions", "/openrouter/v1/chat/completions", "/plugsky/v1/chat/completions":
+	case "/gemini/v1beta/openai/chat/completions", "/qwen/compatible-mode/v1/chat/completions", "/openrouter/v1/chat/completions", "/plugsky/v1/chat/completions", "/nanogpt/v1/chat/completions":
 		if body["stream"] == true {
 			c.stream(w, "chat", c.Say)
 			return
 		}
 		reply(w, c.think(body["response_format"], body["messages"]))
+	case "/openrouter/v1/audio/speech", "/nanogpt/v1/audio/speech":
+		if str(body, "input") == "" || str(body, "response_format") != "mp3" {
+			send(w, 400, map[string]any{"error": map[string]any{"message": "input and mp3 are required"}})
+			return
+		}
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write(MP3(time.Second))
+	case "/openrouter/v1/audio/transcriptions", "/nanogpt/v1/audio/transcriptions":
+		send(w, 200, map[string]any{"text": " The lamp is lit. "})
 	default:
 		send(w, 404, map[string]any{"error": map[string]any{"message": "unknown " + r.URL.Path}})
 	}
+}
+
+// MP3 is silence, in frames of 26 milliseconds.
+func MP3(d time.Duration) (b []byte) {
+	for range d / (26 * time.Millisecond) {
+		b = append(append(b, 0xff, 0xfb, 0x90, 0), make([]byte, 413)...)
+	}
+	return
 }
 
 // stream sends a reply in either of the two styles. An empty one is refused.

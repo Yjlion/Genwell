@@ -196,7 +196,7 @@ func TestSoundAndSearch(t *testing.T) {
 	if v, err := r.Voices(context.Background()); len(v) != 3 || err != nil {
 		t.Error(v, err)
 	}
-	wav, err := r.Aloud(context.Background(), id, c.Messages[1].ID, "cheery")
+	wav, _, err := r.Aloud(context.Background(), id, c.Messages[1].ID, "cheery")
 	if err != nil || !isWAV(wav) {
 		t.Error(err)
 	}
@@ -218,7 +218,7 @@ func TestHearing(t *testing.T) {
 	if !strings.Contains(r.sent(), `"format":"wav"`) || c.Messages[0].Files[0].Heard || len(r.fake.Asked()) != 0 {
 		t.Error("the sound itself was not sent")
 	}
-	if _, err := r.Aloud(context.Background(), id, c.Messages[1].ID, ""); err != errNoVoice {
+	if _, _, err := r.Aloud(context.Background(), id, c.Messages[1].ID, ""); err != errNoVoice {
 		t.Error(err)
 	}
 }
@@ -318,7 +318,7 @@ func TestPaidServiceBesideKobold(t *testing.T) {
 			t.Errorf("%q was not sent: %s", want, b)
 		}
 	}
-	if _, err := r.Aloud(context.Background(), id, r.read(id).Messages[1].ID, ""); err != nil {
+	if _, _, err := r.Aloud(context.Background(), id, r.read(id).Messages[1].ID, ""); err != nil {
 		t.Error(err)
 	}
 	// Without koboldcpp there is nobody to listen or to search.

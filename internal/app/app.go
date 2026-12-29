@@ -35,16 +35,19 @@ type Prefs struct {
 	Recent        []string          `json:"recent"`
 	HordeOK       bool              `json:"hordeOK"` // privacy notice accepted
 	HordeModel    string            `json:"hordeModel,omitempty"`
+	HordeText     string            `json:"hordeText,omitempty"`
 	AutoCheck     bool              `json:"autoCheck"`
 	AutoFix       bool              `json:"autoFix"`
 	OpenTab       bool              `json:"openTab,omitempty"`     // a browser tab instead of a window
 	RightAway     bool              `json:"rightAway,omitempty"`   // generate a plan without showing it first
 	QuitOnClose   bool              `json:"quitOnClose,omitempty"` // instead of staying in the tray
 	Models        map[string]Choice `json:"models"`
-	Draw          string            `json:"draw,omitempty"`  // paid service that draws, instead of URL
-	Think         string            `json:"think,omitempty"` // paid service that writes and checks; empty = whatever draws
+	Draw          string            `json:"draw,omitempty"`   // paid service that draws, instead of URL
+	Think         string            `json:"think,omitempty"`  // paid service that writes and checks; empty = whatever draws
+	Speech        string            `json:"speech,omitempty"` // service that reads aloud and takes dictation; empty = koboldcpp
 	Services      map[string]Saved  `json:"services,omitempty"`
-	App           string            `json:"app,omitempty"` // the one used last
+	Theme         string            `json:"theme,omitempty"` // light or dark; empty = like the system
+	App           string            `json:"app,omitempty"`   // the one used last
 	Me            Me                `json:"me"`
 }
 
@@ -61,6 +64,7 @@ type Conn struct {
 	URL       string           `json:"url"`
 	Service   string           `json:"service,omitempty"` // paid service that draws, instead of URL
 	Thinker   *Thinker         `json:"thinker,omitempty"`
+	Speaker   *Speaker         `json:"speaker,omitempty"`
 	Error     string           `json:"error,omitempty"`
 	Caps      backend.Caps     `json:"caps"`
 	Detection models.Detection `json:"detection"`
@@ -92,6 +96,7 @@ type App struct {
 	tray          bool            // there is a tray icon
 	b             backend.Backend
 	thinker       ai.Streamer       // nil = b
+	speaker       *speaker          // nil = b
 	keys          map[string]string // of paid services
 	caps          backend.Caps      // what b itself can do
 	conn          Conn
@@ -197,10 +202,9 @@ func (a *App) Start() {
 		a.prefs.Draw = ""
 	}
 	a.useThinker(nil, backend.Caps{})
-	if t, ok := a.thinker.(thinker); ok {
-		go a.lookAtThinker(t)
-	}
+	a.useSpeaker(nil, nil)
 	a.mu.Unlock()
+	a.look()
 	a.wg.Add(2)
 	go a.monitor()
 	go a.work()
@@ -219,15 +223,21 @@ func (a *App) Close() {
 
 func (a *App) makeBackend(t backend.Target, i int) backend.Backend {
 	if t.Horde {
-		return a.NewHorde(a.password, a.prefs.HordeModel)
+		h := a.NewHorde(a.password, a.prefs.HordeModel)
+		h.Text = a.prefs.HordeText
+		return h
 	}
 	return kobold.New(t.URLs[i], a.password)
 }
 
 func (a *App) monitor() {
 	defer a.wg.Done()
-	misses := 0
+	misses, looked := 0, time.Now()
 	for {
+		if time.Since(looked) > a.lookNext() {
+			looked = time.Now()
+			a.look()
+		}
 		a.mu.Lock()
 		b, status, kind := a.b, a.conn.Status, a.conn.Caps.Kind
 		a.mu.Unlock()
@@ -340,6 +350,7 @@ type ConnectRequest struct {
 	Remember     bool   `json:"remember"`
 	Consent      bool   `json:"consent"`
 	HordeModel   string `json:"hordeModel"`
+	HordeText    string `json:"hordeText"`
 }
 
 // Connect switches to another server.
@@ -353,7 +364,7 @@ func (a *App) Connect(ctx context.Context, r ConnectRequest) error {
 		a.mu.Unlock()
 		return ErrHordeConsent
 	}
-	oldPassword, oldModel := a.password, a.prefs.HordeModel
+	oldPassword, oldModel, oldText := a.password, a.prefs.HordeModel, a.prefs.HordeText
 	online := a.conn.Status == "online"
 	if !r.KeepPassword {
 		a.password = r.Password
@@ -363,6 +374,9 @@ func (a *App) Connect(ctx context.Context, r ConnectRequest) error {
 	}
 	if t.Horde && r.HordeModel != "" {
 		a.prefs.HordeModel = r.HordeModel
+	}
+	if t.Horde && r.HordeText != "" {
+		a.prefs.HordeText = r.HordeText
 	}
 	tries := len(t.URLs)
 	if t.Horde {
@@ -394,7 +408,7 @@ func (a *App) Connect(ctx context.Context, r ConnectRequest) error {
 		return best
 	}
 	a.mu.Lock()
-	a.password, a.prefs.HordeModel = oldPassword, oldModel
+	a.password, a.prefs.HordeModel, a.prefs.HordeText = oldPassword, oldModel, oldText
 	a.mu.Unlock()
 	return best
 }
@@ -412,7 +426,7 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 	}
 	before := a.checker()
 	a.b = b
-	a.conn = Conn{Status: "connecting", URL: url, Thinker: a.conn.Thinker}
+	a.conn = Conn{Status: "connecting", URL: url, Thinker: a.conn.Thinker, Speaker: a.conn.Speaker}
 	a.prefs.URL, a.prefs.Draw = url, ""
 	a.checkerChanged(before)
 	a.prefs.HordeOK = a.prefs.HordeOK || (t.Horde && r.Consent)
@@ -463,6 +477,7 @@ type Options struct {
 	QuitOnClose *bool   `json:"quitOnClose"`
 	App         *string `json:"app"`
 	Me          *Me     `json:"me"`
+	Theme       *string `json:"theme"`
 }
 
 // SetOptions stores them.
@@ -483,6 +498,9 @@ func (a *App) SetOptions(o Options) {
 	}
 	if o.Me != nil {
 		a.prefs.Me = *o.Me
+	}
+	if o.Theme != nil && (*o.Theme == "" || *o.Theme == "light" || *o.Theme == "dark") {
+		a.prefs.Theme = *o.Theme
 	}
 	a.savePrefs()
 	a.emit("prefs", a.publicPrefs())
@@ -531,10 +549,11 @@ type publicPrefs struct {
 	Services    []publicService `json:"services"`
 	App         string          `json:"app"`
 	Me          Me              `json:"me"`
+	Theme       string          `json:"theme"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me}
+	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me, a.prefs.Theme}
 }
 
 // Subscribe returns a stream of events, starting with the full state.

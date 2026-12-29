@@ -20,12 +20,27 @@ func (c *Client) ask(ctx context.Context, method, path string, in, out any) erro
 		if !errors.As(err, &se) || se.code != 503 || try >= 60 {
 			return err
 		}
+		// Without a model for it, koboldcpp gives the same answer as when it is busy.
+		if !c.offers(ctx, path) {
+			return errors.New("koboldcpp no longer has a model for this")
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// offers reports whether koboldcpp still has a model for one of its extras. In
+// doubt it does.
+func (c *Client) offers(ctx context.Context, path string) bool {
+	var v map[string]any
+	if c.do(ctx, "GET", "/api/extra/version", nil, &v) != nil {
+		return true
+	}
+	what := path[strings.LastIndex(path, "/")+1:] // the names are the same
+	return v[what] != false || what == "transcribe" && v["audio"] == true
 }
 
 // Transcribe writes down what is said in a WAV file.
