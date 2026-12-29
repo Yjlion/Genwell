@@ -121,17 +121,22 @@ test('roleplay: dictate, read aloud, download', async ({ rig }) => {
 
   // Off until it is switched on, then every new reply is read.
   await button(page, 'Send').click()
-  await expect(button(page, 'Regenerate')).toBeVisible()
+  const reply = (n: number) => expect(page.getByText(`Answer ${n}.`)).toBeVisible()
+  await reply(1)
+  await expect(button(page, 'Regenerate')).toBeVisible() // it is finished
   expect(await tts()).toHaveLength(1)
   await button(page, 'Chat settings').click()
   await page.getByLabel('Read replies aloud').check()
   await shot('extra/roleplay-voice')
   await button(page, 'Close').click()
   await button(page, 'Regenerate').click()
+  await reply(2)
   await expect.poll(async () => (await tts()).length).toBe(2)
   await page.getByLabel('Your message').fill('And then?')
   await button(page, 'Send').click()
-  await expect.poll(async () => (await tts()).length, { timeout: 15_000 }).toBe(3)
+  await reply(3)
+  await expect.poll(async () => (await tts()).length).toBe(3)
+  await expect(page.locator('audio')).toHaveCount(3)
   await shot('extra/roleplay-aloud')
 
   const saved = page.waitForEvent('download')
