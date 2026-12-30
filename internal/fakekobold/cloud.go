@@ -37,6 +37,7 @@ type Cloud struct {
 	Say    string // the streamed reply; empty is a refusal
 	Cut    bool   // streams end without saying so
 	NoFree bool   // the free models of the day are others
+	Member bool   // the account at NanoGPT has a subscription
 	thinks *Server
 }
 
@@ -106,13 +107,23 @@ var publicLists = map[string]string{
 	"/openrouter/v1/audio/transcriptions/models": `{"data":[{"id":"openai/whisper-large-v3-turbo"},{"id":"openai/whisper-1"}]}`,
 	"/nanogpt/v1/models": `{"object":"list","data":[
 		{"id":"google/gemini-3.8-flash","capabilities":{"vision":true,"structured_output":true},"supported_parameters":["reasoning_effort","response_format"],"reasoning_efforts":["minimal","low"],"max_output_tokens":65536},
-		{"id":"zai-org/glm-5.3","capabilities":{"vision":false,"structured_output":false},"supported_parameters":["temperature"],"max_output_tokens":null},` + many(30) + `
+		{"id":"zai-org/glm-5.3","capabilities":{"vision":false,"structured_output":false},"supported_parameters":["temperature"],"max_output_tokens":null,"subscription":{"included":true}},` + many(30) + `
+		{"id":"maker/honest-7b","category":"Uncensored","capabilities":{"vision":true},"supported_parameters":[]},
+		{"id":"TEE/honest-uncensored","category":"Private/TEE","capabilities":{"vision":true},"supported_parameters":[],"subscription":{"included":true}},
 		{"id":"maker/paused","available":false,"capabilities":{"vision":true},"supported_parameters":[]}]}`,
+	"/nanogpt/subscription/v1/models": `{"object":"list","data":[
+		{"id":"zai-org/glm-5.3","capabilities":{"vision":true},"supported_parameters":[],"subscription":{"included":true}},
+		{"id":"google/gemma-only-members","capabilities":{"vision":true},"supported_parameters":[],"subscription":{"included":true}}]}`,
+	"/nanogpt/paid/v1/models": `{"object":"list","data":[
+		{"id":"maker/only-paid","capabilities":{"vision":true},"supported_parameters":[],"subscription":{"included":false}}]}`,
 	"/nanogpt/v1/image-models": `{"object":"list","data":[
 		{"id":"nano-banana-3","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k","2k","4k"],"aspect_ratio":["auto","1:1","3:4","16:9"],"max_input_images":14,"seed":{"type":"integer"}}},
 		{"id":"krea-v2/turbo","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k","2k"],"aspect_ratio":["1:1","16:9"],"max_input_images":1}},
 		{"id":"maker/words-to-picture","capabilities":{"image_generation":true,"image_to_image":false},"supported_parameters":{"resolutions":["1k"],"aspect_ratio":["1:1"]}},
 		{"id":"maker/any-shape","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k"],"aspect_ratio":{"min":"1:4","max":"4:1"},"seed":null,"max_input_images":10}},
+		{"id":"maker/pixels","architecture":{"input_modalities":["text"]},"capabilities":{"image_generation":true,"image_to_image":false},"supported_parameters":{"resolutions":["1024x1024","1024x768","768x1024","1920x1088"],"max_prompt_characters":60}},
+		{"id":"maker/stars","capabilities":{"image_generation":true,"image_to_image":true,"nsfw":true},"supported_parameters":{"resolutions":["auto","1024*1024","720*1280"],"max_input_images":1}},
+		{"id":"maker/only-pictures","architecture":{"input_modalities":["image"]},"capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["auto"],"max_input_images":1}},
 		{"id":"maker/seedream/edit","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["1k"],"aspect_ratio":["1:1"],"max_input_images":10}},
 		{"id":"maker/upscale","capabilities":{"image_generation":true,"image_to_image":true},"supported_parameters":{"resolutions":["scale"],"max_input_images":1}}]}`,
 	"/nanogpt/v1/audio-models": `{"object":"list","data":[
@@ -197,6 +208,10 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]any{"usd_balance": "12.5"})
 		return
 	}
+	if r.URL.Path == "/nanogpt/subscription/v1/usage" {
+		send(w, 200, map[string]any{"active": c.Member, "state": map[bool]string{true: "active", false: "inactive"}[c.Member]})
+		return
+	}
 	c.Asked = append(c.Asked, Asked{strings.TrimPrefix(r.URL.Path, "/"), body})
 	switch {
 	case c.Drop:
@@ -241,6 +256,9 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]any{"data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0)}}})
 	case "/openrouter/v1/images", "/nanogpt/v1/images":
 		pw, ph := shaped(str(body, "aspect_ratio"))
+		if a, b := wh(strings.Replace(str(body, "resolution"), "*", "x", 1), "x"); a > 0 && b > 0 {
+			pw, ph = a, b
+		}
 		send(w, 200, map[string]any{"created": 1, "data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0), "media_type": "image/png"}}})
 	case "/plugsky/v1/images/generations":
 		pw, ph := wh(str(body, "size"), "x")

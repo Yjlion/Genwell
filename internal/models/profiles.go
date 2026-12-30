@@ -33,7 +33,9 @@ type Profile struct {
 	Quality  string   `json:"-"` // tags that belong at the start of every prompt
 	Negative string   `json:"-"` // sensible default negative prompt
 	Edits    bool     `json:"edits"`
-	Fast     bool     `json:"fast"` // a turbo/lightning/distilled version
+	// WordsOnly: it cannot be given a picture at all, not even to redraw it.
+	WordsOnly bool `json:"wordsOnly"`
+	Fast      bool `json:"fast"` // a turbo/lightning/distilled version
 	// FastSteps is used for sped-up versions of this family; 0 = none exist.
 	FastSteps int `json:"-"`
 	// OneStep: distilled to a single step at CFG 1, whatever is asked for.

@@ -143,7 +143,7 @@ func (c *Client) draw(ctx context.Context, path string, body any, busy func()) (
 // refuse anything else. NanoGPT takes the same fields.
 func (c *Client) viaOpenRouter(ctx context.Context, r backend.ImageRequest, inputs [][]byte, busy func()) ([]byte, error) {
 	d := c.drawer(r.Model)
-	body := map[string]any{"model": r.Model, "prompt": words(r), "n": 1}
+	body := map[string]any{"model": r.Model, "prompt": shorten(words(r), d.longest), "n": 1}
 	if slices.Contains(d.formats, "png") {
 		body["output_format"] = "png"
 	}
@@ -154,6 +154,11 @@ func (c *Client) viaOpenRouter(ctx context.Context, r backend.ImageRequest, inpu
 	for _, known := range d.resolutions {
 		if strings.EqualFold(known, res) { // NanoGPT writes them small
 			body["resolution"] = known
+		}
+	}
+	if len(d.shapes) == 0 { // the size and the shape are one
+		if s := fit(r.Width, r.Height, d.resolutions); s != "" {
+			body["resolution"] = s
 		}
 	}
 	if d.seed && r.Seed > 0 {
@@ -357,6 +362,67 @@ func within(w, h, least, most int, ratio float64) (int, int) {
 }
 
 func size(w, h int, by string) string { return strconv.Itoa(w) + by + strconv.Itoa(h) }
+
+var (
+	pixels = regexp.MustCompile(`^(\d{2,5})[x*](\d{2,5})$`)
+	ratio  = regexp.MustCompile(`^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$`)
+	named  = map[string][2]float64{"square": {512, 512}, "square_hd": {1024, 1024}, "portrait_4_3": {768, 1024},
+		"portrait_16_9": {576, 1024}, "landscape_4_3": {1024, 768}, "landscape_16_9": {1024, 576}}
+)
+
+// fit picks the size closest to the wanted one: first by shape, then by area.
+// Models on NanoGPT call sizes "1024x768", "1024*768", "4:3" or "landscape_4_3".
+// Without any of these the result is empty.
+func fit(w, h int, sizes []string) (best string) {
+	want, area := math.Log(float64(max(w, 1))/float64(max(h, 1))), math.Log(float64(max(w, 1))*float64(max(h, 1)))
+	type choice struct {
+		name       string
+		shape, big float64
+	}
+	var list []choice
+	least := math.Inf(1)
+	for _, s := range sizes {
+		var a, b float64
+		big := 0.0
+		if m := pixels.FindStringSubmatch(s); m != nil {
+			a, _ = strconv.ParseFloat(m[1], 64)
+			b, _ = strconv.ParseFloat(m[2], 64)
+			big = math.Abs(math.Log(a*b) - area)
+		} else if m := ratio.FindStringSubmatch(s); m != nil {
+			a, _ = strconv.ParseFloat(m[1], 64)
+			b, _ = strconv.ParseFloat(m[2], 64)
+		} else if n, ok := named[s]; ok {
+			a, b = n[0], n[1]
+			big = math.Abs(math.Log(a*b) - area)
+		}
+		if a <= 0 || b <= 0 {
+			continue
+		}
+		c := choice{s, math.Abs(math.Log(a/b) - want), big}
+		least = min(least, c.shape)
+		list = append(list, c)
+	}
+	off := math.Inf(1)
+	for _, c := range list {
+		if c.shape <= least+0.03 && c.big < off { // 1365x768 is as good as 1360x768
+			best, off = c.name, c.big
+		}
+	}
+	return best
+}
+
+// shorten cuts a prompt after a word, if the model takes no more than that.
+func shorten(prompt string, most int) string {
+	r := []rune(prompt)
+	if most <= 0 || len(r) <= most {
+		return prompt
+	}
+	cut := string(r[:most])
+	if i := strings.LastIndexAny(cut, " \n"); i > len(cut)/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,;:\n")
+}
 
 // nearest picks the shape, such as "3:2", closest to a size.
 func nearest(w, h int, shapes ...string) string {

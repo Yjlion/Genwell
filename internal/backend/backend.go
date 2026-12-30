@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -44,7 +46,10 @@ type Caps struct {
 	Models     []string  `json:"models,omitempty"`     // image models to choose from (AI Horde, paid services)
 	TextModels []string  `json:"textModels,omitempty"` // the same for text (paid services)
 	Blind      []string  `json:"blind,omitempty"`      // those of TextModels that cannot look at pictures
+	Adult      []string  `json:"adult,omitempty"`      // those of Models and TextModels made for, or open to, adult content
+	Subscribed bool      `json:"subscribed,omitempty"` // there is a subscription that covers some of TextModels
 	Refs       int       `json:"-"`                    // most reference pictures it takes, 0 if unknown
+	WordsOnly  bool      `json:"-"`                    // it draws from words, and cannot be given a picture
 	Upscaler   bool      `json:"upscaler"`             // it has a model just for enlarging
 	Samplers   []Sampler `json:"samplers"`
 	Schedulers []string  `json:"schedulers"`
@@ -54,6 +59,22 @@ type Caps struct {
 	Transcribe bool      `json:"transcribe"`      // speech to text
 	Speak      bool      `json:"speak"`           // text to speech
 	Search     bool      `json:"search"`          // the web
+}
+
+var adultRe = regexp.MustCompile(`(?i)uncensored|ablit|obliterat|nsfw|hentai|porn|erotic|heretic|derestricted|unfiltered`)
+
+// AdultName reports whether a model's name says that it is uncensored.
+func AdultName(model string) bool { return adultRe.MatchString(model) }
+
+// MarkAdult fills in Adult by name, besides what is in it already.
+func (c *Caps) MarkAdult() {
+	for _, m := range slices.Concat(c.Models, c.TextModels) {
+		if AdultName(m) {
+			c.Adult = append(c.Adult, m)
+		}
+	}
+	slices.Sort(c.Adult)
+	c.Adult = slices.Compact(c.Adult)
 }
 
 // ImageRequest is one picture to make. Zero values mean "leave it to the server".

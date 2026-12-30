@@ -169,7 +169,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
                   <button className="quiet small" onClick={() => setEditing(m.id)}>Edit</button>
                   <button className="quiet small" onClick={() => confirm('Delete this message?') && change(m, { delete: true })}>Delete</button>
                   </>}
-                  {m.who && shown && <Aloud key={m.at + shown} s={s} chat={chat.id} m={m} voice={person(m.who)?.voice} auto={m.id === next} onDone={(stopped) => wasRead(m.id, stopped)} />}
+                  {m.who && shown && <Aloud key={m.at + shown} s={s} chat={chat.id} m={m} auto={m.id === next} onDone={(stopped) => wasRead(m.id, stopped)} />}
                 </div>}
               </div>
             </article>
@@ -233,7 +233,7 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
           <label className="switch"><input type="checkbox" checked={aloud} disabled={!canSpeak(s) && !aloud} onChange={(e) => { setAloud(e.target.checked); readsReplies.set(e.target.checked ? 'yes' : '') }} />Read replies aloud</label>
           <small>New replies are read as soon as they are written, in every roleplay.{speaker && !speaker.freeSpeech && ` ${chargesFor(speaker, 'reply that is read')}.`}</small>
         </div>
-        <Voice s={s} label="Voice for reading aloud" usual="The usual voice" help="For characters without a voice of their own. You can give them one under Characters." value={voice} onChange={(v) => { setVoice(v); usualVoice.set(v) }} />
+        <Voice s={s} label="Voice for reading aloud" usual="The usual voice" help="Each character gets a voice that suits them. This one is used if none can be found." value={voice} onChange={(v) => { setVoice(v); usualVoice.set(v) }} />
         <div className="field">
           <label htmlFor="memory">What they remember</label>
           <textarea id="memory" rows={7} value={memory ?? chat.memory} onChange={(e) => setMemory(e.target.value)} placeholder="Nothing yet" />

@@ -31,6 +31,9 @@ type Character struct {
 	Style       string    `json:"style,omitempty"`  // of the avatar
 	Avatar      string    `json:"avatar,omitempty"` // picture ID
 	Voice       string    `json:"voice,omitempty"`  // for reading aloud, as the speech model calls it
+	// Matched are the voices Genwell chose itself, by speech model. Voice comes
+	// first. They are not part of a card.
+	Matched map[string]string `json:"matched,omitempty"`
 	// Extra is the rest of an imported card, given back when it is exported.
 	Extra map[string]json.RawMessage `json:"extra,omitempty"`
 }

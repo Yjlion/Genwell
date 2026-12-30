@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { attempt, post, say } from '../api'
-import { Voice } from '../chat/Sound'
+import { speechModel, Voice } from '../chat/Sound'
 import { chargedBy } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
 import { toPNG } from '../Import'
@@ -104,6 +104,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   const pics = useRef(made)
   pics.current = made
   const avatar = avatarOf(s, c)
+  const matched = s.characters.find((x) => x.id === c.id)?.matched?.[speechModel(s)]
   const online = s.conn.status === 'online'
   const canThink = online && s.conn.caps.text
   const canDraw = online && s.conn.caps.image
@@ -242,7 +243,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
             <small id={k + '-help'}>{help}</small>
           </div>
         ))}
-        <Voice s={s} label="Voice" usual="The usual voice" help="Reads their messages aloud in Roleplay." value={c.voice ?? ''} onChange={(voice) => set({ voice })} />
+        <Voice s={s} label="Voice" usual={`Match automatically${matched ? ` (${matched})` : ''}`} help="Reads their messages aloud in Roleplay. If you choose none, the text model picks one that suits them the first time they speak." value={c.voice ?? ''} onChange={(voice) => set({ voice })} />
       </main>
       {open && <Viewer s={s} all={made} shown={made} id={open} onOpen={setOpen} use={{ label: 'Use as avatar', chosen: avatar?.id, onUse: (p) => set({ avatar: p.id }) }} />}
     </div>

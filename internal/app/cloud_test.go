@@ -255,3 +255,48 @@ func TestCloudKeys(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// Some models of a service draw from words only.
+func TestWordsOnly(t *testing.T) {
+	t.Parallel()
+	r, fake := startCloud(t, fakekobold.Options{}, nil)
+	req := with("nanogpt")
+	req.ImageModel = "maker/pixels"
+	r.must(r.ConnectCloud(bg, req))
+	if c, _ := r.now(); c.Profile.Edits || !c.Profile.WordsOnly {
+		t.Fatalf("%+v", c.Profile)
+	}
+	r.generate(one("a fox"))
+	r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
+	im := r.Lib.List()[0]
+	w, h := im.Settings.Width, im.Settings.Height
+	if err := r.Edit(im.ID, EditRequest{Words: "a hat", Mask: paint(w, h, 0, 0, w/2, h/2)}); err == nil || !strings.Contains(err.Error(), "words only") {
+		t.Error(err)
+	}
+	r.must(r.Edit(im.ID, EditRequest{Words: "make it night"}))
+	r.wait("a new picture", func() bool { return r.idle() && len(r.Lib.List()) == 2 })
+	if im := r.Lib.List()[0]; im.FixKind != fix.Reprompt {
+		t.Error(im.FixKind)
+	}
+	r.must(r.CheckNow(im.ID))
+	r.wait("check", func() bool { im, _ := r.Lib.Get(im.ID); return r.idle() && im.Check != nil })
+	if im, _ := r.Lib.Get(im.ID); im.Check.Proposal == nil || im.Check.Proposal.Kind != fix.Reprompt {
+		t.Errorf("%+v", im.Check)
+	}
+	own, _ := r.Lib.Bytes(im.ID)
+	mine, err := r.Import("mine", own)
+	r.must(err)
+	if err := r.Edit(mine, EditRequest{Words: "a hat"}); err == nil {
+		t.Error("a picture it cannot see was to be changed")
+	}
+	for _, a := range fake.Requests("v1/images") {
+		if a.Body["input_references"] != nil {
+			t.Error("a picture was sent")
+		}
+	}
+	// Another model of the same service can.
+	r.must(r.ConnectCloud(bg, CloudRequest{Service: "nanogpt", ImageModel: "nano-banana-3"}))
+	if c, _ := r.now(); !c.Profile.Edits || c.Profile.WordsOnly {
+		t.Errorf("%+v", c.Profile)
+	}
+}

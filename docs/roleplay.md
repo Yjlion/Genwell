@@ -34,7 +34,7 @@ These need [speech models in koboldcpp](getting-started.md#loras-sound-web-searc
 - **Read aloud** speaks a message.
 - **Read replies aloud**, under **Chat settings**, speaks every new reply. In a group, one is read after the other. Press pause to stop.
 
-Each character can have a voice of their own, chosen under [Characters](characters.md#give-them-a-voice). The others use the one under **Chat settings**.
+Each character gets [a voice that suits them](characters.md#give-them-a-voice), and in a group Genwell tries to give each a different one. You can choose another under **Characters**. The voice under **Chat settings** is used when there is no text model to choose one.
 
 ## Download
 

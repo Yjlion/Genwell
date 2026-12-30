@@ -46,13 +46,16 @@ func (a *App) SaveCharacter(c cards.Character) (string, error) {
 	defer a.mu.Unlock()
 	now := time.Now()
 	if c.ID == "" {
-		c.ID, c.Created = library.NewID(), now
+		c.ID, c.Created, c.Matched = library.NewID(), now, nil
 	} else {
 		old, ok := a.people.Get(c.ID)
 		if !ok {
 			return "", errNoCharacter
 		}
-		c.Created, c.Extra = old.Created, old.Extra
+		c.Created, c.Extra, c.Matched = old.Created, old.Extra, old.Matched
+		if c.Name != old.Name || c.About != old.About || c.Personality != old.Personality || c.Look != old.Look {
+			c.Matched = nil // someone else may need another voice
+		}
 	}
 	c.Updated = now
 	if err := a.people.Put(c.ID, c); err != nil {

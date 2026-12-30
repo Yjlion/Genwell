@@ -43,7 +43,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
   const online = s.conn.status === 'online'
   const job = st.fixing
   const longest = Math.max(pic.settings.width, pic.settings.height)
-  const { maxSide, name } = s.conn.profile
+  const { maxSide, name, wordsOnly } = s.conn.profile
   const tooLarge = longest > 1365 ? 'Too large for the image model. Load an upscaler in koboldcpp to go further.'
     : maxSide && longest * 1.5 > maxSide ? `${name} draws larger pictures badly. Load an upscaler in koboldcpp to make this one larger.` : ''
   const upscale = (times: number) => attempt(() => post(`images/${pic.id}/upscale`, { times }))
@@ -60,7 +60,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
             <button onClick={() => go(1)}>Next</button>
             <span className="grow" />
             {parent && <button aria-pressed={tool === 'compare'} onClick={() => setTool(tool === 'compare' ? 'look' : 'compare')}>Before and after</button>}
-            <button aria-pressed={tool === 'paint'} onClick={() => { setBox(undefined); setTool(tool === 'paint' ? 'look' : 'paint') }}>Paint an area to redo</button>
+            <button aria-pressed={tool === 'paint'} disabled={wordsOnly} title={wordsOnly ? `${s.conn.caps.imageModel} draws from words only, and cannot change a picture` : ''} onClick={() => { setBox(undefined); setTool(tool === 'paint' ? 'look' : 'paint') }}>Paint an area to redo</button>
           </div>
         </div>
 
@@ -184,13 +184,16 @@ function CheckPanel({ s, st, pic, onAdjust }: { s: State; st: Stack; pic: Pictur
 
 function EditWords({ s, pic }: { s: State; pic: Picture }) {
   const [words, setWords] = useState('')
-  const edits = s.conn.profile.edits
+  const { edits, wordsOnly } = s.conn.profile
+  const stuck = wordsOnly && pic.mode === 'import'
   const send = () => attempt(async () => { await post(`images/${pic.id}/edit`, { words }); setWords('') })
   return (
     <form className="field" onSubmit={(e) => { e.preventDefault(); if (words.trim()) send() }}>
       <label htmlFor="words">Change something</label>
-      <div className="row"><input id="words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Make it night" /><button disabled={!words.trim() || s.conn.status !== 'online'}>Change</button></div>
+      <div className="row"><input id="words" value={words} onChange={(e) => setWords(e.target.value)} placeholder="Make it night" disabled={stuck} /><button disabled={stuck || !words.trim() || s.conn.status !== 'online'}>Change</button></div>
       <small>{edits ? 'Edits this picture and keeps the rest.'
+        : stuck ? `${s.conn.caps.imageModel} draws from words only, and cannot change your picture. Choose another image model under Connection.`
+        : wordsOnly ? `${s.conn.caps.imageModel} draws from words only, so this makes a similar picture with a changed prompt.`
         : pic.mode === 'import' ? 'Redraws your picture with this change, so details everywhere will shift. To keep the rest exactly, paint an area instead.'
         : `${s.conn.profile.name} cannot edit pictures, so this makes a similar one with a changed prompt. To keep the rest exactly, paint an area instead.`}</small>
     </form>

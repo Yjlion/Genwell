@@ -56,7 +56,7 @@ func TestProbe(t *testing.T) {
 			t.Fatalf("%+v %v", caps, err)
 		}
 		for _, m := range append(caps.TextModels, caps.Models...) {
-			for _, no := range []string{"embed", "transcribe", "video", "coder", "batch", "~", "only-edits", "no-edits", "line-art", "paused", "words-to", "seedream", "upscale", "pro-image", "micro", "glimmer", "qwen-vl"} {
+			for _, no := range []string{"embed", "transcribe", "video", "coder", "batch", "~", "only-edits", "no-edits", "line-art", "paused", "only-pictures", "seedream", "upscale", "pro-image", "micro", "glimmer", "qwen-vl"} {
 				if strings.Contains(m, no) {
 					t.Errorf("%s is offered", m)
 				}
@@ -80,6 +80,12 @@ func TestRetiredModel(t *testing.T) {
 	}
 	if m, _ := pick([]string{"google/gemini-3.7-flash", "google/gemini-3.9-flash", "zed/zed-1"}, "", "google/gemini-3.8-flash"); m != "google/gemini-3.9-flash" {
 		t.Error("replaced by something quite different:", m)
+	}
+	if m, _ := pick([]string{"a-0-uncensored", "a-2", "b-3"}, "", "a-1", "a-2"); m != "b-3" {
+		t.Error("an uncensored model was chosen unasked:", m)
+	}
+	if m, _ := pick([]string{"a-0-uncensored"}, "", "a-1"); m != "a-0-uncensored" {
+		t.Error("nothing was chosen:", m)
 	}
 	if m, _ := pick(nil, "", "a-1"); m != "a-1" {
 		t.Error("no list:", m)

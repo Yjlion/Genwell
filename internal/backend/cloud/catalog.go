@@ -24,17 +24,19 @@ const fresh = 5 * time.Hour
 
 // drawer is what is known about an image model.
 type drawer struct {
-	refs        int // most pictures it takes along with a prompt
+	refs        int // most pictures it takes along with a prompt, 0 = none
 	seed        bool
 	shapes      []string
 	resolutions []string
 	formats     []string
+	longest     int // characters in a prompt, 0 if unknown
 }
 
 // writer is what is known about a text model.
 type writer struct {
 	sees        bool // it can look at pictures
 	free        bool
+	included    bool // in a subscription
 	low         bool // it can be told to think only a little
 	temperature bool
 	schema      bool
@@ -47,6 +49,9 @@ type catalog struct {
 	caps    backend.Caps
 	drawers map[string]drawer
 	writers map[string]writer
+
+	adult      []string
+	subscribed bool
 }
 
 func (c *Client) drawer(model string) drawer {
@@ -204,8 +209,13 @@ func (c *Client) plugsky(ctx context.Context) (backend.Caps, error) {
 	return c.settle(l), nil
 }
 
-// redoes finds models that only change pictures, in ways Genwell does not ask for.
-var redoes = regexp.MustCompile(`edit|upscale|layer|lora|inpaint`)
+// tools finds models that do not draw from words: they only change a picture
+// they are given, need a file of their own, or make something Genwell cannot
+// show, such as drawings of lines (SVG).
+var tools = regexp.MustCompile(`(?i)\bedit|-edit\b|image-to-image|upscale|cropper|restore|denoise|super-focus|image-sr|seedvr|vosr` +
+	`|layer|inpaint|erase|expand|remove|rmbg|birefnet|cutout|segment|\bsam-?\d` +
+	`|try-on|\bvto\b|product-holding|pulid|ideogram-character|ghiblify|hidream-e1` +
+	`|lora|persona:|civitai|vector|svg|depth-pro|marigold|image-to-material`)
 
 // options is a list of words. One of the models gives a range in its place,
 // which must not make the other models unreadable.
@@ -219,6 +229,48 @@ func (w *options) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// nanoText is an entry in one of NanoGPT's lists of text models.
+type nanoText struct {
+	ID           string `json:"id"`
+	Available    *bool  `json:"available"`
+	Category     string `json:"category"`
+	Capabilities struct {
+		Vision bool `json:"vision"`
+		Schema bool `json:"structured_output"`
+	} `json:"capabilities"`
+	Takes        []string `json:"supported_parameters"`
+	Efforts      []string `json:"reasoning_efforts"`
+	Most         int      `json:"max_output_tokens"`
+	Subscription struct {
+		Included bool `json:"included"`
+	} `json:"subscription"`
+}
+
+// nanoTexts reads NanoGPT's text models. The usual list leaves some out, and
+// for subscribers it can leave out everything that costs money. The other two
+// complete it, and can be done without.
+func (c *Client) nanoTexts(ctx context.Context) (all []nanoText, err error) {
+	seen := map[string]bool{}
+	for i, path := range []string{"/v1/models", "/subscription/v1/models", "/paid/v1/models"} {
+		var list struct {
+			Data []nanoText `json:"data"`
+		}
+		if err := c.do(ctx, "GET", c.Base+path+"?detailed=true", nil, &list, nil); err != nil {
+			if i == 0 || ctx.Err() != nil {
+				return nil, err
+			}
+			continue
+		}
+		for _, m := range list.Data {
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				all = append(all, m)
+			}
+		}
+	}
+	return all, nil
+}
+
 // nanoGPT does the same.
 func (c *Client) nanoGPT(ctx context.Context) (backend.Caps, error) {
 	if l := c.recent(); l != nil {
@@ -227,67 +279,82 @@ func (c *Client) nanoGPT(ctx context.Context) (backend.Caps, error) {
 	if err := c.checkKey(ctx); err != nil {
 		return backend.Caps{}, err
 	}
-	var text struct {
-		Data []struct {
-			ID           string `json:"id"`
-			Available    *bool  `json:"available"`
-			Capabilities struct {
-				Vision bool `json:"vision"`
-				Schema bool `json:"structured_output"`
-			} `json:"capabilities"`
-			Takes   []string `json:"supported_parameters"`
-			Efforts []string `json:"reasoning_efforts"`
-			Most    int      `json:"max_output_tokens"`
-		} `json:"data"`
-	}
-	if err := c.do(ctx, "GET", c.Base+"/v1/models?detailed=true", nil, &text, nil); err != nil {
+	text, err := c.nanoTexts(ctx)
+	if err != nil {
 		return backend.Caps{}, err
 	}
 	var pictures struct {
 		Data []struct {
 			ID           string `json:"id"`
+			Architecture struct {
+				In []string `json:"input_modalities"`
+			} `json:"architecture"`
 			Capabilities struct {
 				Draws bool `json:"image_generation"`
 				Edits bool `json:"image_to_image"`
+				Adult bool `json:"nsfw"`
 			} `json:"capabilities"`
 			Takes struct {
 				Refs        int             `json:"max_input_images"`
 				Seed        json.RawMessage `json:"seed"`
 				Shapes      options         `json:"aspect_ratio"`
 				Resolutions options         `json:"resolutions"`
+				Longest     int             `json:"max_prompt_characters"`
 			} `json:"supported_parameters"`
 		} `json:"data"`
 	}
 	if err := c.do(ctx, "GET", c.Base+"/v1/image-models?detailed=true", nil, &pictures, nil); err != nil {
 		return backend.Caps{}, err
 	}
-	l := &catalog{drawers: map[string]drawer{}, writers: map[string]writer{}}
-	for _, m := range text.Data {
+	var plan struct {
+		Active bool `json:"active"`
+	}
+	_ = c.do(ctx, "GET", c.Base+"/subscription/v1/usage", nil, &plan, nil) // only decides what is offered
+	l := &catalog{drawers: map[string]drawer{}, writers: map[string]writer{}, subscribed: plan.Active}
+	included := 0
+	for _, m := range text {
 		if m.Available != nil && !*m.Available {
 			continue
 		}
-		l.writers[m.ID] = writer{sees: m.Capabilities.Vision, low: slices.Contains(m.Efforts, "low"),
+		if m.Category == "Uncensored" {
+			l.adult = append(l.adult, m.ID)
+		}
+		if m.Subscription.Included {
+			included++
+		}
+		l.writers[m.ID] = writer{sees: m.Capabilities.Vision, low: slices.Contains(m.Efforts, "low"), included: m.Subscription.Included,
 			temperature: slices.Contains(m.Takes, "temperature"), schema: m.Capabilities.Schema, most: m.Most}
+	}
+	if c.chosen.Included && included == 0 {
+		return backend.Caps{}, final("%s does not say which models your subscription includes. Try again later", c.Service.Name)
 	}
 	for _, m := range pictures.Data {
 		t := m.Takes
-		// Models without these sizes and shapes each have their own way of asking.
-		if !m.Capabilities.Draws || !m.Capabilities.Edits || t.Refs < 1 || len(t.Shapes) == 0 || !slices.Contains(t.Resolutions, "1k") || redoes.MatchString(m.ID) {
+		if !m.Capabilities.Draws || tools.MatchString(m.ID) || len(m.Architecture.In) > 0 && !slices.Contains(m.Architecture.In, "text") {
 			continue
 		}
-		l.drawers[m.ID] = drawer{refs: t.Refs, seed: len(t.Seed) > 0 && string(t.Seed) != "null" && string(t.Seed) != "false", shapes: t.Shapes, resolutions: t.Resolutions}
+		if m.Capabilities.Adult {
+			l.adult = append(l.adult, m.ID)
+		}
+		if !m.Capabilities.Edits {
+			t.Refs = 0
+		} else if t.Refs < 1 { // it does not say how many
+			t.Refs = 1
+		}
+		l.drawers[m.ID] = drawer{refs: t.Refs, seed: len(t.Seed) > 0 && string(t.Seed) != "null" && string(t.Seed) != "false",
+			shapes: t.Shapes, resolutions: t.Resolutions, longest: t.Longest}
 	}
 	return c.settle(l), nil
 }
 
 // settle decides on the models and remembers the lists.
 func (c *Client) settle(l *catalog) backend.Caps {
-	caps := backend.Caps{Kind: "cloud", Image: true, Text: true, Vision: true, Context: 32768}
+	caps := backend.Caps{Kind: "cloud", Image: true, Text: true, Vision: true, Context: 32768, Adult: slices.Clone(l.adult), Subscribed: l.subscribed}
 	for id := range l.drawers {
 		caps.Models = append(caps.Models, id)
 	}
 	for id, w := range l.writers {
-		if c.chosen.Free && !w.free {
+		if c.chosen.Free && !w.free || c.chosen.Included && !w.included {
 			continue
 		}
 		caps.TextModels = append(caps.TextModels, id)
@@ -299,7 +366,9 @@ func (c *Client) settle(l *catalog) backend.Caps {
 	c.choose(&caps)
 	caps.Vision = !slices.Contains(caps.Blind, caps.TextModel)
 	l.at = time.Now()
-	caps.Refs = l.drawers[caps.ImageModel].refs
+	d, known := l.drawers[caps.ImageModel]
+	caps.Refs, caps.WordsOnly = d.refs, known && d.refs == 0
+	caps.MarkAdult()
 	l.caps = caps
 	c.list.Store(l)
 	return caps

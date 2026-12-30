@@ -24,7 +24,11 @@ Choose an art style, press **Draw 4 portraits**, and pick the one you like. Open
 
 ## Give them a voice
 
-Choose a **Voice** at the end of the page. It reads their messages aloud in [Roleplay](roleplay.md#speak-and-listen). Every voice model has its own voices, so choose again after changing it.
+Their messages can be read aloud in [Roleplay](roleplay.md#speak-and-listen). With **Match automatically**, the text model picks a voice that suits them the first time they speak, going by their description, personality and looks. The choice is then kept and shown in the list. Genwell chooses again when you change who they are, or use another voice model.
+
+You can also choose a **Voice** yourself, at the end of the page. Yours always comes first, unless the voice model in use does not have it.
+
+Matching takes one short request to the text model, which a paid service charges for. It can only go by the names of the voices, so it guesses better when these say something, like those of Kokoro.
 
 ## Will they look the same every time?
 

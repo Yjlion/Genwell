@@ -608,6 +608,37 @@ test('a long list of models can be searched', async ({ rig }) => {
   await expect(model).toHaveValue('maker/text-17')
 })
 
+test('uncensored models are hidden until they are switched on', async ({ rig }) => {
+  const { page, shot } = rig
+  await page.getByTitle('Connection').click()
+  await page.getByLabel('Draw with').selectOption('NanoGPT')
+  await page.getByLabel('NanoGPT API key').fill('test-key')
+  await page.getByRole('button', { name: 'Use NanoGPT' }).click()
+  await page.getByRole('button', { name: 'Agree and use NanoGPT' }).click()
+  const image = page.getByLabel('Image model')
+  await expect(image).toHaveValue('nano-banana-3')
+  await expect(image.locator('option', { hasText: 'maker/pixels' })).toHaveCount(1)
+  await expect(image.locator('option', { hasText: 'maker/stars' })).toHaveCount(0)
+  await expect(page.getByText('1 uncensored model is hidden.')).toBeVisible()
+  await expect(page.getByText('2 uncensored models are hidden.')).toBeVisible()
+  await expect(page.getByLabel('Only text models in my subscription')).toHaveCount(0) // there is none
+  const model = page.getByRole('combobox', { name: /^Text model/ })
+  await model.fill('maker/honest-7b')
+  await model.press('Enter')
+  await expect(page.getByText('maker/honest-7b is uncensored.')).toBeVisible()
+  await shot('extra/uncensored-hidden')
+  const all = page.getByLabel('Show uncensored and NSFW models')
+  await all.click()
+  await expect(all).toBeChecked()
+  await expect(page.getByText(/uncensored models? (is|are) hidden/)).toHaveCount(0)
+  await image.selectOption('maker/stars')
+  await expect(page.getByTitle('Connection')).toContainText('maker/stars')
+  await shot('extra/uncensored-shown')
+  await all.click()
+  await expect(all).not.toBeChecked()
+  await expect(image).toHaveValue('maker/stars') // what is in use stays
+})
+
 test('light, dark, or like the system', async ({ rig }) => {
   const { page } = rig
   const dark = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(21, 23, 24)')

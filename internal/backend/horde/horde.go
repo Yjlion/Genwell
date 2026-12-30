@@ -174,6 +174,7 @@ func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
 	slices.Sort(caps.TextModels)
 	caps.Text, caps.TextModel = text != "", text
 	caps.Vision = vision != ""
+	caps.MarkAdult()
 	c.mu.Lock()
 	c.textModel, c.visionModel = text, vision
 	c.mu.Unlock()

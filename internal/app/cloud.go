@@ -21,6 +21,7 @@ type Saved struct {
 	EarModel   string `json:"earModel,omitempty"`
 	Free       bool   `json:"free,omitempty"` // only text models that cost nothing
 	FreeSpeech bool   `json:"freeSpeech,omitempty"`
+	Included   bool   `json:"included,omitempty"` // only text models that a subscription includes
 }
 
 // Thinker is the service that writes prompts and checks pictures, if that is
@@ -31,7 +32,15 @@ type Thinker struct {
 	Model   string   `json:"model"`
 	Models  []string `json:"models,omitempty"`
 	Blind   []string `json:"blind,omitempty"` // those that cannot look at pictures
+	Adult   []string `json:"adult,omitempty"` // those that are uncensored
 	Error   string   `json:"error,omitempty"` // why it cannot be used
+	// Subscribed: a subscription covers some of them.
+	Subscribed bool `json:"subscribed,omitempty"`
+}
+
+// know takes over what a service said about its models.
+func (t *Thinker) know(c backend.Caps) {
+	t.Models, t.Blind, t.Adult, t.Subscribed = c.TextModels, c.Blind, c.Adult, c.Subscribed
 }
 
 // ErrCloudConsent asks the window to show the notice about cost and privacy.
@@ -48,6 +57,7 @@ type CloudRequest struct {
 	EarModel   string `json:"earModel"`
 	Free       *bool  `json:"free"`
 	FreeSpeech *bool  `json:"freeSpeech"`
+	Included   *bool  `json:"included"`
 	Remember   bool   `json:"remember"`
 	Consent    bool   `json:"consent"`
 }
@@ -88,6 +98,9 @@ func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client)
 	if r.FreeSpeech != nil {
 		saved.FreeSpeech = *r.FreeSpeech && s.Free
 	}
+	if r.Included != nil {
+		saved.Included = *r.Included && s.Offer
+	}
 	if key == "" {
 		return nil, nil, errors.New("enter your API key for " + s.Name)
 	}
@@ -114,7 +127,7 @@ func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client)
 
 func (s Saved) config(key string) cloud.Config {
 	return cloud.Config{Key: key, Region: s.Region, ImageModel: s.ImageModel, ChatModel: s.ChatModel,
-		VoiceModel: s.VoiceModel, EarModel: s.EarModel, Free: s.Free, FreeSpeech: s.FreeSpeech}
+		VoiceModel: s.VoiceModel, EarModel: s.EarModel, Free: s.Free, FreeSpeech: s.FreeSpeech, Included: s.Included}
 }
 
 func unreachable(name string) error {
@@ -210,7 +223,8 @@ func (a *App) useThinker(c *cloud.Client, caps backend.Caps) {
 		if c == nil {
 			c = a.client(s.ID)
 		}
-		t := &Thinker{Service: s.ID, Name: s.Name, Models: caps.TextModels, Blind: caps.Blind}
+		t := &Thinker{Service: s.ID, Name: s.Name}
+		t.know(caps)
 		a.conn.Thinker = t
 		if c == nil || a.keys[s.ID] == "" {
 			t.Error = "enter your API key for " + s.Name + " again, under Connection"
@@ -235,7 +249,8 @@ func (a *App) lookAtThinker(t thinker) {
 	now := *a.conn.Thinker
 	switch {
 	case err == nil:
-		now.Model, now.Models, now.Blind = caps.TextModel, caps.TextModels, caps.Blind
+		now.Model = caps.TextModel
+		now.know(caps)
 	case errors.Is(err, backend.ErrPassword):
 		now.Error = err.Error() + ". Change it under Connection"
 		a.thinker = nil
@@ -311,6 +326,11 @@ func (c Conn) needs(what string) error {
 	return errors.New(what)
 }
 
+// wordsOnly explains why a picture cannot be changed.
+func (c Conn) wordsOnly() error {
+	return errors.New(c.Caps.ImageModel + " draws from words only, and cannot change a picture. Choose another image model under Connection")
+}
+
 // server is what draws, by name.
 func (c Conn) server() string {
 	if s, ok := cloud.Find(c.Service); ok {
@@ -332,13 +352,14 @@ type publicService struct {
 	ChatModel  string `json:"chatModel"`
 	OnlyFree   bool   `json:"onlyFree"`
 	FreeSpeech bool   `json:"freeSpeech"`
+	Included   bool   `json:"included"`
 }
 
 func (a *App) publicServices() []publicService {
 	var out []publicService
 	for _, s := range cloud.All() {
 		v := a.prefs.Services[s.ID]
-		out = append(out, publicService{s, v.OK, a.keys[s.ID] != "", v.Key != "", v.Region, v.ImageModel, v.ChatModel, v.Free, v.FreeSpeech})
+		out = append(out, publicService{s, v.OK, a.keys[s.ID] != "", v.Key != "", v.Region, v.ImageModel, v.ChatModel, v.Free, v.FreeSpeech, v.Included})
 	}
 	return out
 }
