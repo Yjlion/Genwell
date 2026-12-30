@@ -7,6 +7,7 @@ const nav = (page: Rig['page'], name: string) => page.getByRole('navigation', { 
 const box = (page: Rig['page']) => page.getByLabel('Your message')
 async function ask({ page }: Rig, text: string) {
   await box(page).fill(text)
+  await expect(button(page, 'Send')).toBeEnabled() // the last message may still be on its way
   await box(page).press('Enter')
   await expect(page.getByText(text, { exact: true }).first()).toBeVisible()
   await expect(button(page, 'Regenerate')).toBeVisible()
@@ -50,6 +51,7 @@ test('search finds a message and shows it', async ({ rig }) => {
   await ask(rig, 'Where is the lighthouse keeper?')
   for (const t of ['One', 'Two', 'Three', 'Four']) await ask(rig, t)
   await page.getByRole('link', { name: 'New chat' }).first().click()
+  await expect(page.getByText('What can I help with?')).toBeVisible() // before that, the box is the old chat's
   await ask(rig, 'Something else')
   const field = page.getByLabel('Search in chats')
   await field.fill('nowhere at all')
@@ -129,4 +131,32 @@ test('costs are counted, and a limit holds pictures back', async ({ rig }) => {
   await page.getByLabel('Daily limit in dollars').fill('')
   await page.getByLabel('Daily limit in dollars').press('Enter')
   await expect.poll(async () => (await rig.requests()).cloud!.length).toBe(3)
+})
+
+test('words typed while a message is on its way stay in the box', async ({ rig }) => {
+  const { page } = rig
+  // Holds back the program's answer until more was typed.
+  const during = async (path: string, text: string) => {
+    let go = () => {}
+    const typed = new Promise<void>((ok) => { go = ok })
+    await page.route('**/api/chats/*/' + path, async (r) => { const answer = await r.fetch(); await typed; await r.fulfill({ response: answer }) }, { times: 1 })
+    const sent = page.waitForRequest('**/api/chats/*/' + path)
+    await box(page).fill(text)
+    await box(page).press('Enter')
+    await sent
+    await box(page).press('Control+End')
+    await box(page).pressSequentially(' And more')
+    go()
+    await expect(box(page)).toHaveValue('And more')
+    await expect(page.getByText(text, { exact: true }).first()).toBeVisible()
+    await expect(button(page, 'Send')).toBeEnabled()
+  }
+  await nav(page, 'Chat').click()
+  await during('ask', 'A first question') // which also opens the new chat
+  await during('ask', 'A second one')
+  await nav(page, 'Characters').click()
+  await button(page, 'New character').click()
+  await page.getByLabel('Name', { exact: true }).fill('Ann')
+  await button(page, 'Chat with Ann').click()
+  await during('say', 'Good morning')
 })

@@ -166,3 +166,6 @@ export function useAutosave<T>(value: T, save: (v: T) => Promise<unknown>) {
   }, [])
   return flush
 }
+
+/** What is left in a message box once a message was sent: all that was typed since. */
+export const unsent = (now: string, sent: string) => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now)

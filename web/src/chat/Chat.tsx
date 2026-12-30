@@ -5,7 +5,7 @@ import { stacks } from '../Gallery'
 import { useIncoming } from '../Import'
 import { go } from '../nav'
 import { Search, useFound } from './Search'
-import { Notes, useAutosave, waitsForPicture } from '../Shared'
+import { Notes, unsent, useAutosave, waitsForPicture } from '../Shared'
 import { Viewer } from '../Viewer'
 import type { Attachment, Chat as Whole, Message, Shape, State } from '../types'
 import { MOST_FILES, soundUpload, toUpload, type Upload } from './Attach'
@@ -219,9 +219,10 @@ function Input({ s, chat, writing, onSent, onStop }: { s: State; chat: string; w
         if (!chat) await post(`chats/${id}/delete`).catch(() => {})
         throw e
       }
-      edit((d) => ({ ...d, text: '', files: [], draw: false }))
+      edit((now) => ({ ...now, text: unsent(now.text, d.text), files: [], draw: false }))
       if (!chat) {
-        if (d.web) drafts.set(id, { ...blank, web: true })
+        const { text, web } = drafts.get('')!
+        drafts.set(id, { ...blank, text, web })
         drafts.delete('')
         go('chat', id)
       }

@@ -52,7 +52,7 @@ export const test = base.extend<{ model: string; step: string; app: string; rig:
       },
       options: async (o) => { await fetch(fake + '/_test/options', { method: 'POST', body: JSON.stringify(o) }) },
       cloud: async (o) => { await fetch(fake + '/_test/cloud', { method: 'POST', body: JSON.stringify(o) }) },
-      requests: async () => (await fetch(fake + '/_test/requests')).json(),
+      requests: async () => { const r = await (await fetch(fake + '/_test/requests')).json(); return { ...r, images: r.images ?? [], chats: r.chats ?? [] } },
       shot: async (name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) },
     })
     const seen = [...errors] // stopping the program below causes network errors

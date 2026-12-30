@@ -6,7 +6,7 @@ import { Aloud, canSpeak, joined, Mic, readsReplies, usualVoice, Voice } from '.
 import { chargesFor } from '../costs'
 import { stacks } from '../Gallery'
 import { go } from '../nav'
-import { Chips, Empty, Face, Notes, useAutosave, waitsForPicture } from '../Shared'
+import { Chips, Empty, Face, Notes, unsent, useAutosave, waitsForPicture } from '../Shared'
 import { Search, useFound } from '../chat/Search'
 import { styles } from '../characters/Characters'
 import { Viewer } from '../Viewer'
@@ -174,7 +174,7 @@ function Room({ s, chat, message, onConnect }: { s: State; chat: Chat; message: 
   const send = () => {
     if (!text.trim() || mic || reply || !online) return
     follow.current = true
-    attempt(async () => { await post(path + '/say', { text }); setText('') })
+    attempt(async () => { await post(path + '/say', { text }); setText((now) => unsent(now, text)) })
   }
   const speak = (who: string) => { follow.current = true; attempt(() => post(path + '/speak', { who })) }
   const change = (m: Message, body: object) => attempt(async () => { await post(path + '/message', { message: m.id, ...body }); setEditing('') })
