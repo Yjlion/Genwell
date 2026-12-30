@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { attempt, post, say } from '../api'
+import { attempt, post, say, toTrash } from '../api'
 import { speechModel, Voice } from '../chat/Sound'
 import { chargedBy } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
@@ -144,17 +144,17 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
     const r = await post<{ id: string }>(`characters/${c.id}/portrait`, { picture: await toPNG(f) })
     set({ avatar: r.id })
   })
-  const discard = (n: number, ids: string[]) => confirm(`Delete picture ${n} of ${c.name || 'this character'}${ids.length > 1 ? ', with all its versions' : ''}? This cannot be undone.`) && attempt(async () => {
-    await post('delete', { ids })
+  const discard = (n: number, ids: string[]) => attempt(async () => {
+    await toTrash('delete', { ids }, `Picture ${n}${ids.length > 1 ? ', with all its versions,' : ''} is in the trash`)
     if (ids.includes(latest.current.avatar ?? '')) set({ avatar: '' }) // the newest of the others takes its place
   })
   const chat = () => attempt(async () => {
     await flush()
     go('roleplay', (await post<{ id: string }>('chats/new', { members: [c.id] })).id)
   })
-  const remove = () => confirm(`Delete ${c.name || 'this character'} and all pictures of them? This cannot be undone.`) && attempt(async () => {
+  const remove = () => confirm(`Delete ${c.name || 'this character'} and all pictures of them? They go to the trash.`) && attempt(async () => {
     gone.current = true
-    await post(`characters/${c.id}/delete`)
+    await toTrash(`characters/${c.id}/delete`, {}, `${c.name || 'The character'} is in the trash`)
     go('characters')
   })
   // The program must know the latest changes before it writes the card.

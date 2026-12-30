@@ -150,6 +150,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"windows": s.windows.Load(), "dataDir": s.App.DataDir, "tray": s.App.InTray()})
 		case parts[0] == "images" && len(parts) == 3:
 			s.picture(w, r, parts[1], parts[2])
+		case parts[0] == "trash" && len(parts) == 2:
+			b, err := s.App.TrashThumb(parts[1])
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(b)
 		case parts[0] == "chats" && len(parts) == 2:
 			c, err := s.App.Chat(parts[1])
 			answer(w, c, err)
@@ -296,6 +304,12 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		}
 		a.Cancel(v.Job, v.Batch)
 		return nil, nil
+	case "continue":
+		a.Continue()
+		return nil, nil
+	case "discard":
+		a.Discard()
+		return nil, nil
 	case "retry":
 		v, err := read[struct{ Job string }](r)
 		if err != nil {
@@ -322,7 +336,18 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, a.Delete(v.IDs)
+		return binned(a.Delete(v.IDs))
+	case "restore-trash", "delete-trash":
+		v, err := read[struct{ ID string }](r)
+		if err != nil {
+			return nil, err
+		}
+		if p[0] == "restore-trash" {
+			return nil, a.Restore(v.ID)
+		}
+		return nil, a.ThrowAway(v.ID)
+	case "empty-trash":
+		return nil, a.EmptyTrash()
 	case "favourite":
 		v, err := read[struct {
 			IDs []string

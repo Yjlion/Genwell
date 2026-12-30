@@ -41,7 +41,7 @@ type jobView struct {
 	Index    int               `json:"index"`
 	Title    string            `json:"title"`
 	Prompt   string            `json:"prompt"`
-	Status   string            `json:"status"` // queued, running, failed
+	Status   string            `json:"status"` // queued, running, failed, paused (from last time)
 	Error    string            `json:"error,omitempty"`
 	ImageID  string            `json:"imageId,omitempty"` // picture being checked or fixed
 	Width    int               `json:"width"`
@@ -74,9 +74,12 @@ type job struct {
 	refs     []reference   // what the people in it look like
 	words    string        // "edit with words", when the prompt must be rewritten first
 	mask     *image.Gray   // painted area
-	denoise  float64
-	auto     bool
-	times    int // enlarge with the upscaler; 0 = with the image model
+	// drawnMask is mask as a PNG, once it has been needed.
+	drawnMask []byte
+	paid      bool // a paid service works on it
+	denoise   float64
+	auto      bool
+	times     int // enlarge with the upscaler; 0 = with the image model
 }
 
 // enqueue must be called with a.mu held.
@@ -90,6 +93,7 @@ func (a *App) enqueue(js ...*job) {
 		a.jobs = append(a.jobs, j)
 		a.emit("job", j.jobView)
 	}
+	a.queueChanged()
 	a.poke()
 }
 
@@ -122,6 +126,7 @@ func (a *App) cancelLocked(match func(*job) bool) {
 		}
 	}
 	a.jobs = kept
+	a.queueChanged()
 	a.remember(over...)
 }
 
@@ -146,12 +151,13 @@ func (a *App) remember(over ...doneView) {
 }
 
 // Cancel stops one job, a whole batch, or everything if both are empty. In
-// that case failed jobs stay, so that they can still be tried again.
+// that case failed jobs stay, so that they can still be tried again, and so do
+// those from last time, which have a button of their own.
 func (a *App) Cancel(id, batch string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cancelLocked(func(j *job) bool {
-		return (id == "" && batch == "" && j.Status != "failed") || (id != "" && j.ID == id) || (batch != "" && j.Batch == batch)
+		return (id == "" && batch == "" && j.Status != "failed" && j.Status != "paused") || (id != "" && j.ID == id) || (batch != "" && j.Batch == batch)
 	})
 }
 
@@ -163,6 +169,7 @@ func (a *App) Retry(id string) {
 		if j.ID == id && j.Status == "failed" {
 			j.Status, j.Error, j.tries = "queued", "", 0
 			a.done = slices.DeleteFunc(a.done, func(d doneView) bool { return d.ID == id })
+			a.queueChanged()
 			a.emit("job", j.jobView)
 		}
 	}
@@ -194,6 +201,9 @@ func (a *App) next() (*job, context.Context, backend.Backend, ai.Chatter, Conn) 
 	ctx, cancel := context.WithCancel(a.ctx)
 	j.cancel, j.Status, j.Progress = cancel, "running", nil
 	j.tries++
+	if j.paid = a.charges(j); j.paid {
+		a.saveQueue() // now, so that a crash cannot make it be paid for twice
+	}
 	a.emit("job", j.jobView)
 	return j, ctx, a.b, a.think(), a.conn
 }
@@ -226,6 +236,7 @@ func (a *App) work() {
 func (a *App) finish(j *job, ctx context.Context, b backend.Backend, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer a.queueChanged()
 	cancelled := ctx.Err() != nil
 	j.cancel()
 	j.cancel, j.Progress = nil, nil

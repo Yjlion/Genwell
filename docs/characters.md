@@ -20,7 +20,7 @@ Choose an art style, press **Draw 4 portraits**, and pick the one you like. Open
 
 **Use my own picture** takes one of yours instead. With a vision model, **Describe looks from it** then fills in **Looks**.
 
-**Delete** under a portrait deletes it with all its changed versions. If it was the one in use, another takes its place.
+**Delete** under a portrait moves it to the [trash](using-genwell.md#undo-and-trash) with all its changed versions. If it was the one in use, another takes its place.
 
 ## Give them a voice
 

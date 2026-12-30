@@ -87,7 +87,7 @@ func (a *App) SwitchTo(ctx context.Context, name string) error {
 	}
 	a.mu.Lock()
 	for _, j := range a.jobs {
-		if j.Status != "failed" {
+		if j.Status != "failed" && j.Status != "paused" {
 			a.mu.Unlock()
 			return errors.New("pictures are still waiting, and another model would draw them. Let them finish or stop them first")
 		}

@@ -75,7 +75,7 @@ func TestAvatarAndComicPictures(t *testing.T) {
 	if im := r.Lib.List()[0]; im.Batch != "panel" || im.Owner != "comic" || im.App != inComics {
 		t.Errorf("a version got lost: %+v", im)
 	}
-	r.must(r.DeleteCharacter(mira))
+	r.gone(r.DeleteCharacter(mira))
 	if n := len(r.Lib.List()); n != 2 {
 		t.Error(n, "pictures left, want those of the comic")
 	}
@@ -129,7 +129,7 @@ func TestChat(t *testing.T) {
 	zero, text := 0, "Edited."
 	r.must(r.ChangeMessage(id, last, nil, &zero))
 	r.must(r.ChangeMessage(id, last, &text, nil))
-	r.must(r.DeleteMessage(id, c.Messages[1].ID))
+	r.gone(r.DeleteMessage(id, c.Messages[1].ID))
 	again, err := New(r.DataDir, "test")
 	r.must(err)
 	c, _ = again.Chat(id)
@@ -204,7 +204,7 @@ func TestGroupAndImpersonation(t *testing.T) {
 	if c = r.read(id); len(c.Messages) != 8 || c.Messages[7].Who != tom {
 		t.Fatalf("%+v", c.Messages)
 	}
-	r.must(r.DeleteCharacter(tom))
+	r.gone(r.DeleteCharacter(tom))
 	r.must(r.Speak(id, tom))
 	r.wait("nothing", r.quiet(id))
 	if c = r.read(id); len(c.Messages) != 8 || c.Names[tom] != "Tom" {
@@ -263,12 +263,12 @@ func TestScene(t *testing.T) {
 	}
 	r.must(r.Say(id, "Lovely"))
 	r.wait("answer", r.quiet(id))
-	r.must(r.DeleteMessage(id, m.ID))
+	r.gone(r.DeleteMessage(id, m.ID))
 	if len(r.Lib.List()) != 0 {
 		t.Error("the picture stayed behind")
 	}
 	r.must(r.DrawScene(id))
-	r.must(r.DeleteChat(id))
+	r.gone(r.DeleteChat(id))
 	r.wait("nothing left", func() bool { return r.idle() && len(r.Lib.List()) == 0 })
 	if _, err := r.Chat(id); err == nil {
 		t.Error("the chat is still there")
@@ -316,7 +316,8 @@ func TestComicRevisionsAndExport(t *testing.T) {
 	}
 	var page bytes.Buffer
 	_ = jpeg.Encode(&page, image.NewGray(image.Rect(0, 0, 60, 90)), nil)
-	for _, f := range []string{"pdf", "cbz", "png"} {
+	seen := map[string]bool{}
+	for _, f := range []string{"pdf", "cbz", "png", "png"} { // within a second, often
 		r.must(r.ExportPage(info.ID, 0, page.Bytes()))
 		if f == "pdf" && r.ExportPage(info.ID, 2, page.Bytes()) == nil {
 			t.Error("skipped a page")
@@ -325,9 +326,10 @@ func TestComicRevisionsAndExport(t *testing.T) {
 		r.must(r.ExportPage(info.ID, 1, page.Bytes()))
 		path, err := r.ExportComic(info.ID, f, 168)
 		r.must(err)
-		if st, err := os.Stat(path); err != nil || st.Size() == 0 || !strings.HasPrefix(path, r.DataDir) {
+		if st, err := os.Stat(path); err != nil || st.Size() == 0 || !strings.HasPrefix(path, r.DataDir) || seen[path] {
 			t.Error(path, err)
 		}
+		seen[path] = true
 	}
 	if _, err := r.ExportComic(info.ID, "pdf", 168); err == nil {
 		t.Error("exported nothing")

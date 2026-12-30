@@ -32,7 +32,7 @@ export type Picture = {
 }
 export type Job = {
   id: string; kind: 'image' | 'check' | 'fix'; app?: string; owner?: string; batch: string; index: number; title: string; prompt: string
-  status: 'queued' | 'running' | 'failed'; error?: string; imageId?: string; width: number; height: number
+  status: 'queued' | 'running' | 'failed' | 'paused'; error?: string; imageId?: string; width: number; height: number
   progress?: { fraction: number; step: number; steps: number; eta: number; note?: string; preview?: string }
 }
 /** A job that is over. picture is what it made or looked at. */
@@ -42,8 +42,10 @@ export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassw
 export type Theme = '' | 'light' | 'dark'
 export type State = {
   version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; done: Done[]; images: Picture[]; draft: unknown; tray: boolean
-  characters: Character[]; chats: ChatInfo[]; comics: ComicInfo[]; replies: Reply[]
+  characters: Character[]; chats: ChatInfo[]; comics: ComicInfo[]; replies: Reply[]; trash: Binned[]
 }
+/** Something in the trash. count is of pictures, messages or pages. */
+export type Binned = { id: string; kind: 'pictures' | 'character' | 'chat' | 'comic' | 'messages'; title: string; count?: number; app?: string; deleted: string; size: number; picture?: boolean }
 export type Character = {
   id: string; created: string; updated: string; idea?: string; name: string; about: string; personality: string; scenario: string; greeting: string
   greetings?: string[]; examples: string; look: string; style?: string; avatar?: string; voice?: string; matched?: Record<string, string> // voices Genwell chose, by speech model

@@ -2,6 +2,7 @@ import { attempt, post } from './api'
 import { Dialog } from './Connect'
 import { Progress } from './Gallery'
 import { appOf, apps, go } from './nav'
+import { LastTime } from './Shared'
 import type { Done, Job, State } from './types'
 
 const what = (j: Job | Done) => {
@@ -13,7 +14,7 @@ const outcomes = { done: 'Done', failed: 'Failed', stopped: 'Stopped' }
 
 /** What is waiting, and what is over since Genwell started. */
 export function Jobs({ s, onClose }: { s: State; onClose: () => void }) {
-  const pending = s.jobs.filter((j) => j.status !== 'failed').sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'))
+  const pending = s.jobs.filter((j) => j.status !== 'failed' && j.status !== 'paused').sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'))
   const over = [...s.done].reverse()
 
   /** Where its picture can be seen, if that still exists. */
@@ -26,6 +27,7 @@ export function Jobs({ s, onClose }: { s: State; onClose: () => void }) {
 
   return (
     <Dialog title="Jobs" side onClose={onClose}>
+      <LastTime s={s} />
       <section className="jobs" aria-label="Pending">
         <header><h3>Pending ({pending.length})</h3><button disabled={!pending.length} onClick={() => attempt(() => post('cancel'))}>Stop all</button></header>
         {!pending.length && <p className="hint">Nothing is waiting.</p>}

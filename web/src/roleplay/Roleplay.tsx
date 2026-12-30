@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { attempt, openChat, post, useChat } from '../api'
+import { attempt, openChat, post, toTrash, useChat } from '../api'
 import { Dialog } from '../Connect'
 import { Drawn, Edit, useFollow, Versions } from '../chat/Conversation'
 import { Aloud, canSpeak, joined, Mic, readsReplies, usualVoice, Voice } from '../chat/Sound'
@@ -138,6 +138,8 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
   const speak = (who: string) => { follow.current = true; attempt(() => post(path + '/speak', { who })) }
   const change = (m: Message, body: object) => attempt(async () => { await post(path + '/message', { message: m.id, ...body }); setEditing('') })
 
+  const remove = (m: Message, what: string) => attempt(() => toTrash(path + '/message', { message: m.id, delete: true }, `${what} is in the trash`))
+
   const waiting = reply && s.jobs.some((j) => j.status === 'running') ? 'Waiting for the current picture…' : 'Thinking…'
   return (
     <main className="room">
@@ -152,7 +154,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
         {chat.scenario && <p className="scene hint">{chat.scenario}</p>}
         {!chat.messages.length && <p className="scene hint">Write the first message.</p>}
         {chat.messages.map((m) => {
-          if (m.picture) return <Drawn key={m.id} s={s} m={m} pics={pics} onOpen={setOpen} onLoad={down} onRemove={() => change(m, { delete: true })} />
+          if (m.picture) return <Drawn key={m.id} s={s} m={m} pics={pics} onOpen={setOpen} onLoad={down} onRemove={() => remove(m, 'The picture')} />
           const again = reply?.message === m.id
           const shown = again ? reply!.text : m.texts[m.at] ?? ''
           const name = nameOf(m.who)
@@ -167,7 +169,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
                   <Versions m={m} onPick={(at) => change(m, { at })} />
                   {m === last && m.who && <button className="quiet small" disabled={!online} onClick={() => { follow.current = true; change(m, { rewrite: true }) }}>Regenerate</button>}
                   <button className="quiet small" onClick={() => setEditing(m.id)}>Edit</button>
-                  <button className="quiet small" onClick={() => confirm('Delete this message?') && change(m, { delete: true })}>Delete</button>
+                  <button className="quiet small" onClick={() => remove(m, 'The message')}>Delete</button>
                   </>}
                   {m.who && shown && <Aloud key={m.at + shown} s={s} chat={chat.id} m={m} auto={m.id === next} onDone={(stopped) => wasRead(m.id, stopped)} />}
                 </div>}
@@ -240,7 +242,7 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
           <small>Once a chat gets long, older messages are summarised here, so that they are not forgotten. You can correct it or add to it.</small>
           {memory !== null && memory !== chat.memory && <button onClick={() => attempt(async () => { await post(`chats/${chat.id}/change`, { memory }); setMemory(null) })}>Save memory</button>}
         </div>
-        <button onClick={() => confirm('Delete this chat and its pictures? This cannot be undone.') && attempt(async () => { await post(`chats/${chat.id}/delete`); onClose(); go('roleplay') })}>Delete chat</button>
+        <button onClick={() => confirm('Delete this chat and its pictures? It goes to the trash.') && attempt(async () => { await toTrash(`chats/${chat.id}/delete`, {}, 'The chat is in the trash'); onClose(); go('roleplay') })}>Delete chat</button>
       </div>
     </Dialog>
   )

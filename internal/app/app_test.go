@@ -525,7 +525,7 @@ func TestManyAtOnce(t *testing.T) {
 	if !a.Lib.List()[0].Favourite {
 		t.Error("not marked")
 	}
-	if err := a.Delete(ids); err != nil {
+	if _, err := a.Delete(ids); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`"type":"images"`, `"type":"images-deleted"`} {

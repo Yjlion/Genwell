@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post } from './api'
 import { checker } from './Connect'
-import { checksCost } from './costs'
+import { chargesFor, checksCost } from './costs'
 import type { Character, Picture, State } from './types'
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
@@ -12,6 +12,7 @@ export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: 
   const online = conn.status === 'online'
   const paid = prefs.services.find((x) => x.id === conn.service)
   return <>
+    <LastTime s={s} />
     {conn.status === 'loading' && <p className="note">koboldcpp is loading the other models. This can take a few minutes.</p>}
     {!online && conn.status !== 'connecting' && conn.status !== 'loading' && (
       <div className="note">
@@ -39,6 +40,27 @@ export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: 
     )}
     {online && pictures && conn.askKind && <AskKind s={s} />}
   </>
+}
+
+/** What was still waiting when Genwell last closed. */
+export function LastTime({ s }: { s: State }) {
+  const left = s.jobs.filter((j) => j.status === 'paused')
+  if (!left.length) return null
+  const checks = left.filter((j) => j.kind === 'check').length
+  const pictures = left.length - checks
+  const some = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? '' : 's'}` : '')
+  const draws = s.prefs.services.find((x) => x.id === s.conn.service)
+  const looks = checker(s)
+  const cost = [pictures && draws ? chargesFor(draws, 'picture') : '', checks && looks ? checksCost(looks) : ''].filter(Boolean)
+  return (
+    <div className="note">
+      <span>{[some(pictures, 'picture'), some(checks, 'check')].filter(Boolean).join(' and ')} {left.length === 1 ? 'was' : 'were'} waiting when Genwell closed.{cost.map((c) => ` ${c}.`)}</span>
+      <span className="row">
+        <button onClick={() => attempt(() => post('continue'))}>Continue</button>
+        <button className="quiet" onClick={() => attempt(() => post('discard'))}>Discard</button>
+      </span>
+    </div>
+  )
 }
 
 /** The switches for looking over new pictures. */

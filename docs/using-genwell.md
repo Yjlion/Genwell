@@ -101,3 +101,13 @@ With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and
 Every fix makes a new version, and earlier ones are always kept. **Before and after** shows the two with a line you can drag.
 
 ![Before and after, side by side](screenshots/before-after.png)
+
+## Undo and trash
+
+Deleting asks no questions, because you can take it back: press **Undo** in the message that appears. Whole chats, characters and comics do ask first.
+
+Everything deleted in Genwell goes to the trash for 30 days: pictures, characters, chats, comics and single messages, with whatever belongs to them. The bin at the top of the window opens it when there is something in it. **Restore** puts something back where it was. **Delete for good** and **Empty trash** free the space at once.
+
+![The trash, with one picture in it](screenshots/trash.png)
+
+The trash is the folder `trash` in `genwell-data`. Files you delete yourself in the file manager do not go there.

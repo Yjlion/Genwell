@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { attempt, post } from './api'
+import { attempt, post, toTrash } from './api'
 import type { Job, Picture, State } from './types'
 
 /** All versions of one picture, oldest first, plus whatever is happening to it. */
@@ -39,7 +39,7 @@ export function Badge({ pic, checking }: { pic: Picture; checking?: Job }) {
 
 export function Progress({ job }: { job: Job }) {
   const p = job.progress
-  const text = job.status === 'queued' ? 'Waiting' : p?.note ?? (p?.steps ? `Step ${p.step} of ${p.steps}` : 'Starting')
+  const text = job.status === 'queued' ? 'Waiting' : job.status === 'paused' ? 'Paused' : p?.note ?? (p?.steps ? `Step ${p.step} of ${p.steps}` : 'Starting')
   const eta = job.status === 'running' && p && p.eta > 1 ? `, ${p.eta > 90 ? Math.round(p.eta / 60) + ' min' : Math.round(p.eta) + ' s'} left` : ''
   return <div className="progress"><div><i style={{ width: `${Math.round((p?.fraction ?? 0) * 100)}%` }} /></div><span>{text}{eta}</span></div>
 }
@@ -71,8 +71,8 @@ export function Finder({ shown, filter, onFilter, others }: { shown: Stack[]; fi
   const favourite = () => attempt(() => post('favourite', { ids: starred ? files.map((v) => v.id) : chosen.map((st) => st.versions.at(-1)!.id), on: !starred }))
   const remove = () => {
     const extra = files.length > chosen.length ? `, with all their versions (${files.length} files)` : ''
-    if (!confirm(`Delete ${count(chosen.length, 'picture')}${extra}? This cannot be undone.`)) return
-    attempt(async () => { await post('delete', { ids: files.map((v) => v.id) }); pick(null) })
+    const done = `${count(chosen.length, 'picture')}${extra} ${files.length === 1 ? 'is' : 'are'} in the trash`
+    attempt(async () => { await toTrash('delete', { ids: files.map((v) => v.id) }, done); pick(null) })
   }
   return (
     <div className="finder">

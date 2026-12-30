@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -254,26 +253,6 @@ func (a *App) ChangeChat(id string, r ChatChange) error {
 	})
 }
 
-// DeleteChat removes a chat and its pictures.
-func (a *App) DeleteChat(id string) error {
-	a.StopReply(id)
-	c, _ := a.chats.Get(id)
-	err := a.deleteOwned(c.app(), id, "")
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.stopRecall(id)
-	if c.ID != "" {
-		if e := os.RemoveAll(a.filesDir(id)); e != nil {
-			err = e
-		}
-	}
-	if e := a.chats.Delete(id); e != nil {
-		err = e
-	}
-	a.emit("chat-gone", id)
-	return err
-}
-
 // Say adds a message from the person. Alone with one character, or when taking
 // turns, it is answered at once.
 func (a *App) Say(id, text string) error {
@@ -393,39 +372,6 @@ func (a *App) changeMessage(id, message string, text *string, at *int) error {
 	})
 	if err == nil {
 		a.emitMessage(id, out)
-	}
-	return err
-}
-
-// DeleteMessage removes a message, and its picture if it is one.
-func (a *App) DeleteMessage(id, message string) error {
-	a.mu.Lock()
-	if a.replies[id] != nil {
-		a.mu.Unlock()
-		return errWriting
-	}
-	var gone Message
-	app := ""
-	err := a.changeChat(id, func(c *Chat) error {
-		i := c.find(message)
-		if i < 0 {
-			return nil
-		}
-		gone, app = c.Messages[i], c.app()
-		a.forget(c, i)
-		if c.Upto == message { // OwnMemory still covers all before it
-			c.Upto = ""
-			if i > 0 {
-				c.Upto = c.Messages[i-1].ID
-			}
-		}
-		c.Messages = slices.Delete(c.Messages, i, i+1)
-		return nil
-	})
-	a.emit("message-gone", map[string]string{"chat": id, "message": message})
-	a.mu.Unlock()
-	if err == nil && gone.ID != "" {
-		err = a.discard(app, id, gone)
 	}
 	return err
 }

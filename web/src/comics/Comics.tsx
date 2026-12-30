@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { attempt, get, post, say } from '../api'
+import { attempt, get, post, say, toTrash } from '../api'
 import { nearest } from '../Composer'
 import { Dialog } from '../Connect'
 import { chargesFor } from '../costs'
@@ -121,7 +121,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
 
   async function writeScript() {
     const had = doc.pages
-    if (had.length && !confirm('Write a new script? It replaces all pages, with their pictures and lettering.')) return
+    if (had.length && !confirm('Write a new script? It replaces all pages and their lettering, and their pictures go to the trash.')) return
     const { signal } = (abort.current = new AbortController())
     setBusy('Planning the story')
     await attempt(async () => {
@@ -189,16 +189,16 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
     setAt(doc.pages.length ? index + 1 : 0)
   }
   const removePage = () => {
-    if (!page || !confirm(`Delete page ${index + 1} with its pictures? This cannot be undone.`)) return
+    if (!page || !confirm(`Delete page ${index + 1} and its lettering? Its pictures go to the trash.`)) return
     discard([page])
     set({ pages: doc.pages.filter((p) => p !== page) })
   }
-  const remove = () => confirm('Delete this comic and all its pictures? This cannot be undone.') && attempt(async () => {
+  const remove = () => confirm('Delete this comic and all its pictures? It goes to the trash.') && attempt(async () => {
     gone.current = true
-    await post(`comics/${start.id}/delete`)
+    await toTrash(`comics/${start.id}/delete`, {}, `${title || 'The comic'} is in the trash`)
     go('comics')
   })
-  const drawing = s.jobs.filter((j) => mine(j) && j.status !== 'failed' && j.kind === 'image').length
+  const drawing = s.jobs.filter((j) => mine(j) && j.status !== 'failed' && j.status !== 'paused' && j.kind === 'image').length
 
   return (
     <div className="split comic">

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/yjlion/genwell/internal/library"
 	"github.com/yjlion/genwell/internal/models"
 	"github.com/yjlion/genwell/internal/store"
+	"github.com/yjlion/genwell/internal/trash"
 )
 
 const DefaultURL = "http://127.0.0.1:5001"
@@ -87,6 +87,7 @@ type App struct {
 	people   *store.Store[cards.Character]
 	chats    *store.Store[Chat]
 	comics   *store.Store[Comic]
+	trash    *trash.Trash
 
 	mu            sync.Mutex
 	prefs         Prefs
@@ -105,6 +106,8 @@ type App struct {
 	done          []doneView // the latest jobs that are over, oldest first
 	seq           int64
 	wake          chan struct{}
+	queueTimer    *time.Timer // set while the queue has changes to save
+	queueShut     bool
 	gate          gate
 	replies       map[string]*reply             // being written, by chat
 	recalls       map[string]context.CancelFunc // chats being summarised
@@ -124,6 +127,10 @@ type App struct {
 }
 
 func New(dataDir, version string) (*App, error) {
+	bin, err := trash.Open(dataDir) // first, because it may have files to move
+	if err != nil {
+		return nil, err
+	}
 	lib, err := library.Open(filepath.Join(dataDir, "images"))
 	if err != nil {
 		return nil, err
@@ -140,7 +147,7 @@ func New(dataDir, version string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{Version: version, DataDir: dataDir, Lib: lib, people: people, chats: chats, comics: comics,
+	a := &App{Version: version, DataDir: dataDir, Lib: lib, people: people, chats: chats, comics: comics, trash: bin,
 		replies: map[string]*reply{}, recalls: map[string]context.CancelFunc{}, pages: map[string][][]byte{}, wake: make(chan struct{}, 1), subs: map[chan []byte]bool{},
 		NewHorde: horde.New, NewCloud: cloud.New, ProbeEvery: 4 * time.Second, keys: map[string]string{},
 		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
@@ -161,6 +168,7 @@ func New(dataDir, version string) (*App, error) {
 		a.keys[id] = s.Key
 	}
 	a.password, a.adminPassword = a.prefs.Password, a.prefs.AdminPassword
+	a.loadQueue()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
 }
@@ -221,6 +229,12 @@ func (a *App) Close() {
 	case <-done:
 	case <-time.After(8 * time.Second):
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.queueShut {
+		a.saveQueue()
+		a.queueShut = true
+	}
 }
 
 func (a *App) makeBackend(t backend.Target, i int) backend.Backend {
@@ -234,8 +248,12 @@ func (a *App) makeBackend(t backend.Target, i int) backend.Backend {
 
 func (a *App) monitor() {
 	defer a.wg.Done()
-	misses, looked := 0, time.Now()
+	misses, looked, swept := 0, time.Now(), time.Time{}
 	for {
+		if time.Since(swept) > 24*time.Hour {
+			swept = time.Now()
+			a.sweep()
+		}
 		if time.Since(looked) > a.lookNext() {
 			looked = time.Now()
 			a.look()
@@ -425,7 +443,7 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 	defer a.mu.Unlock()
 	if url != a.conn.URL {
 		a.adminPassword, a.prefs.AdminPassword = "", "" // it belongs to the other server
-		a.cancelLocked(func(*job) bool { return true })
+		a.cancelLocked(func(j *job) bool { return j.Status != "paused" })
 	}
 	before := a.checker()
 	a.b = b
@@ -576,7 +594,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	ch <- event("state", map[string]any{
 		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
 		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "done": append([]doneView{}, a.done...), "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
-		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(),
+		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(), "trash": a.trashList(),
 	})
 	a.subs[ch] = true
 	return ch, func() {
@@ -605,26 +623,6 @@ func (a *App) emit(kind string, data any) {
 			close(ch)
 		}
 	}
-}
-
-// Delete removes pictures for good. The window hears of all of them at once,
-// because it would be dropped if it fell too many events behind.
-func (a *App) Delete(ids []string) error {
-	gone, failed := map[string]bool{}, 0
-	for _, id := range ids {
-		if a.Lib.Delete(id) != nil {
-			failed++
-		}
-		gone[id] = true
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.cancelLocked(func(j *job) bool { return gone[j.ImageID] })
-	a.emit("images-deleted", ids)
-	if failed > 0 {
-		return fmt.Errorf("%d of the picture files could not be deleted. Another program may be using them", failed)
-	}
-	return nil
 }
 
 // Favourite marks pictures, or removes the mark.

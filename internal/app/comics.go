@@ -78,18 +78,6 @@ func (a *App) SaveComic(c Comic) (ComicInfo, error) {
 	return c.ComicInfo, nil
 }
 
-// DeleteComic removes a comic and its pictures.
-func (a *App) DeleteComic(id string) error {
-	err := a.deleteOwned(inComics, id, "")
-	if e := a.comics.Delete(id); e != nil {
-		err = e
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.emit("comic-gone", id)
-	return err
-}
-
 // Outline plans a comic.
 func (a *App) Outline(ctx context.Context, idea string, pages int, cast []ai.Person) (out ai.Outline, err error) {
 	if trim(idea) == "" {
@@ -132,6 +120,16 @@ func (a *App) ExportPage(id string, n int, page []byte) error {
 	return nil
 }
 
+// unused adds a number to name if dir has something called that already, from
+// an export in the same second.
+func unused(dir, name string) string {
+	for n, try := 2, name; ; n, try = n+1, fmt.Sprintf("%s-%d", name, n) {
+		if found, _ := filepath.Glob(filepath.Join(dir, try+"*")); len(found) == 0 {
+			return try
+		}
+	}
+}
+
 // ExportComic writes the pages as a PDF, a CBZ, or a folder of pictures, and
 // returns where.
 func (a *App) ExportComic(id, format string, width float64) (string, error) {
@@ -147,7 +145,7 @@ func (a *App) ExportComic(id, format string, width float64) (string, error) {
 		return "", errors.New("there are no pages to export")
 	}
 	dir := filepath.Join(a.DataDir, "exports")
-	name := library.Slug(c.Title) + time.Now().Format("-2006-01-02-150405")
+	name := unused(dir, library.Slug(c.Title)+time.Now().Format("-2006-01-02-150405"))
 	var data []byte
 	switch format {
 	case "pdf":

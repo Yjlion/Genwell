@@ -154,7 +154,7 @@ func (a *App) ConnectCloud(ctx context.Context, r CloudRequest) error {
 	keep()
 	if a.conn.Service != r.Service {
 		a.adminPassword, a.prefs.AdminPassword = "", ""
-		a.cancelLocked(func(*job) bool { return true })
+		a.cancelLocked(func(j *job) bool { return j.Status != "paused" })
 	}
 	before := a.checker()
 	a.b, a.prefs.Draw = c, r.Service

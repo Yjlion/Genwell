@@ -28,16 +28,17 @@ type Cloud struct {
 	Asked []Asked
 	Leaks int // downloads that carried the key
 	// What to do with requests for pictures and answers:
-	Drop   bool   // hang up after receiving them
-	Busy   int    // turn this many away with "too many requests"
-	Status int    // fail with this...
-	Reply  string // ...and this
-	NoList bool   // the model list cannot be reached
-	Clean  bool   // checks find no problem
-	Say    string // the streamed reply; empty is a refusal
-	Cut    bool   // streams end without saying so
-	NoFree bool   // the free models of the day are others
-	Member bool   // the account at NanoGPT has a subscription
+	Drop   bool          // hang up after receiving them
+	Busy   int           // turn this many away with "too many requests"
+	Status int           // fail with this...
+	Reply  string        // ...and this
+	NoList bool          // the model list cannot be reached
+	Clean  bool          // checks find no problem
+	Say    string        // the streamed reply; empty is a refusal
+	Cut    bool          // streams end without saying so
+	NoFree bool          // the free models of the day are others
+	Member bool          // the account at NanoGPT has a subscription
+	Hold   chan struct{} // answer once this is closed
 	thinks *Server
 }
 
@@ -213,6 +214,11 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Asked = append(c.Asked, Asked{strings.TrimPrefix(r.URL.Path, "/"), body})
+	if hold := c.Hold; hold != nil {
+		c.mu.Unlock()
+		<-hold
+		c.mu.Lock()
+	}
 	switch {
 	case c.Drop:
 		hangUp(w)

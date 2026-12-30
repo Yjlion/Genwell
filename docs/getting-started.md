@@ -134,6 +134,8 @@ To quit whenever the window closes, open **Connection** (the model name in the t
 
 On Linux, closing the window always quits.
 
+Pictures that were still waiting when Genwell quit are kept. The next time, choose **Continue** or **Discard**; nothing starts by itself. If a paid service was already working on one, it is listed as failed instead, because it may have been charged. **Try again** sends it once more.
+
 ## Options
 
 ```

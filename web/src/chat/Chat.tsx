@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { attempt, openChat, post, say, useChat } from '../api'
+import { attempt, openChat, post, say, toTrash, useChat } from '../api'
 import { Dialog } from '../Connect'
 import { stacks } from '../Gallery'
 import { useIncoming } from '../Import'
@@ -63,9 +63,10 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
   const change = (m: Message, body: object) => attempt(async () => { await post(path + '/message', { message: m.id, ...body }); setEditing('') })
+  const remove = (m: Message, what: string) => attempt(() => toTrash(path + '/message', { message: m.id, delete: true }, `${what} is in the trash`))
   const again = (m: Message, text: string) => {
     const later = messages.slice(messages.indexOf(m) + 1).length
-    if (later > 1 && !confirm(`Ask again and delete the ${later} messages after this one? This cannot be undone.`)) return
+    if (later > 1 && !confirm(`Ask again and delete the ${later} messages after this one? They go to the trash.`)) return
     follow.current = true
     change(m, { text, again: true })
   }
@@ -86,7 +87,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
         <Notes s={s} onConnect={onConnect} pictures={false} />
         {!messages.length && <div className="empty"><h2>What can I help with?</h2><p>Ask a question, or attach pictures, documents and sound. You can also drop or paste them here.</p></div>}
         {messages.map((m, at) => {
-          if (m.picture) return <Drawn key={m.id} s={s} m={m} pics={pics} alt="The drawn picture" onOpen={setOpen} onLoad={down} onRemove={() => change(m, { delete: true })} />
+          if (m.picture) return <Drawn key={m.id} s={s} m={m} pics={pics} alt="The drawn picture" onOpen={setOpen} onLoad={down} onRemove={() => remove(m, 'The picture')} />
           const anew = reply?.message === m.id
           const shown = anew ? reply!.text : m.texts[m.at] ?? ''
           if (!m.who) return (
@@ -96,7 +97,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
                 {editing === m.id ? <Edit text={shown} label="Save and ask again" empty={!!m.files?.length} onCancel={() => setEditing('')} onSave={(t) => again(m, t)} /> : shown && <p>{shown}</p>}
                 {editing !== m.id && !reply && <div className="acts">
                   {!m.draw && <button className="quiet small" disabled={!writes} onClick={() => setEditing(m.id)}>Edit</button>}
-                  <button className="quiet small" onClick={() => confirm('Delete this message?') && change(m, { delete: true })}>Delete</button>
+                  <button className="quiet small" onClick={() => remove(m, 'The message')}>Delete</button>
                 </div>}
               </div>
             </article>
@@ -111,7 +112,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
                   <Versions m={m} onPick={(at) => change(m, { at })} />
                   <button className="quiet small" onClick={() => copy(shown)}>Copy</button>
                   {m === said.at(-1) && <button className="quiet small" disabled={!writes} onClick={() => { follow.current = true; change(m, { rewrite: true }) }}>Regenerate</button>}
-                  <button className="quiet small" onClick={() => confirm('Delete this message?') && change(m, { delete: true })}>Delete</button>
+                  <button className="quiet small" onClick={() => remove(m, 'The message')}>Delete</button>
                   <Aloud key={m.at + shown} s={s} chat={chat!.id} m={m} />
                 </div>}
               </div>
@@ -288,7 +289,7 @@ function Options({ s, chat, onClose }: { s: State; chat: Whole; onClose: () => v
         <label className="field"><span>Title</span><input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></label>
         <label className="field"><span>Instructions</span><textarea rows={5} value={v.instructions} onChange={(e) => setV({ ...v, instructions: e.target.value })} placeholder="Answer briefly, in plain words" /><small>The model follows them in this chat only.</small></label>
         <Voice s={s} label="Voice for reading aloud" usual="The usual voice" help="Used in every chat, except for characters with a voice of their own." value={voice} onChange={(v) => { setVoice(v); usualVoice.set(v) }} />
-        <button onClick={() => confirm('Delete this chat with its pictures and files? This cannot be undone.') && attempt(async () => { await post(`chats/${chat.id}/delete`); drafts.delete(chat.id); onClose(); go('chat') })}>Delete chat</button>
+        <button onClick={() => confirm('Delete this chat with its pictures and files? It goes to the trash.') && attempt(async () => { await toTrash(`chats/${chat.id}/delete`, {}, 'The chat is in the trash'); drafts.delete(chat.id); onClose(); go('chat') })}>Delete chat</button>
       </div>
     </Dialog>
   )

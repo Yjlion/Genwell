@@ -59,7 +59,7 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		look, err := a.LookAt(r.Context(), v.Picture)
 		return map[string]string{"look": look}, err
 	case "characters/*/delete":
-		return nil, a.DeleteCharacter(id)
+		return binned(a.DeleteCharacter(id))
 	case "characters/*/portrait":
 		v, err := read[struct{ Picture []byte }](r)
 		if err != nil {
@@ -131,7 +131,7 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		case err != nil:
 			return nil, err
 		case v.Delete:
-			return nil, a.DeleteMessage(id, v.Message)
+			return binned(a.DeleteMessage(id, v.Message))
 		case v.Rewrite:
 			return nil, a.Regenerate(id, v.Message)
 		case v.Again && v.Text != nil:
@@ -144,7 +144,7 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 	case "chats/*/draw":
 		return nil, a.DrawScene(id)
 	case "chats/*/delete":
-		return nil, a.DeleteChat(id)
+		return binned(a.DeleteChat(id))
 
 	case "comics/save":
 		v, err := read[app.Comic](r)
@@ -174,7 +174,7 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		panels, err := a.WritePage(r.Context(), v.Outline, v.N, v.Panels, v.Before)
 		return map[string]any{"panels": panels}, err
 	case "comics/*/delete":
-		return nil, a.DeleteComic(id)
+		return binned(a.DeleteComic(id))
 	case "comics/*/page":
 		v, err := read[struct {
 			N    int
@@ -200,6 +200,11 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		return map[string]string{"path": path}, nil
 	}
 	return nil, errUnknown
+}
+
+// binned tells the window what to restore for an undo.
+func binned(id string, err error) (any, error) {
+	return map[string]string{"trash": id}, err
 }
 
 // card sends a character card for saving.

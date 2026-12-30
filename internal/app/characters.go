@@ -65,19 +65,6 @@ func (a *App) SaveCharacter(c cards.Character) (string, error) {
 	return c.ID, nil
 }
 
-// DeleteCharacter removes a character and their pictures. Chats keep what was
-// said.
-func (a *App) DeleteCharacter(id string) error {
-	err := a.deleteOwned(inCharacters, id, "")
-	if e := a.people.Delete(id); e != nil {
-		err = e
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.emit("character-gone", id)
-	return err
-}
-
 // ImportCharacter reads a character card.
 func (a *App) ImportCharacter(file []byte) (id, note string, err error) {
 	c, picture, err := cards.Read(file)

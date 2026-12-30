@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { attempt, post, say } from './api'
+import { attempt, post, say, toTrash } from './api'
 import { Dialog } from './Connect'
 import { Badge, Failed, Progress, type Stack } from './Gallery'
 import type { Box, Picture, Proposal, State } from './types'
@@ -100,7 +100,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
               : s.conn.caps.image && <button disabled={!!job || !!tooLarge} title={tooLarge || 'The image model redraws it, so small details may change. With an upscaler in koboldcpp, they stay the same.'} onClick={() => upscale(0)}>Upscale 1.5×</button>)}
             <a className="button" href={`/api/images/${pic.id}/file`} download={fileName(pic)}>Download</a>
             <button onClick={() => attempt(() => post(`images/${pic.id}/reveal`))}>Show file</button>
-            <button onClick={() => confirm('Delete this picture? This cannot be undone.') && attempt(() => post('delete', { ids: [pic.id] }))}>Delete</button>
+            <button onClick={() => attempt(() => toTrash('delete', { ids: [pic.id] }, 'The picture is in the trash'))}>Delete</button>
           </div>
 
           {(pic.settings.steps > 0 || pic.model) && <details>
