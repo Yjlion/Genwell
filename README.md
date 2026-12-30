@@ -42,3 +42,7 @@ This is an early version. It works with real image models, but not every support
 - [Comics](docs/comics.md): script, pages, lettering and export
 - [Models and settings](docs/models.md): what is supported, and trying a new model
 - [Building](docs/building.md): build it yourself, run the tests
+
+## Licence
+
+[MIT](LICENSE). The lettering font in Comics, Comic Neue, has [its own](web/public/comic-neue-license.txt).
