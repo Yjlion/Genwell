@@ -52,6 +52,7 @@ type Prefs struct {
 	App           string            `json:"app,omitempty"`       // the one used last
 	Me            Me                `json:"me"`
 	Personas      []Persona         `json:"personas,omitempty"` // besides Me
+	Limit         float64           `json:"limit,omitempty"`    // dollars a day, 0 = none
 }
 
 // Choice is what a person decided about one image model.
@@ -99,10 +100,12 @@ type App struct {
 	draft         json.RawMessage // the unfinished form, in the window's own format
 	tray          bool            // there is a tray icon
 	b             backend.Backend
-	thinker       ai.Streamer       // nil = b
-	speaker       *speaker          // nil = b
-	keys          map[string]string // of paid services
-	caps          backend.Caps      // what b itself can do
+	thinker       ai.Streamer                 // nil = b
+	speaker       *speaker                    // nil = b
+	costs         map[string]map[string]Spent // by day and service
+	costMu        sync.Mutex                  // one write of costs.json at a time
+	keys          map[string]string           // of paid services
+	caps          backend.Caps                // what b itself can do
 	conn          Conn
 	jobs          []*job
 	done          []doneView // the latest jobs that are over, oldest first
@@ -174,6 +177,11 @@ func New(dataDir, version string) (*App, error) {
 		a.keys[id] = s.Key
 	}
 	a.password, a.adminPassword = a.prefs.Password, a.prefs.AdminPassword
+	left, _ := filepath.Glob(filepath.Join(dataDir, "restore-*.tmp")) // if Genwell was stopped while restoring
+	for _, f := range left {
+		_ = os.Remove(f)
+	}
+	a.loadCosts()
 	a.loadQueue()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
@@ -256,7 +264,7 @@ func (a *App) makeBackend(t backend.Target, i int) backend.Backend {
 
 func (a *App) monitor() {
 	defer a.wg.Done()
-	misses, looked, swept := 0, time.Now(), time.Time{}
+	misses, looked, swept, asked, day := 0, time.Now(), time.Time{}, time.Now(), today()
 	for {
 		if time.Since(swept) > 24*time.Hour {
 			swept = time.Now()
@@ -265,6 +273,17 @@ func (a *App) monitor() {
 		if time.Since(looked) > a.lookNext() {
 			looked = time.Now()
 			a.look()
+		}
+		if day != today() { // the daily limit begins anew
+			day = today()
+			a.mu.Lock()
+			a.emit("costs", a.costsView())
+			a.mu.Unlock()
+			a.poke()
+		}
+		if time.Since(asked) > 30*time.Second {
+			asked = time.Now()
+			a.lookAtOwn()
 		}
 		a.mu.Lock()
 		b, status, kind, idle := a.b, a.conn.Status, a.conn.Caps.Kind, a.gates().draw.idle()
@@ -509,6 +528,7 @@ type Options struct {
 	Personas    *[]Persona `json:"personas"`
 	Theme       *string    `json:"theme"`
 	ShowAdult   *bool      `json:"showAdult"`
+	Limit       *float64   `json:"limit"`
 }
 
 // SetOptions stores them.
@@ -543,6 +563,11 @@ func (a *App) SetOptions(o Options) {
 	}
 	if o.ShowAdult != nil {
 		a.prefs.ShowAdult = *o.ShowAdult
+	}
+	if o.Limit != nil {
+		a.prefs.Limit = max(0, *o.Limit)
+		a.emit("costs", a.costsView())
+		a.poke()
 	}
 	a.savePrefs()
 	a.emit("prefs", a.publicPrefs())
@@ -605,15 +630,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	ch := make(chan []byte, 256)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	views := make([]jobView, 0, len(a.jobs))
-	for _, j := range a.jobs {
-		views = append(views, j.jobView)
-	}
-	ch <- event("state", map[string]any{
-		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
-		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "done": append([]doneView{}, a.done...), "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
-		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(), "trash": a.trashList(),
-	})
+	ch <- event("state", a.state())
 	a.subs[ch] = true
 	return ch, func() {
 		a.mu.Lock()
@@ -622,6 +639,19 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 			delete(a.subs, ch)
 			close(ch)
 		}
+	}
+}
+
+// state is everything the window shows. It must be called with a.mu held.
+func (a *App) state() map[string]any {
+	views := make([]jobView, 0, len(a.jobs))
+	for _, j := range a.jobs {
+		views = append(views, j.jobView)
+	}
+	return map[string]any{
+		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
+		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "done": append([]doneView{}, a.done...), "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
+		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(), "trash": a.trashList(), "costs": a.costsView(),
 	}
 }
 

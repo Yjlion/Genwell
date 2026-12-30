@@ -18,7 +18,7 @@ export function App() {
   const s = useApp()
   const live = useLive()
   const toast = useToast()
-  const [route, id] = useRoute()
+  const [route, id, part] = useRoute()
   const [connecting, setConnecting] = useState(false)
   const [advanced, setAdvanced] = useState(false)
   const [jobs, setJobs] = useState(false)
@@ -73,8 +73,8 @@ export function App() {
 
       {app === 'images' ? <Images s={s} id={id} onConnect={connect} />
         : app === 'characters' ? <Characters s={s} id={id} onConnect={connect} />
-        : app === 'chat' ? <Chat s={s} id={id} onConnect={connect} />
-        : app === 'roleplay' ? <Roleplay s={s} id={id} onConnect={connect} />
+        : app === 'chat' ? <Chat s={s} id={id} message={part} onConnect={connect} />
+        : app === 'roleplay' ? <Roleplay s={s} id={id} message={part} onConnect={connect} />
         : app === 'comics' ? <Comics s={s} id={id} onConnect={connect} />
         : <Home s={s} onConnect={connect} />}
 

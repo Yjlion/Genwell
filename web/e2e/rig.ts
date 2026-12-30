@@ -13,7 +13,7 @@ const bin = resolve('..', 'dist', 'genwell-test' + exe)
 const fakeBin = resolve('..', 'dist', 'fakekobold' + exe)
 const shots = process.env.SHOTS
 
-export type Rig = { page: Page; data: string; fake: string; restart: () => Promise<void>; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null; extras: any[] }>; shot: (name: string) => Promise<void> }
+export type Rig = { page: Page; data: string; fake: string; restart: () => Promise<void>; options: (o: object) => Promise<void>; cloud: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null; extras: any[] }>; shot: (name: string) => Promise<void> }
 
 const freePort = () => new Promise<number>((ok) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)) })
@@ -51,6 +51,7 @@ export const test = base.extend<{ model: string; step: string; app: string; rig:
         await page.goto(await firstLine(app))
       },
       options: async (o) => { await fetch(fake + '/_test/options', { method: 'POST', body: JSON.stringify(o) }) },
+      cloud: async (o) => { await fetch(fake + '/_test/cloud', { method: 'POST', body: JSON.stringify(o) }) },
       requests: async () => (await fetch(fake + '/_test/requests')).json(),
       shot: async (name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) },
     })

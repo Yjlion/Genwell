@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { attempt, get, post, say, toTrash } from '../api'
 import { nearest } from '../Composer'
 import { Dialog } from '../Connect'
-import { chargesFor } from '../costs'
+import { chargesFor, payee } from '../costs'
 import { stacks, type Stack } from '../Gallery'
 import { go } from '../nav'
 import { Checks, Chips, Empty, Face, Notes, useAutosave } from '../Shared'
@@ -95,7 +95,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
   const online = conn.status === 'online'
   const canThink = online && conn.caps.text
   const canDraw = online && conn.caps.image
-  const paid = s.prefs.services.find((x) => x.id === conn.service)
+  const paid = payee(s, conn.service)
   const index = Math.min(at, Math.max(0, doc.pages.length - 1))
   const page: Page | undefined = doc.pages[index]
   const visible = (p: Page) => p.panels.slice(0, layoutOf(p.layout).rects.length)

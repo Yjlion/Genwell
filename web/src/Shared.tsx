@@ -1,51 +1,62 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post } from './api'
 import { checker } from './Connect'
-import { chargesFor, checksCost } from './costs'
+import { chargesFor, checksCost, payee } from './costs'
+import { OverLimit } from './Data'
 import type { Character, Picture, State } from './types'
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 
 /** What stands in the way of working, if anything. Every app shows it. */
 export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: () => void; pictures?: boolean }) {
-  const { conn, prefs } = s
+  const { conn } = s
   const online = conn.status === 'online'
-  const paid = prefs.services.find((x) => x.id === conn.service)
+  const paid = payee(s, conn.service)
+  const own = !!conn.service && !paid
   return <>
     <LastTime s={s} />
+    <OverLimit s={s} onChange={onConnect} />
     {conn.status === 'loading' && <p className="note">koboldcpp is loading the other models. This can take a few minutes.</p>}
     {!online && conn.status !== 'connecting' && conn.status !== 'loading' && (
       <div className="note">
         <span>
           {paid && conn.status === 'password' ? `${paid.name} needs your API key${paid.hasKey ? ', and did not accept the last one' : ' again, because it was not remembered'}.`
             : paid && conn.status === 'offline' ? `${paid.name} cannot be reached. Check your internet connection. Genwell keeps trying.`
+            : own ? (conn.status === 'password' ? 'Your own server needs an API key.' : 'Your own server cannot be reached. Start it, and Genwell connects by itself.')
             : conn.status === 'password' ? 'This koboldcpp server needs a password.'
             : conn.status === 'error' ? cap(conn.error ?? '') + '.'
             : <>No answer from <b>{conn.url}</b>. Start koboldcpp with {pictures ? 'an image model' : 'a text model'}, and Genwell connects by itself.</>}
         </span>
-        <button onClick={onConnect}>{conn.status === 'password' ? (paid ? 'Enter key' : 'Enter password') : paid ? 'Change connection' : 'Change address'}</button>
+        <button onClick={onConnect}>{conn.status === 'password' ? (conn.service ? 'Enter key' : 'Enter password') : paid ? 'Change connection' : 'Change address'}</button>
       </div>
     )}
     {conn.thinker?.error && (
       <div className="note"><span>{conn.thinker.name} cannot improve or check: {conn.thinker.error}.</span><button onClick={onConnect}>Enter key</button></div>
     )}
     {online && pictures && !conn.caps.image && (
-      <div className="note"><span>koboldcpp is running without an image model.</span><button onClick={onConnect}>What to load</button></div>
+      <div className="note"><span>{own ? 'Your own server only writes. Pictures need koboldcpp or an online service.' : 'koboldcpp is running without an image model.'}</span><button onClick={onConnect}>{own ? 'Choose one' : 'What to load'}</button></div>
     )}
     {conn.speaker?.error && !pictures && (
       <div className="note"><span>{conn.speaker.name} cannot read aloud or take dictation: {conn.speaker.error}.</span><button onClick={onConnect}>Enter key</button></div>
     )}
     {online && !pictures && !conn.caps.text && !conn.thinker && (
-      <div className="note"><span>Chatting needs a text model in koboldcpp, or an online service.</span><button onClick={onConnect}>What to load</button></div>
+      <div className="note"><span>Chatting needs a text model in koboldcpp, a server of your own, or an online service.</span><button onClick={onConnect}>What to load</button></div>
     )}
     {online && pictures && conn.askKind && <AskKind s={s} />}
   </>
 }
 
+/** Two servers on the same one take turns, because they share its graphics card. */
+const computer = (address = '') => {
+  const host = URL.parse(address)?.hostname ?? address
+  return /^(localhost|127\..*|\[::1\])$/.test(host) ? 'here' : host
+}
+
 /** Whether a request to the text model has to wait for a picture: not if a service writes and something else draws. */
 export function waitsForPicture(s: State) {
-  const { thinker, service } = s.conn
-  const apart = thinker && !thinker.error && thinker.service !== service
+  const { thinker, service, url } = s.conn
+  const own = s.prefs.services.find((x) => x.own && x.id === thinker?.service)
+  const apart = thinker && !thinker.error && thinker.service !== service && !(own && !service && computer(own.address) === computer(url))
   return !apart && s.jobs.some((j) => j.status === 'running')
 }
 
@@ -56,7 +67,7 @@ export function LastTime({ s }: { s: State }) {
   const checks = left.filter((j) => j.kind === 'check').length
   const pictures = left.length - checks
   const some = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? '' : 's'}` : '')
-  const draws = s.prefs.services.find((x) => x.id === s.conn.service)
+  const draws = payee(s, s.conn.service)
   const looks = checker(s)
   const cost = [pictures && draws ? chargesFor(draws, 'picture') : '', checks && looks ? checksCost(looks) : ''].filter(Boolean)
   return (

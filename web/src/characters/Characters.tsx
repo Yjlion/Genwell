@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { attempt, post, say, toTrash } from '../api'
 import { speechModel, Voice } from '../chat/Sound'
-import { chargedBy } from '../costs'
+import { chargedBy, payee } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
 import { toPNG } from '../Import'
 import { go } from '../nav'
@@ -109,7 +109,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   const online = s.conn.status === 'online'
   const canThink = online && s.conn.caps.text
   const canDraw = online && s.conn.caps.image
-  const paid = s.prefs.services.find((x) => x.id === s.conn.service)
+  const paid = payee(s, s.conn.service)
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
   async function write(what: string, f: (signal: AbortSignal) => Promise<Partial<Record<Key, string>>>) {

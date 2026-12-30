@@ -221,7 +221,7 @@ func (a *App) next(lane int) *run {
 	}
 	var first *job
 	for _, j := range a.jobs {
-		if j.Status == "queued" && (shared || j.lane() == lane) &&
+		if j.Status == "queued" && !a.overLimit(j) && (shared || j.lane() == lane) &&
 			(first == nil || j.prio < first.prio || (j.prio == first.prio && j.seq < first.seq)) {
 			first = j
 		}

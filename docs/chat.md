@@ -1,6 +1,6 @@
 # Chat
 
-The **Chat** app answers questions, like other AI chats. It uses the text model you have connected: koboldcpp, AI Horde or a [paid service](getting-started.md#paid-services). To talk with your characters, use [Roleplay](roleplay.md).
+The **Chat** app answers questions, like other AI chats. It uses the text model you have connected: koboldcpp, [your own server](getting-started.md#your-own-text-server), AI Horde or a [paid service](getting-started.md#paid-services). To talk with your characters, use [Roleplay](roleplay.md).
 
 The pictures and answers in these screenshots come from a stand-in, not from real models.
 
@@ -49,6 +49,10 @@ The microphone is only on while you see **Recording**.
 Switch on **Search the web** before sending. The model writes a search from your question, koboldcpp runs it, and the answer lists its sources. It stays on until you switch it off. koboldcpp must be started with `--websearch`.
 
 The search goes from koboldcpp to DuckDuckGo, and koboldcpp then opens the pages it found. Those sites see the internet address of the PC koboldcpp runs on. Answers can still be wrong, so check the sources.
+
+## Search
+
+**Search in chats**, above the list, looks through all chats in Chat and Roleplay. It finds messages that have every word you type, and chats with those words in their title. Choose a result to go to that message. If a message has several versions, only the one shown counts.
 
 ## Download
 

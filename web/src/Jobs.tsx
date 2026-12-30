@@ -3,6 +3,7 @@ import { Dialog } from './Connect'
 import { Progress } from './Gallery'
 import { appOf, apps, go } from './nav'
 import { LastTime } from './Shared'
+import { OverLimit } from './Data'
 import type { Done, Job, State } from './types'
 
 const what = (j: Job | Done) => {
@@ -28,6 +29,7 @@ export function Jobs({ s, onClose }: { s: State; onClose: () => void }) {
   return (
     <Dialog title="Jobs" side onClose={onClose}>
       <LastTime s={s} />
+      <OverLimit s={s} />
       <section className="jobs" aria-label="Pending">
         <header><h3>Pending ({pending.length})</h3><button disabled={!pending.length} onClick={() => attempt(() => post('cancel'))}>Stop all</button></header>
         {!pending.length && <p className="hint">Nothing is waiting.</p>}

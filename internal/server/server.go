@@ -179,6 +179,15 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			default:
 				download(w, b, name, "application/octet-stream")
 			}
+		case parts[0] == "search":
+			answer(w, map[string]any{"hits": s.App.Search(r.URL.Query().Get("q"))}, nil)
+		case parts[0] == "backup":
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Disposition", `attachment; filename="genwell-backup-`+time.Now().Format("2006-01-02")+`.zip"`)
+			w.Header().Set("Cache-Control", "no-store")
+			if err := s.App.Backup(w); err != nil {
+				panic(http.ErrAbortHandler) // so that the browser does not take a part for the whole
+			}
 		case parts[0] == "voices":
 			list, err := s.App.Voices(r.Context())
 			answer(w, map[string]any{"voices": list}, err)
@@ -194,6 +203,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != "POST" {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Neither can this one. A backup is too large to be read into memory.
+	if parts[0] == "restore" && r.Header.Get("Content-Type") == "application/zip" {
+		out, err := s.App.RestoreBackup(r.Body)
+		answer(w, out, err)
 		return
 	}
 	// A JSON content type cannot be sent cross-site without permission.

@@ -7,13 +7,14 @@ import { chargesFor } from '../costs'
 import { stacks } from '../Gallery'
 import { go } from '../nav'
 import { Chips, Empty, Face, Notes, useAutosave, waitsForPicture } from '../Shared'
+import { Search, useFound } from '../chat/Search'
 import { styles } from '../characters/Characters'
 import { Viewer } from '../Viewer'
 import type { Chat, Me as Who, Message, State } from '../types'
 
-type Props = { s: State; id: string; onConnect: () => void }
+type Props = { s: State; id: string; message: string; onConnect: () => void }
 
-export function Roleplay({ s, id, onConnect }: Props) {
+export function Roleplay({ s, id, message, onConnect }: Props) {
   const chat = useChat()
   const chats = s.chats.filter((c) => !c.kind)
   const [picking, setPicking] = useState(false)
@@ -26,17 +27,17 @@ export function Roleplay({ s, id, onConnect }: Props) {
     <div className="split chatting">
       <aside className="composer">
         <button className="primary wide" onClick={() => setPicking(true)}>New chat</button>
-        <nav className="chats" aria-label="Chats">
+        <Search kind=""><nav className="chats" aria-label="Chats">
           {chats.map((c) => (
             <a key={c.id} href={'#roleplay/' + c.id} aria-current={c.id === id ? 'page' : undefined}>
               <span className="faces">{c.members.slice(0, 3).map((m) => <Face key={m} s={s} c={s.characters.find((x) => x.id === m)} name={c.names[m]} />)}</span>
               <span><b>{c.title}</b><small>{s.replies.some((r) => r.chat === c.id) ? 'Writing…' : new Date(c.updated).toLocaleDateString([], { day: 'numeric', month: 'short' })}</small></span>
             </a>
           ))}
-        </nav>
+        </nav></Search>
         <div className="actions"><button className="wide" onClick={() => setMe(true)}>About you{s.prefs.me.name && `: ${s.prefs.me.name}`}</button></div>
       </aside>
-      {chat && chat.id === id ? <Room key={id} s={s} chat={chat} onConnect={onConnect} /> : (
+      {chat && chat.id === id ? <Room key={id} s={s} chat={chat} message={message} onConnect={onConnect} /> : (
         <main className="stage">
           <Notes s={s} onConnect={onConnect} pictures={false} />
           {!known && <Empty title={chats.length ? 'Choose a chat' : 'Who would you like to talk to?'}>
@@ -135,7 +136,7 @@ function Text({ text }: { text: string }) {
   ))}</p>
 }
 
-function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => void }) {
+function Room({ s, chat, message, onConnect }: { s: State; chat: Chat; message: string; onConnect: () => void }) {
   const [text, setText] = useState('')
   const [options, setOptions] = useState(false)
   const [editing, setEditing] = useState('')
@@ -153,6 +154,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
   const person = (id: string) => s.characters.find((c) => c.id === id)
   const nameOf = (id: string) => (id ? person(id)?.name || chat.names[id] || 'Unnamed' : (s.prefs.personas.find((p) => p.id === chat.persona) ?? s.prefs.me).name || 'You')
   const { list, follow, down, onScroll } = useFollow([chat.messages, reply?.text, reply?.who, s.jobs, s.images])
+  useFound(message, true, follow)
 
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
@@ -198,7 +200,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
           const shown = again ? reply!.text : m.texts[m.at] ?? ''
           const name = nameOf(m.who)
           return (
-            <article key={m.id} className={m.who ? '' : 'mine'} aria-label={name}>
+            <article key={m.id} id={'m-' + m.id} className={m.who ? '' : 'mine'} aria-label={name}>
               <Face s={s} c={person(m.who)} name={name} />
               <div className="says">
                 <b>{name}</b>

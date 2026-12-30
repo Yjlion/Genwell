@@ -16,7 +16,7 @@ func (c *Client) Stream(ctx context.Context, r backend.ChatRequest, piece func(s
 	if err := c.covered(ctx); err != nil {
 		return "", err
 	}
-	r.MaxTokens += roomToThink
+	r.MaxTokens += c.room()
 	url, body, read := c.chatBase()+"/chat/completions", map[string]any(nil), kobold.ReadDeltas
 	if c.responds() {
 		url, body, read = c.Base+"/v1/responses", c.respondBody(r), readResponse
@@ -25,10 +25,23 @@ func (c *Client) Stream(ctx context.Context, r backend.ChatRequest, piece func(s
 	}
 	body["stream"] = true
 	var text, finish string
-	err := c.do(ctx, "POST", url, body, func(b io.Reader) (err error) {
-		text, finish, err = read(b, piece)
+	collect := func(b io.Reader) (err error) {
+		if !c.Service.Own {
+			text, finish, err = read(b, piece)
+			return err
+		}
+		out := aloud{piece: piece}
+		_, finish, err = read(b, out.add)
+		out.end()
+		text = out.all.String()
 		return err
-	}, nil)
+	}
+	err := c.do(ctx, "POST", url, body, collect, nil)
+	if c.plainer(err, body) {
+		body = c.chatBody(r)
+		body["stream"] = true
+		err = c.do(ctx, "POST", url, body, collect, nil)
+	}
 	switch {
 	case ctx.Err() != nil:
 		return text, ctx.Err()

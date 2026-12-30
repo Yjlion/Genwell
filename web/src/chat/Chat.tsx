@@ -4,6 +4,7 @@ import { Dialog } from '../Connect'
 import { stacks } from '../Gallery'
 import { useIncoming } from '../Import'
 import { go } from '../nav'
+import { Search, useFound } from './Search'
 import { Notes, useAutosave, waitsForPicture } from '../Shared'
 import { Viewer } from '../Viewer'
 import type { Attachment, Chat as Whole, Message, Shape, State } from '../types'
@@ -19,7 +20,7 @@ type Draft = { text: string; files: Upload[]; web: boolean; draw: boolean; shape
 const blank: Draft = { text: '', files: [], web: false, draw: false, shape: 'square' }
 const drafts = new Map<string, Draft>()
 
-export function Chat({ s, id, onConnect }: { s: State; id: string; onConnect: () => void }) {
+export function Chat({ s, id, message, onConnect }: { s: State; id: string; message: string; onConnect: () => void }) {
   const chat = useChat()
   const chats = s.chats.filter((c) => c.kind === 'assistant')
   const known = chats.some((c) => c.id === id)
@@ -31,22 +32,22 @@ export function Chat({ s, id, onConnect }: { s: State; id: string; onConnect: ()
     <div className="split chatting">
       <aside className="composer">
         <a className="button primary wide" href="#chat">New chat</a>
-        <nav className="chats" aria-label="Chats">
+        <Search kind="assistant"><nav className="chats" aria-label="Chats">
           {chats.map((c) => (
             <a key={c.id} href={'#chat/' + c.id} aria-current={c.id === id ? 'page' : undefined}>
               <span><b>{c.title || 'New chat'}</b><small>{s.replies.some((r) => r.chat === c.id) ? 'Writing…' : new Date(c.updated).toLocaleDateString([], { day: 'numeric', month: 'short' })}</small></span>
             </a>
           ))}
-        </nav>
+        </nav></Search>
       </aside>
-      {open ? <Talk key={id} s={s} chat={open} onConnect={onConnect} />
+      {open ? <Talk key={id} s={s} chat={open} message={message} onConnect={onConnect} />
         : known ? <main className="stage" />
         : <Talk key="" s={s} onConnect={onConnect} />}
     </div>
   )
 }
 
-function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () => void }) {
+function Talk({ s, chat, message = '', onConnect }: { s: State; chat?: Whole; message?: string; onConnect: () => void }) {
   const [options, setOptions] = useState(false)
   const [editing, setEditing] = useState('')
   const [open, setOpen] = useState<string | null>(null)
@@ -60,6 +61,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
   const mine = (x: { app?: string; owner?: string }) => x.app === ME && x.owner === chat?.id
   const pics = stacks(s.images.filter(mine), s.jobs.filter(mine))
   const { list, follow, down, onScroll } = useFollow([chat?.messages, reply?.text, reply?.step, !reply, s.jobs, s.images])
+  useFound(message, true, follow)
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
   const change = (m: Message, body: object) => attempt(async () => { await post(path + '/message', { message: m.id, ...body }); setEditing('') })
@@ -91,7 +93,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
           const anew = reply?.message === m.id
           const shown = anew ? reply!.text : m.texts[m.at] ?? ''
           if (!m.who) return (
-            <article key={m.id} className="mine" aria-label="You">
+            <article key={m.id} id={'m-' + m.id} className="mine" aria-label="You">
               <div className="says">
                 {!!m.files?.length && <Files s={s} chat={chat!.id} files={m.files} onOpen={setOpen} onLoad={down} />}
                 {editing === m.id ? <Edit text={shown} label="Save and ask again" empty={!!m.files?.length} onCancel={() => setEditing('')} onSave={(t) => again(m, t)} /> : shown && <p>{shown}</p>}
@@ -103,7 +105,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
             </article>
           )
           return (
-            <article key={m.id} className="answer" aria-label="Answer" aria-busy={anew}>
+            <article key={m.id} id={'m-' + m.id} className="answer" aria-label="Answer" aria-busy={anew}>
               <div className="says">
                 {shown ? <Markdown text={shown} /> : <p className="hint">{waiting}</p>}
                 {!anew && <Sources of={asked(at)} />}

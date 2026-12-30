@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yjlion/genwell/internal/ai"
+	"github.com/yjlion/genwell/internal/backend/cloud"
 	"github.com/yjlion/genwell/internal/fix"
 	"github.com/yjlion/genwell/internal/library"
 )
@@ -171,8 +172,13 @@ func (a *App) Discard() {
 // charges reports whether working on j uses a paid service. It must be called
 // with a.mu held.
 func (a *App) charges(j *job) bool {
-	if a.checker() == "" {
-		return false
+	writes := a.checker() != ""
+	if j.Kind == "check" {
+		return writes
 	}
-	return j.Kind == "check" || a.conn.Service != "" || j.brief != nil || j.words != "" || (j.larger() && j.image.Prompt == "")
+	return a.drawsPaid() || (writes && (j.brief != nil || j.words != "" || (j.larger() && j.image.Prompt == "")))
 }
+
+// drawsPaid reports whether pictures are charged for. It must be called with
+// a.mu held.
+func (a *App) drawsPaid() bool { return a.conn.Service != "" && a.conn.Service != cloud.OwnID }

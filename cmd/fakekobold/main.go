@@ -22,7 +22,12 @@ func main() {
 		s.SetOptions(func(o *fakekobold.Options) { _ = json.NewDecoder(r.Body).Decode(o) })
 	})
 	cloud := fakekobold.NewCloud()
+	own := &fakekobold.Own{Cloud: cloud, Kind: "ollama", Context: 8192}
+	http.Handle("/own/", http.StripPrefix("/own", own))
 	http.Handle("/cloud/", http.StripPrefix("/cloud", cloud))
+	http.HandleFunc("/_test/cloud", func(w http.ResponseWriter, r *http.Request) {
+		cloud.Look(func(c *fakekobold.Cloud) { _ = json.NewDecoder(r.Body).Decode(c) })
+	})
 	http.HandleFunc("/_test/requests", func(w http.ResponseWriter, r *http.Request) {
 		images, chats := s.Requests()
 		_ = json.NewEncoder(w).Encode(map[string]any{"images": images, "chats": chats, "cloud": cloud.Requests(""), "extras": s.Asked()})

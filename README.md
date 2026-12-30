@@ -6,7 +6,7 @@ A simple desktop app for making pictures, characters, chats and comics with loca
 
 *The picture shown is a test pattern, not the output of an image model.*
 
-Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together. It is one program with five apps:
+Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together. Ollama, LM Studio or an online service can do the writing instead. It is one program with five apps:
 
 - **Images** turns an idea into pictures, looks for mistakes and fixes them.
 - **Chat** answers questions, reads your pictures, documents and sound, and can draw, search the web and read aloud.

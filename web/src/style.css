@@ -428,3 +428,11 @@ a { color: var(--mark); }
 .lore .off > summary { opacity: .6; }
 .used { display: block; margin-top: 4px; }
 .warn { color: var(--warn); }
+
+/* Search in chats */
+.found small { white-space: normal; display: block; }
+.found .hint { padding: 0 6px; }
+mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; border-radius: 3px; }
+.foundhere .says { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.costs ul { list-style: none; padding: 0; display: grid; gap: 6px; }

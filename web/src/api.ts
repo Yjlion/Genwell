@@ -83,6 +83,7 @@ function connect() {
         const all = [...state.images, ...(data as Picture[]).filter((i) => !had.has(i.id))]
         state = { ...state, images: all.sort((a, b) => Date.parse(b.created) - Date.parse(a.created)) }
       }
+      if (type === 'costs') state = { ...state, costs: data }
       if (type === 'trash') state = { ...state, trash: data }
       if (type === 'chat-changed' && data === wanted) openChat(wanted).catch(() => {})
     }

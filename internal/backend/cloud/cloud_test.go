@@ -43,6 +43,9 @@ var bg = context.Background()
 
 func each(t *testing.T, f func(t *testing.T, id string)) {
 	for _, s := range All() {
+		if s.Own {
+			continue // see own_test.go
+		}
 		t.Run(s.ID, func(t *testing.T) { t.Parallel(); f(t, s.ID) })
 	}
 }

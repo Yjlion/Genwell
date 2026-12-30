@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post, say } from './api'
+import { Backup, Spending } from './Data'
+import { Own } from './Own'
 import { setTheme } from './theme'
 import type { Conn, Service, State, Theme } from './types'
 
 /** The service that looks at pictures, if any. */
-export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service))
+export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service) && !x.own)
 
 export const modelName = (c: Conn) => c.caps.imageModel || (c.caps.image ? 'Image model' : 'No image model')
 
@@ -60,7 +62,8 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   const c = conn.caps
   const online = conn.status === 'online'
   const service = (id: string) => prefs.services.find((x) => x.id === id)
-  const choices = prefs.services.map((x) => <option key={x.id} value={x.id}>{x.known ? `${x.name} (${x.known})` : x.name}</option>)
+  const own = prefs.services.find((x) => x.own)!
+  const choices = prefs.services.filter((x) => !x.own).map((x) => <option key={x.id} value={x.id}>{x.known ? `${x.name} (${x.known})` : x.name}</option>)
   return (
     <Dialog title="Connection" onClose={onClose}>
       <label className="field">
@@ -69,9 +72,11 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <option value="">koboldcpp</option>
           <option value="horde">lite.koboldai.net (AI Horde)</option>
           <optgroup label="Services that need a key">{choices}</optgroup>
+          <option value={own.id}>Nothing, only write with my own server</option>
         </select>
       </label>
-      {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} checks={!conn.thinker} subscribed={!conn.thinker && c.subscribed} picks={[
+      {draw === own.id && <Own service={own} path="cloud" uses={conn.service === own.id && online ? { model: c.textModel, models: c.textModels, blind: c.blind, unsure: c.unsure } : null} />}
+      {service(draw) && draw !== own.id && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} checks={!conn.thinker} subscribed={!conn.thinker && c.subscribed} picks={[
         { label: 'Image model', name: 'imageModel', value: c.imageModel, list: c.models, adult: c.adult, all: prefs.showAdult },
         ...(conn.thinker ? [] : [{ label: 'Text model', name: 'chatModel', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult, help: 'Writes, chats, and looks for mistakes.' }]),
       ]} />}
@@ -106,11 +111,13 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           if (!e.target.value && conn.thinker) attempt(() => post('think', {}))
         }}>
           <option value="">The same as drawing</option>
+          <option value={own.id}>{own.name} ({own.known})</option>
           <optgroup label="Services that need a key">{choices}</optgroup>
         </select>
-        <small>Writes prompts, plans sets and looks for mistakes.</small>
+        <small>Writes prompts, plans sets, chats and looks for mistakes.</small>
       </label>
-      {service(think) && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} subscribed={conn.thinker?.subscribed} picks={[
+      {think === own.id && <Own service={own} path="think" uses={conn.thinker?.service === own.id && !conn.thinker.error ? conn.thinker : null} />}
+      {service(think) && think !== own.id && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} subscribed={conn.thinker?.subscribed} picks={[
         { label: 'Text model', name: 'chatModel', value: conn.thinker?.model ?? '', list: conn.thinker?.models, blind: conn.thinker?.blind, adult: conn.thinker?.adult, all: prefs.showAdult },
       ]} />}
 
@@ -149,6 +156,8 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
       {online && horde && (!draw || draw === 'horde') && !conn.thinker && c.textModels && (
         <Choice pick={{ label: 'Text model on AI Horde', name: 'hordeText', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult }} busy={busy} onPick={(m) => go({ hordeText: m }, conn.url)} />
       )}
+      <Spending s={s} />
+      <Backup />
       <div className="field">
         <label className="switch"><input type="checkbox" checked={prefs.showAdult} onChange={(e) => attempt(() => post('options', { showAdult: e.target.checked }))} />Show uncensored and NSFW models</label>
         <small>Adds them to the lists of models. They may write or draw things for adults, even unasked. Some well-known models are marked by their service too, because they allow it.</small>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { attempt, keepDraft, post } from './api'
-import { chargedBy, chargesFor } from './costs'
+import { chargedBy, chargesFor, payee } from './costs'
 import { waitsForPicture } from './Shared'
 import type { Item, Mode, Picture, Shape, State } from './types'
 
@@ -82,7 +82,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   const ideaBox = useRef<HTMLTextAreaElement>(null)
 
   const online = conn.status === 'online' && conn.caps.image
-  const paid = s.prefs.services.find((x) => x.id === conn.service)
+  const paid = payee(s, conn.service)
   const canThink = conn.status === 'online' && conn.caps.text
   const rightAway = online && s.prefs.rightAway
   // What was written for one model does not suit another. It returns with its model.
@@ -309,7 +309,7 @@ export function PlanSheet({ s, plan, onChange }: { s: State; plan: Plan; onChang
   useEffect(() => { ref.current?.scrollIntoView({ block: 'start' }) }, [plan.request])
   const set = (key: number, change: Partial<Item>) => onChange({ ...plan, items: plan.items.map((i) => (i.key === key ? { ...i, ...change } : i)) })
   const ready = plan.items.filter((i) => i.prompt.trim())
-  const paid = s.prefs.services.find((x) => x.id === s.conn.service)
+  const paid = payee(s, s.conn.service)
   const online = s.conn.status === 'online' && s.conn.caps.image
 
   async function go() {

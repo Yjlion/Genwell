@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/backend/cloud"
 )
 
 // gate lets one request at a time through to a server, most urgent first.
@@ -82,16 +83,25 @@ type gates struct {
 
 // gates must be called with a.mu held.
 func (a *App) gates() gates {
-	at := "service " + a.conn.Service
+	at := a.place(a.conn.Service)
 	if a.conn.Service == "" {
 		at = computer(a.conn.URL)
 	}
 	g := gates{draw: a.gate(at)}
 	g.write = g.draw
 	if a.thinker != nil {
-		g.write = a.gate("service " + a.prefs.Think)
+		g.write = a.gate(a.place(a.prefs.Think))
 	}
 	return g
+}
+
+// place is where a service works: online, or on a computer of one's own. It
+// must be called with a.mu held.
+func (a *App) place(service string) string {
+	if service == cloud.OwnID {
+		return computer(a.prefs.Services[service].Address)
+	}
+	return "service " + service
 }
 
 // gate must be called with a.mu held.
