@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"net/url"
 	"sync"
+
+	"github.com/yjlion/genwell/internal/backend"
 )
 
-// gate lets one request at a time through to the server, most urgent first.
+// gate lets one request at a time through to a server, most urgent first.
 type gate struct {
 	mu      sync.Mutex
 	busy    bool
@@ -68,4 +71,72 @@ func (g *gate) idle() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return !g.busy
+}
+
+// gates are the ones to go through for the current connection. They are the
+// same one if the same computer or service both draws and writes.
+type gates struct {
+	draw  *gate // also for koboldcpp's speech and search
+	write *gate // prompts, replies and checks
+}
+
+// gates must be called with a.mu held.
+func (a *App) gates() gates {
+	at := "service " + a.conn.Service
+	if a.conn.Service == "" {
+		at = computer(a.conn.URL)
+	}
+	g := gates{draw: a.gate(at)}
+	g.write = g.draw
+	if a.thinker != nil {
+		g.write = a.gate("service " + a.prefs.Think)
+	}
+	return g
+}
+
+// gate must be called with a.mu held.
+func (a *App) gate(at string) *gate {
+	if a.allGates[at] == nil {
+		a.allGates[at] = &gate{}
+	}
+	return a.allGates[at]
+}
+
+// computer is where a server runs. Two on the same one share its graphics card,
+// so they take turns.
+func computer(address string) string {
+	if backend.IsLoopback(address) {
+		return "here"
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return address
+	}
+	return u.Hostname()
+}
+
+// lease holds at most one gate, so that two of them can never wait for each
+// other. Staying at the same gate keeps it, and nobody gets in between.
+type lease struct {
+	prio int
+	held *gate
+}
+
+func (l *lease) on(ctx context.Context, g *gate) error {
+	if l.held == g {
+		return ctx.Err()
+	}
+	l.off()
+	if err := g.acquire(ctx, l.prio); err != nil {
+		return err
+	}
+	l.held = g
+	return nil
+}
+
+func (l *lease) off() {
+	if l.held != nil {
+		l.held.release()
+		l.held = nil
+	}
 }

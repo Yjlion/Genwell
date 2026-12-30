@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { attempt, keepDraft, post } from './api'
 import { chargedBy, chargesFor } from './costs'
+import { waitsForPicture } from './Shared'
 import type { Item, Mode, Picture, Shape, State } from './types'
 
 export type Plan = { mode: Mode; request: string; shape: Shape; negative: string; seed: number; loras?: Lora[]; items: (Item & { key: number })[] }
@@ -95,7 +96,7 @@ export function Composer({ s, plan, onPlan, reuse }: { s: State; plan: Plan | nu
   const stale = !!better && better.from !== idea
   const improved = better && useBetter && !stale ? better : null
   const keepOut = negative ?? (improved?.negative || conn.negative)
-  const drawing = s.jobs.some((j) => j.status === 'running')
+  const drawing = waitsForPicture(s)
 
   useEffect(() => { if (kept.plan) onPlan({ ...kept.plan, items: kept.plan.items.map((i) => ({ ...i, key: keys++ })) }) }, [])
   useDraft({ mode, idea, vary, shape, counts, seed, loras, better: anyBetter, useBetter, typed, plan })

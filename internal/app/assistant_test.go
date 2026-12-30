@@ -105,7 +105,7 @@ func TestAssistantChat(t *testing.T) {
 	if r.AskAgain(id, c.Messages[1].ID, "x") == nil || r.Say(id, "x") == nil || r.DrawScene(id) == nil {
 		t.Error("allowed")
 	}
-	story, _ := r.NewChat([]string{r.person("Mira")})
+	story, _ := r.NewChat([]string{r.person("Mira")}, "")
 	if r.Ask(story, Question{Text: "x"}) == nil || r.read(story).Kind != "" {
 		t.Error("a roleplay became a regular chat")
 	}

@@ -5,6 +5,7 @@ import { chargedBy } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
 import { toPNG } from '../Import'
 import { go } from '../nav'
+import { Lorebook, tidy } from './Lorebook'
 import { avatarOf, Chips, Empty, Face, Notes, useAutosave } from '../Shared'
 import { Viewer } from '../Viewer'
 import type { Character, State } from '../types'
@@ -86,7 +87,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   const abort = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const gone = useRef(false)
-  const flush = useAutosave(c, async (v) => { if (!gone.current) await post('characters/save', v) })
+  const flush = useAutosave(c, async (v) => { if (!gone.current) await post('characters/save', { ...v, extra: undefined, book: v.book && tidy(v.book) }) })
   const latest = useRef(c)
   latest.current = c
   const set = (change: Partial<Character>) => setC((x) => ({ ...x, ...change }))
@@ -94,7 +95,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   useEffect(() => () => {
     abort.current?.abort()
     const v = latest.current // opened and left untouched
-    if (!gone.current && !v.idea && all.every((k) => !v[k].trim())) {
+    if (!gone.current && !v.idea && !v.book?.entries.length && all.every((k) => !v[k].trim())) {
       setTimeout(() => { if (!location.hash.endsWith(v.id) && !pics.current.length) post('characters/' + v.id + '/delete').catch(() => {}) }, 300)
     }
   }, [])
@@ -244,6 +245,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
           </div>
         ))}
         <Voice s={s} label="Voice" usual={`Match automatically${matched ? ` (${matched})` : ''}`} help="Reads their messages aloud in Roleplay. If you choose none, the text model picks one that suits them the first time they speak." value={c.voice ?? ''} onChange={(voice) => set({ voice })} />
+        <Lorebook book={c.book !== undefined ? c.book : c.extra?.character_book ?? null} onChange={(book) => set({ book })} />
       </main>
       {open && <Viewer s={s} all={made} shown={made} id={open} onOpen={setOpen} use={{ label: 'Use as avatar', chosen: avatar?.id, onUse: (p) => set({ avatar: p.id }) }} />}
     </div>

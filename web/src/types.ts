@@ -1,3 +1,4 @@
+import type { Book } from './characters/Lorebook'
 export type Settings = { width: number; height: number; steps: number; cfg: number; guidance?: number; sampler?: string; scheduler?: string }
 export type Override = { steps?: number; cfg?: number; guidance?: number; sampler?: string; scheduler?: string; side?: number }
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; wordsOnly: boolean; fast: boolean; oneStep: boolean; maxSide: number }
@@ -19,6 +20,8 @@ export type Service = {
   ok: boolean; hasKey: boolean; kept: boolean; region: string; imageModel: string; chatModel: string
   onlyFree: boolean; freeSpeech: boolean; included: boolean // chosen by the person
 }
+export type Me = { name: string; about: string }
+export type Persona = Me & { id: string }
 export type Box = { left: number; top: number; right: number; bottom: number }
 export type Issue = { problem: string; kind: string; severity: string; confidence: string; local: boolean; box: Box }
 export type Proposal = {
@@ -37,7 +40,7 @@ export type Job = {
 }
 /** A job that is over. picture is what it made or looked at. */
 export type Done = Omit<Job, 'status' | 'progress'> & { status: 'done' | 'failed' | 'stopped'; picture?: string; ended: string }
-export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[]; app: string; me: { name: string; about: string }; theme: Theme; showAdult: boolean }
+export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassword: boolean; hordeOK: boolean; autoCheck: boolean; autoFix: boolean; openTab: boolean; rightAway: boolean; quitOnClose: boolean; services: Service[]; app: string; me: Me; personas: Persona[]; theme: Theme; showAdult: boolean }
 /** Empty = like the system. */
 export type Theme = '' | 'light' | 'dark'
 export type State = {
@@ -49,16 +52,18 @@ export type Binned = { id: string; kind: 'pictures' | 'character' | 'chat' | 'co
 export type Character = {
   id: string; created: string; updated: string; idea?: string; name: string; about: string; personality: string; scenario: string; greeting: string
   greetings?: string[]; examples: string; look: string; style?: string; avatar?: string; voice?: string; matched?: Record<string, string> // voices Genwell chose, by speech model
+  extra?: { character_book?: Book }; book?: Book | null // the rest of a card, and its lorebook as edited here
 }
 export type ChatInfo = {
   id: string; kind?: 'assistant'; title: string; instructions?: string; members: string[]; names: Record<string, string>; scenario: string; takeTurns: boolean; style: string
   memory: string; ownMemory: boolean; upto: string; created: string; updated: string
+  persona?: string; length?: '' | 'short' | 'long'; mood?: '' | 'calm' | 'creative'; note?: string
 }
 /** Something added to a message. said is what a sound says, once it was written down. */
 export type Attachment = { id: string; name: string; kind: 'picture' | 'sound' | 'file'; size: number; said?: string; heard?: boolean }
 export type Message = {
   id: string; who: string; texts: string[]; at: number; picture?: boolean; created: string
-  files?: Attachment[]; draw?: boolean; web?: boolean; query?: string; found?: { title: string; url: string; text: string }[]; note?: string
+  files?: Attachment[]; draw?: boolean; web?: boolean; query?: string; found?: { title: string; url: string; text: string }[]; note?: string; lore?: string[]
 }
 export type Chat = ChatInfo & { messages: Message[] }
 /** A message that is being written. */

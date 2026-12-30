@@ -9,7 +9,6 @@ import (
 	"image/png"
 	"math/rand/v2"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -97,10 +96,27 @@ func (a *App) enqueue(js ...*job) {
 	a.poke()
 }
 
+// Pictures and checks each have a lane, and wait for each other only if the
+// same computer or service does both.
+const (
+	laneDraw = iota
+	laneCheck
+	lanes
+)
+
+func (j *job) lane() int {
+	if j.Kind == "check" {
+		return laneCheck
+	}
+	return laneDraw
+}
+
 func (a *App) poke() {
-	select {
-	case a.wake <- struct{}{}:
-	default:
+	for _, w := range a.wake {
+		select {
+		case w <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -176,60 +192,80 @@ func (a *App) Retry(id string) {
 	a.poke()
 }
 
-func (a *App) next() (*job, context.Context, backend.Backend, ai.Chatter, Conn) {
+// run is a job being worked on, with the connection as it was at the start.
+type run struct {
+	*job
+	ctx   context.Context
+	b     backend.Backend
+	t     ai.Chatter
+	conn  Conn
+	gates gates
+	lease lease
+}
+
+// writing goes through the gate for prompts and checks, drawing through the
+// one for pictures.
+func (r *run) writing() error { return r.lease.on(r.ctx, r.gates.write) }
+func (r *run) drawing() error { return r.lease.on(r.ctx, r.gates.draw) }
+
+func (a *App) next(lane int) *run {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.conn.Status != "online" {
-		return nil, nil, nil, nil, Conn{}
+		return nil
 	}
-	var queued []*job
+	g := a.gates()
+	shared := g.draw == g.write
+	if shared && a.working != [lanes]bool{} {
+		return nil
+	}
+	var first *job
 	for _, j := range a.jobs {
-		if j.Status == "queued" {
-			queued = append(queued, j)
+		if j.Status == "queued" && (shared || j.lane() == lane) &&
+			(first == nil || j.prio < first.prio || (j.prio == first.prio && j.seq < first.seq)) {
+			first = j
 		}
 	}
-	if len(queued) == 0 {
-		return nil, nil, nil, nil, Conn{}
+	// With a single gate, only the most urgent job of all may go ahead.
+	if first == nil || first.lane() != lane {
+		return nil
 	}
-	sort.SliceStable(queued, func(i, k int) bool {
-		if queued[i].prio != queued[k].prio {
-			return queued[i].prio < queued[k].prio
-		}
-		return queued[i].seq < queued[k].seq
-	})
-	j := queued[0]
+	j := first
 	ctx, cancel := context.WithCancel(a.ctx)
+	a.working[lane] = true
 	j.cancel, j.Status, j.Progress = cancel, "running", nil
 	j.tries++
 	if j.paid = a.charges(j); j.paid {
 		a.saveQueue() // now, so that a crash cannot make it be paid for twice
 	}
 	a.emit("job", j.jobView)
-	return j, ctx, a.b, a.think(), a.conn
+	return &run{job: j, ctx: ctx, b: a.b, t: a.think(), conn: a.conn, gates: g, lease: lease{prio: j.prio}}
 }
 
-func (a *App) work() {
+func (a *App) work(lane int) {
 	defer a.wg.Done()
 	for {
-		j, ctx, b, t, conn := a.next()
-		if j == nil {
+		r := a.next(lane)
+		if r == nil {
 			select {
 			case <-a.ctx.Done():
 				return
-			case <-a.wake:
+			case <-a.wake[lane]:
 			}
 			continue
 		}
-		err := a.gate.acquire(ctx, j.prio)
-		if err == nil {
-			if j.Kind == "check" {
-				err = a.runCheck(ctx, j, t, conn)
-			} else {
-				err = a.runImage(ctx, j, b, t, conn)
-			}
-			a.gate.release()
+		var err error
+		if lane == laneCheck {
+			err = a.runCheck(r)
+		} else {
+			err = a.runImage(r)
 		}
-		a.finish(j, ctx, b, err)
+		r.lease.off()
+		a.finish(r.job, r.ctx, r.b, err)
+		a.mu.Lock()
+		a.working[lane] = false
+		a.mu.Unlock()
+		a.poke()
 	}
 }
 
@@ -291,7 +327,8 @@ const maxSeed = 1<<31 - 1
 
 func newSeed() int64 { return rand.Int64N(maxSeed) + 1 }
 
-func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chatter, conn Conn) error {
+func (a *App) runImage(r *run) error {
+	ctx, j, b, t, conn := r.ctx, r.job, r.b, r.t, r.conn
 	if !conn.Caps.Image {
 		return errors.New("no image model is loaded in koboldcpp")
 	}
@@ -315,6 +352,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 	}
 
 	if j.words != "" { // rewrite the prompt first
+		if err := r.writing(); err != nil {
+			return err
+		}
 		if im.Prompt == "" {
 			if conn.Caps.Vision {
 				a.progress(j, backend.Progress{Note: "Looking at the picture"})
@@ -344,6 +384,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 	}
 
 	if j.brief != nil {
+		if err := r.writing(); err != nil {
+			return err
+		}
 		if err := a.depict(ctx, j, &im, t, conn); err != nil {
 			return err
 		}
@@ -385,6 +428,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 		if im.Prompt == "" { // the person's own picture
 			im.Negative = conn.Negative
 			if conn.Caps.Vision {
+				if err := r.writing(); err != nil {
+					return err
+				}
 				a.progress(j, backend.Progress{Note: "Looking at the picture"})
 				var err error
 				if im.Prompt, err = describe(ctx, t, conn, parent); err != nil {
@@ -434,6 +480,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 		}
 	}
 
+	if err := r.drawing(); err != nil {
+		return err
+	}
 	var raw []byte
 	var err error
 	if j.times > 0 {
@@ -497,7 +546,8 @@ func checkJob(im library.Image, auto bool) *job {
 	return &job{jobView: jobView{Kind: "check", App: im.App, Owner: im.Owner, Batch: im.Batch, Index: im.Index, Title: "Checking " + im.Title, ImageID: im.ID}, prio: prio, auto: auto}
 }
 
-func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) error {
+func (a *App) runCheck(r *run) error {
+	ctx, j, t, conn := r.ctx, r.job, r.t, r.conn
 	if !conn.Caps.Vision {
 		return conn.needs("no vision model is loaded, so this picture cannot be checked")
 	}
@@ -514,6 +564,9 @@ func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) err
 		return err
 	}
 	request, prompt := asked(im)
+	if err := r.writing(); err != nil {
+		return err
+	}
 	rev, err := ai.Check(ctx, t, small, request, prompt)
 	if err != nil {
 		return err
@@ -971,13 +1024,14 @@ func (a *App) chat(ctx context.Context, f func(context.Context, ai.Chatter, mode
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	if err := a.gate.acquire(ctx, prioPerson); err != nil {
+	a.mu.Lock()
+	t, g := a.think(), a.gates().write
+	a.mu.Unlock()
+	l := lease{prio: prioPerson}
+	defer l.off()
+	if err := l.on(ctx, g); err != nil {
 		return err
 	}
-	defer a.gate.release()
-	a.mu.Lock()
-	t := a.think()
-	a.mu.Unlock()
 	return f(ctx, t, conn.Profile)
 }
 

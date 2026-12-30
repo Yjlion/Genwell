@@ -57,6 +57,12 @@ func (a *App) SaveCharacter(c cards.Character) (string, error) {
 			c.Matched = nil // someone else may need another voice
 		}
 	}
+	if c.Book != nil {
+		if !c.SetLore(c.Book) {
+			return "", errors.New("the lorebook could not be read, or is too large")
+		}
+		c.Book = nil
+	}
 	c.Updated = now
 	if err := a.people.Put(c.ID, c); err != nil {
 		return "", errors.New("the character could not be saved")
@@ -80,7 +86,7 @@ func (a *App) ImportCharacter(file []byte) (id, note string, err error) {
 		}
 	}
 	if c.HasLore() {
-		note = trim(note + " This card has a lorebook. Genwell keeps it for exporting, but does not use it in chats.")
+		note = trim(note + " This card has a lorebook. What it says is used in Roleplay when it comes up, and you can change it at the end of the page.")
 	}
 	return id, note, nil
 }

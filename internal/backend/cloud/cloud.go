@@ -542,6 +542,8 @@ func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
 		}
 		if !w.temperature {
 			delete(body, "temperature")
+		} else if r.Temperature > 1 { // some of the models they pass it on to refuse more
+			body["temperature"] = 1
 		}
 		if w.most > 0 {
 			body["max_tokens"] = min(r.MaxTokens, w.most)

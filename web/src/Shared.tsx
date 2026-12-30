@@ -42,6 +42,13 @@ export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: 
   </>
 }
 
+/** Whether a request to the text model has to wait for a picture: not if a service writes and something else draws. */
+export function waitsForPicture(s: State) {
+  const { thinker, service } = s.conn
+  const apart = thinker && !thinker.error && thinker.service !== service
+  return !apart && s.jobs.some((j) => j.status === 'running')
+}
+
 /** What was still waiting when Genwell last closed. */
 export function LastTime({ s }: { s: State }) {
   const left = s.jobs.filter((j) => j.status === 'paused')

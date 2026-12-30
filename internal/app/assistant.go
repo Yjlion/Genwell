@@ -261,8 +261,8 @@ func (a *App) learn(id, message string, f func(*Message)) error {
 const maxMedia = 4
 
 // assist prepares the request for the next answer: it listens and searches
-// first, where needed. The gate must be held.
-func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.Backend, conn Conn, model ai.Streamer) (req backend.ChatRequest, note string, err error) {
+// first, where needed. Then it holds the gate for writing.
+func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.Backend, conn Conn, model ai.Streamer, l *lease, g gates) (req backend.ChatRequest, note string, err error) {
 	defer a.step(r, "")
 	ears := a.listener(b)
 	web, _ := b.(searcher)
@@ -283,6 +283,11 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 			if err != nil {
 				return req, "", errors.New("the sound " + f.Name + " no longer exists")
 			}
+			if _, service := ears.(*speaker); !service {
+				if err := l.on(ctx, g.draw); err != nil {
+					return req, "", err
+				}
+			}
 			said, err := ears.Transcribe(ctx, wav)
 			if err != nil {
 				return req, "", fmt.Errorf("the sound could not be written down: %w", err)
@@ -302,6 +307,9 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 			if web == nil || !conn.Caps.Search {
 				return req, "", errNoSearch
 			}
+			if err = l.on(ctx, g.write); err != nil {
+				return
+			}
 			a.step(r, "Searching the web")
 			if question.Query, err = ai.Query(ctx, model, lines, t.Today); err != nil {
 				return
@@ -310,6 +318,9 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 				return req, "", errors.New("write what to search the web for")
 			}
 			a.step(r, "Searching the web for “"+question.Query+"”")
+			if err = l.on(ctx, g.draw); err != nil {
+				return
+			}
 			if question.Found, err = web.Search(ctx, question.Query); err != nil {
 				return req, "", fmt.Errorf("the web could not be searched: %w", err)
 			}
@@ -320,7 +331,7 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 		t.Searched, t.Query, t.Found = true, question.Query, question.Found
 	}
 	req, note = t.Reply(conn.Caps.Context)
-	return req, note, nil
+	return req, note, l.on(ctx, g.write)
 }
 
 // before is every message up to the one with the given ID, or all of them.
@@ -425,7 +436,7 @@ func (a *App) ExportChat(id string) (text, name string, err error) {
 		return "", "", err
 	}
 	a.mu.Lock()
-	me := a.prefs.Me.actor().Name
+	me := a.me(c).actor().Name
 	a.mu.Unlock()
 	title := c.Title
 	if title == "" {

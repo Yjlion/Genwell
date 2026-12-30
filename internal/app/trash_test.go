@@ -62,7 +62,7 @@ func TestChatComesBack(t *testing.T) {
 func TestMessagesComeBackInPlace(t *testing.T) {
 	t.Parallel()
 	r := start(t, fakekobold.Options{}, nil).connect()
-	id, _ := r.NewChat([]string{r.person("Mira")})
+	id, _ := r.NewChat([]string{r.person("Mira")}, "")
 	r.must(r.Say(id, "One"))
 	r.wait("answer", r.quiet(id))
 	r.must(r.DrawScene(id))

@@ -1,15 +1,15 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { attempt, openChat, post, toTrash, useChat } from '../api'
 import { Dialog } from '../Connect'
-import { Drawn, Edit, useFollow, Versions } from '../chat/Conversation'
+import { Branch, Drawn, Edit, useFollow, Versions } from '../chat/Conversation'
 import { Aloud, canSpeak, joined, Mic, readsReplies, usualVoice, Voice } from '../chat/Sound'
 import { chargesFor } from '../costs'
 import { stacks } from '../Gallery'
 import { go } from '../nav'
-import { Chips, Empty, Face, Notes, useAutosave } from '../Shared'
+import { Chips, Empty, Face, Notes, useAutosave, waitsForPicture } from '../Shared'
 import { styles } from '../characters/Characters'
 import { Viewer } from '../Viewer'
-import type { Chat, Message, State } from '../types'
+import type { Chat, Me as Who, Message, State } from '../types'
 
 type Props = { s: State; id: string; onConnect: () => void }
 
@@ -45,19 +45,21 @@ export function Roleplay({ s, id, onConnect }: Props) {
           </Empty>}
         </main>
       )}
-      {picking && <Picker s={s} onClose={() => setPicking(false)} onPick={(members) => attempt(async () => { go('roleplay', (await post<{ id: string }>('chats/new', { members })).id); setPicking(false) })} />}
+      {picking && <Picker s={s} onClose={() => setPicking(false)} onPick={(members, persona) => attempt(async () => { go('roleplay', (await post<{ id: string }>('chats/new', { members, persona })).id); setPicking(false) })} />}
       {me && <Me s={s} onClose={() => setMe(false)} />}
     </div>
   )
 }
 
-function Picker({ s, onClose, onPick }: { s: State; onClose: () => void; onPick: (ids: string[]) => void }) {
+function Picker({ s, onClose, onPick }: { s: State; onClose: () => void; onPick: (ids: string[], persona: string) => void }) {
   const [ids, setIds] = useState<string[]>([])
+  const [persona, setPersona] = useState('')
   return (
     <Dialog title="New chat" onClose={onClose}>
       {s.characters.length ? <p className="hint">Choose one character, or several for a group.</p> : <p>There are no characters yet. <a href="#characters">Build one</a> first.</p>}
       <Members s={s} ids={ids} onChange={setIds} />
-      <button className="primary wide" disabled={!ids.length} onClick={() => onPick(ids)}>Start{ids.length > 1 ? ` with ${ids.length} characters` : ''}</button>
+      <Persona s={s} value={persona} onChange={setPersona} />
+      <button className="primary wide" disabled={!ids.length} onClick={() => onPick(ids, persona)}>Start{ids.length > 1 ? ` with ${ids.length} characters` : ''}</button>
     </Dialog>
   )
 }
@@ -75,14 +77,51 @@ function Members({ s, ids, onChange }: { s: State; ids: string[]; onChange: (ids
   )
 }
 
+/** Who the person is in a chat, if they have made up more than one. */
+function Persona({ s, value, onChange }: { s: State; value: string; onChange: (id: string) => void }) {
+  const list = s.prefs.personas
+  if (!list.length) return null
+  return (
+    <label className="field"><span>You are</span>
+      <select value={list.some((p) => p.id === value) ? value : ''} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{s.prefs.me.name || 'You'}</option>
+        {list.map((p) => <option key={p.id} value={p.id}>{p.name || 'Unnamed'}</option>)}
+      </select></label>
+  )
+}
+
+function Choice<T extends string>({ label, value, options, onChange, help }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; help?: string }) {
+  return (
+    <div className="field" role="group" aria-label={label}>
+      <span>{label}</span>
+      <div className="chips">{options.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>{name}</button>)}</div>
+      {help && <small>{help}</small>}
+    </div>
+  )
+}
+
 function Me({ s, onClose }: { s: State; onClose: () => void }) {
-  const [me, setMe] = useState(s.prefs.me)
+  const [list, setList] = useState<(Who & { id: string; key: number })[]>([{ id: '', ...s.prefs.me, key: 0 }, ...s.prefs.personas.map((p, i) => ({ ...p, key: i + 1 }))])
+  const [at, setAt] = useState(0)
+  const now = list[at]
+  const set = (change: Partial<Who>) => setList(list.map((p, i) => (i === at ? { ...p, ...change } : p)))
+  const label = (p: Who, i: number) => p.name.trim() || (i ? 'Unnamed' : 'You')
   return (
     <Dialog title="About you" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); attempt(async () => { await post('options', { me }); onClose() }) }}>
-        <p className="hint">Characters know this about you in every chat. It can be made up.</p>
-        <label className="field"><span>Your name</span><input value={me.name} onChange={(e) => setMe({ ...me, name: e.target.value })} placeholder="You" /></label>
-        <label className="field"><span>Who you are</span><textarea rows={4} value={me.about} onChange={(e) => setMe({ ...me, about: e.target.value })} placeholder="A ship's doctor, tall, with a grey coat and a bad leg" /></label>
+      <form onSubmit={(e) => { e.preventDefault(); attempt(async () => {
+        const [me, ...others] = list.map(({ id, name, about }) => ({ id, name, about }))
+        await post('options', { me: { name: me.name, about: me.about }, personas: others.filter((p) => p.name.trim() || p.about.trim()) })
+        onClose()
+      }) }}>
+        <p className="hint">What characters know about you. It can be made up. Add another to be someone else in some chats.</p>
+        <div className="chips" role="group" aria-label="Who you are">
+          {list.map((p, i) => <button key={p.key} type="button" aria-pressed={i === at} onClick={() => setAt(i)}>{label(p, i)}</button>)}
+          <button type="button" onClick={() => { setList([...list, { id: '', name: '', about: '', key: Math.max(...list.map((p) => p.key)) + 1 }]); setAt(list.length) }}>Add another</button>
+        </div>
+        <label className="field"><span>Your name</span><input key={now.key} value={now.name} onChange={(e) => set({ name: e.target.value })} placeholder="You" autoFocus={at > 0} /></label>
+        <label className="field"><span>Who you are</span><textarea rows={4} value={now.about} onChange={(e) => set({ about: e.target.value })} placeholder="A ship's doctor, tall, with a grey coat and a bad leg" /></label>
+        <p className="hint">{at ? 'Choose this one in a new chat, or under Chat settings.' : 'This is who you are unless you choose someone else for a chat.'}
+          {at > 0 && <> <button type="button" className="quiet small" onClick={() => { setList(list.filter((_, i) => i !== at)); setAt(0) }}>Remove</button></>}</p>
         <button className="primary wide">Save</button>
       </form>
     </Dialog>
@@ -112,7 +151,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
   const mine = (x: { app?: string; owner?: string }) => x.app === 'chat' && x.owner === chat.id
   const pics = stacks(s.images.filter(mine), s.jobs.filter(mine))
   const person = (id: string) => s.characters.find((c) => c.id === id)
-  const nameOf = (id: string) => (id ? person(id)?.name || chat.names[id] || 'Unnamed' : s.prefs.me.name || 'You')
+  const nameOf = (id: string) => (id ? person(id)?.name || chat.names[id] || 'Unnamed' : (s.prefs.personas.find((p) => p.id === chat.persona) ?? s.prefs.me).name || 'You')
   const { list, follow, down, onScroll } = useFollow([chat.messages, reply?.text, reply?.who, s.jobs, s.images])
 
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
@@ -140,7 +179,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
 
   const remove = (m: Message, what: string) => attempt(() => toTrash(path + '/message', { message: m.id, delete: true }, `${what} is in the trash`))
 
-  const waiting = reply && s.jobs.some((j) => j.status === 'running') ? 'Waiting for the current picture…' : 'Thinking…'
+  const waiting = reply && waitsForPicture(s) ? 'Waiting for the current picture…' : 'Thinking…'
   return (
     <main className="room">
       <header>
@@ -164,11 +203,13 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
               <div className="says">
                 <b>{name}</b>
                 {editing === m.id ? <Edit text={shown} onCancel={() => setEditing('')} onSave={(t) => change(m, { text: t })} /> : shown ? <Text text={shown} /> : <p className="hint">{waiting}</p>}
+                {!again && !!m.lore?.length && <small className="used">Lore used: {m.lore.join(', ')}</small>}
                 {editing !== m.id && !again && <div className="acts">
                   {!reply && <>
                   <Versions m={m} onPick={(at) => change(m, { at })} />
                   {m === last && m.who && <button className="quiet small" disabled={!online} onClick={() => { follow.current = true; change(m, { rewrite: true }) }}>Regenerate</button>}
                   <button className="quiet small" onClick={() => setEditing(m.id)}>Edit</button>
+                  <Branch chat={chat} m={m} app="roleplay" />
                   <button className="quiet small" onClick={() => remove(m, 'The message')}>Delete</button>
                   </>}
                   {m.who && shown && <Aloud key={m.at + shown} s={s} chat={chat.id} m={m} auto={m.id === next} onDone={(stopped) => wasRead(m.id, stopped)} />}
@@ -209,7 +250,7 @@ function Room({ s, chat, onConnect }: { s: State; chat: Chat; onConnect: () => v
 }
 
 function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => void }) {
-  const [v, setV] = useState({ title: chat.title, scenario: chat.scenario, takeTurns: chat.takeTurns, style: chat.style, members: chat.members })
+  const [v, setV] = useState({ title: chat.title, scenario: chat.scenario, takeTurns: chat.takeTurns, style: chat.style, members: chat.members, persona: chat.persona ?? '', length: chat.length ?? '', mood: chat.mood ?? '', note: chat.note ?? '' })
   const [memory, setMemory] = useState<string | null>(null) // as edited here
   const [voice, setVoice] = useState(usualVoice.get())
   const [aloud, setAloud] = useState(!!readsReplies.get())
@@ -221,6 +262,12 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
       <div className="settings">
         <label className="field"><span>Title</span><input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></label>
         <label className="field"><span>Situation</span><textarea rows={3} value={v.scenario} onChange={(e) => setV({ ...v, scenario: e.target.value })} placeholder="Where you are, and what is going on" /></label>
+        <Persona s={s} value={v.persona} onChange={(persona) => setV({ ...v, persona })} />
+        <label className="field"><span>How to go on</span><textarea rows={2} value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} placeholder="Slowly. Someone is listening at the door." />
+          <small>A quiet hint for every reply, until you change it. It does not appear in the chat.</small></label>
+        <Choice label="Length of replies" value={v.length} options={[['short', 'Short'], ['', 'Normal'], ['long', 'Long']]} onChange={(length) => setV({ ...v, length })} />
+        <Choice label="Mood" value={v.mood} options={[['calm', 'Calm'], ['', 'Normal'], ['creative', 'Creative']]} onChange={(mood) => setV({ ...v, mood })}
+          help="Calm keeps to what is likely. Creative surprises more, and makes more mistakes. Some models ignore it." />
         <details><summary>Who is here ({v.members.length})</summary><Members s={s} ids={v.members} onChange={(members) => setV({ ...v, members })} />{!v.members.length && <small>Somebody has to stay.</small>}</details>
         {group && <div className="field">
           <label className="switch"><input type="checkbox" checked={v.takeTurns} onChange={(e) => setV({ ...v, takeTurns: e.target.checked })} />Take turns</label>

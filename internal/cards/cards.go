@@ -36,6 +36,8 @@ type Character struct {
 	Matched map[string]string `json:"matched,omitempty"`
 	// Extra is the rest of an imported card, given back when it is exported.
 	Extra map[string]json.RawMessage `json:"extra,omitempty"`
+	// Book is an edited lorebook on its way in. It is kept in Extra.
+	Book json.RawMessage `json:"book,omitempty"`
 }
 
 var (
@@ -103,8 +105,7 @@ func Read(file []byte) (c Character, picture []byte, err error) {
 	return c, picture, nil
 }
 
-// HasLore reports whether the card came with a lorebook, which Genwell keeps
-// but does not use.
+// HasLore reports whether there is a lorebook with something in it.
 func (c Character) HasLore() bool {
 	var book struct {
 		Entries []json.RawMessage `json:"entries"`

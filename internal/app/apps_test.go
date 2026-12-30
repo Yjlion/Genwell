@@ -97,7 +97,7 @@ func TestDrawWithoutText(t *testing.T) {
 func TestChat(t *testing.T) {
 	t.Parallel()
 	r := start(t, fakekobold.Options{}, func(a *App) { a.prefs.Me.Name = "Ann" }).connect()
-	id, err := r.NewChat([]string{r.person("Mira")})
+	id, err := r.NewChat([]string{r.person("Mira")}, "")
 	r.must(err)
 	if c := r.read(id); c.Messages[0].text() != "Hello, Ann." {
 		t.Errorf("%+v", c)
@@ -141,7 +141,7 @@ func TestChat(t *testing.T) {
 func TestStopKeepsWhatIsThere(t *testing.T) {
 	t.Parallel()
 	r := start(t, fakekobold.Options{StepTime: 10 * time.Millisecond}, nil).connect()
-	id, _ := r.NewChat([]string{r.person("Mira")})
+	id, _ := r.NewChat([]string{r.person("Mira")}, "")
 	r.must(r.Say(id, "Tell me everything"))
 	r.wait("some words", func() bool {
 		r.mu.Lock()
@@ -156,7 +156,7 @@ func TestStopKeepsWhatIsThere(t *testing.T) {
 	}
 	r.wait("koboldcpp to stop", func() bool {
 		r.fake.SetOptions(func(o *fakekobold.Options) {})
-		return r.gate.idle()
+		return r.free()
 	})
 	// A reply that breaks off is kept as well, with an explanation.
 	events, leave := r.Subscribe()
@@ -181,7 +181,7 @@ func TestGroupAndImpersonation(t *testing.T) {
 	t.Parallel()
 	r := start(t, fakekobold.Options{Say: "Mira: Fine by me.\nTom: And by me!"}, nil).connect()
 	mira, tom := r.person("Mira"), r.person("Tom")
-	id, err := r.NewChat([]string{mira, tom})
+	id, err := r.NewChat([]string{mira, tom}, "")
 	r.must(err)
 	r.must(r.Say(id, "Shall we?"))
 	r.wait("both", r.quiet(id))
@@ -215,7 +215,7 @@ func TestGroupAndImpersonation(t *testing.T) {
 func TestMemory(t *testing.T) {
 	t.Parallel()
 	r := start(t, fakekobold.Options{Context: 2048}, nil).connect()
-	id, _ := r.NewChat([]string{r.person("Mira")})
+	id, _ := r.NewChat([]string{r.person("Mira")}, "")
 	long := strings.Repeat("We sailed on and on. ", 40)
 	for range 6 {
 		r.must(r.Say(id, long))
@@ -253,7 +253,7 @@ func TestMemory(t *testing.T) {
 func TestScene(t *testing.T) {
 	t.Parallel()
 	r := start(t, fakekobold.Options{}, nil).connect()
-	id, _ := r.NewChat([]string{r.person("Mira")})
+	id, _ := r.NewChat([]string{r.person("Mira")}, "")
 	r.must(r.DrawScene(id))
 	r.wait("picture", func() bool { return r.idle() && len(r.Lib.List()) == 1 })
 	c, im := r.read(id), r.Lib.List()[0]

@@ -370,8 +370,8 @@ test('a comic, from an idea to a file', async ({ rig }) => {
   await page.mouse.down()
   await page.mouse.move(from.x + from.width / 2 - 20, from.y + from.height / 2 + 40, { steps: 4 })
   await page.mouse.up()
+  await expect.poll(async () => Math.round((await grip.boundingBox())!.y - from.y)).toBeGreaterThan(30)
   const to = (await grip.boundingBox())!
-  expect(Math.round(to.y - from.y)).toBeGreaterThan(30)
   await grip.press('ArrowDown')
   await expect.poll(async () => (await grip.boundingBox())!.y).toBeGreaterThan(to.y + 1)
   await page.getByLabel('Text').fill('Hold on tight!')

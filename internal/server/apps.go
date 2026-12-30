@@ -34,6 +34,12 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		}
 		id, err := a.SaveCharacter(v)
 		return map[string]string{"id": id}, err
+	case "characters/patterns":
+		v, err := read[struct {
+			Keys  []string
+			Regex bool
+		}](r)
+		return map[string][]string{"unusable": cards.Unusable(v.Keys, v.Regex)}, err
 	case "characters/import":
 		v, err := read[struct{ File []byte }](r)
 		if err != nil {
@@ -70,8 +76,8 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 
 	case "chats/new":
 		v, err := read[struct {
-			Kind    string
-			Members []string
+			Kind, Persona string
+			Members       []string
 		}](r)
 		if err != nil {
 			return nil, err
@@ -80,7 +86,7 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			id, err := a.NewAssistantChat()
 			return map[string]string{"id": id}, err
 		}
-		id, err := a.NewChat(v.Members)
+		id, err := a.NewChat(v.Members, v.Persona)
 		return map[string]string{"id": id}, err
 	case "chats/*/change":
 		v, err := read[app.ChatChange](r)
@@ -138,6 +144,13 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			return nil, a.AskAgain(id, v.Message, *v.Text)
 		}
 		return nil, a.ChangeMessage(id, v.Message, v.Text, v.At)
+	case "chats/*/branch":
+		v, err := read[struct{ Message string }](r)
+		if err != nil {
+			return nil, err
+		}
+		id, err := a.Branch(id, v.Message)
+		return map[string]string{"id": id}, err
 	case "chats/*/stop":
 		a.StopReply(id)
 		return nil, nil

@@ -92,7 +92,7 @@ func (a *App) SwitchTo(ctx context.Context, name string) error {
 			return errors.New("pictures are still waiting, and another model would draw them. Let them finish or stop them first")
 		}
 	}
-	if !a.gate.idle() {
+	if !a.gates().draw.idle() {
 		a.mu.Unlock()
 		return errors.New("koboldcpp is still busy. Try again in a moment")
 	}

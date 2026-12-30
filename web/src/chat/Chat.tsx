@@ -4,11 +4,11 @@ import { Dialog } from '../Connect'
 import { stacks } from '../Gallery'
 import { useIncoming } from '../Import'
 import { go } from '../nav'
-import { Notes, useAutosave } from '../Shared'
+import { Notes, useAutosave, waitsForPicture } from '../Shared'
 import { Viewer } from '../Viewer'
 import type { Attachment, Chat as Whole, Message, Shape, State } from '../types'
 import { MOST_FILES, soundUpload, toUpload, type Upload } from './Attach'
-import { Drawn, Edit, useFollow, Versions } from './Conversation'
+import { Branch, Drawn, Edit, useFollow, Versions } from './Conversation'
 import { copy, Markdown } from './Markdown'
 import { Aloud, clock, joined, Mic, usualVoice, useRecorder, Voice } from './Sound'
 
@@ -70,7 +70,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
     follow.current = true
     change(m, { text, again: true })
   }
-  const waiting = reply?.step ? reply.step + '…' : reply && s.jobs.some((j) => j.status === 'running') ? 'Waiting for the current picture…' : 'Thinking…'
+  const waiting = reply?.step ? reply.step + '…' : reply && waitsForPicture(s) ? 'Waiting for the current picture…' : 'Thinking…'
   /** The question an answer belongs to. */
   const asked = (at: number) => messages.slice(0, at).findLast((m) => !m.who && !m.picture && !m.draw)
 
@@ -112,6 +112,7 @@ function Talk({ s, chat, onConnect }: { s: State; chat?: Whole; onConnect: () =>
                   <Versions m={m} onPick={(at) => change(m, { at })} />
                   <button className="quiet small" onClick={() => copy(shown)}>Copy</button>
                   {m === said.at(-1) && <button className="quiet small" disabled={!writes} onClick={() => { follow.current = true; change(m, { rewrite: true }) }}>Regenerate</button>}
+                  <Branch chat={chat!} m={m} app="chat" />
                   <button className="quiet small" onClick={() => remove(m, 'The message')}>Delete</button>
                   <Aloud key={m.at + shown} s={s} chat={chat!.id} m={m} />
                 </div>}

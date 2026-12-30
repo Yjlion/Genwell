@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,7 @@ type Prefs struct {
 	ShowAdult     bool              `json:"showAdult,omitempty"` // list uncensored models too
 	App           string            `json:"app,omitempty"`       // the one used last
 	Me            Me                `json:"me"`
+	Personas      []Persona         `json:"personas,omitempty"` // besides Me
 }
 
 // Choice is what a person decided about one image model.
@@ -105,10 +107,11 @@ type App struct {
 	jobs          []*job
 	done          []doneView // the latest jobs that are over, oldest first
 	seq           int64
-	wake          chan struct{}
+	wake          [lanes]chan struct{}
+	working       [lanes]bool
 	queueTimer    *time.Timer // set while the queue has changes to save
 	queueShut     bool
-	gate          gate
+	allGates      map[string]*gate              // by computer or service
 	replies       map[string]*reply             // being written, by chat
 	recalls       map[string]context.CancelFunc // chats being summarised
 	matching      sync.Mutex                    // held while a voice is chosen for a character
@@ -148,9 +151,12 @@ func New(dataDir, version string) (*App, error) {
 		return nil, err
 	}
 	a := &App{Version: version, DataDir: dataDir, Lib: lib, people: people, chats: chats, comics: comics, trash: bin,
-		replies: map[string]*reply{}, recalls: map[string]context.CancelFunc{}, pages: map[string][][]byte{}, wake: make(chan struct{}, 1), subs: map[chan []byte]bool{},
+		replies: map[string]*reply{}, recalls: map[string]context.CancelFunc{}, pages: map[string][][]byte{}, allGates: map[string]*gate{}, subs: map[chan []byte]bool{},
 		NewHorde: horde.New, NewCloud: cloud.New, ProbeEvery: 4 * time.Second, keys: map[string]string{},
 		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
+	for i := range a.wake {
+		a.wake[i] = make(chan struct{}, 1)
+	}
 	if b, err := os.ReadFile(a.prefsFile()); err == nil {
 		_ = json.Unmarshal(b, &a.prefs)
 		_ = os.Chmod(a.prefsFile(), 0o600) // older versions let others read it
@@ -215,9 +221,11 @@ func (a *App) Start() {
 	a.useSpeaker(nil, nil)
 	a.mu.Unlock()
 	a.look()
-	a.wg.Add(2)
+	a.wg.Add(1 + lanes)
 	go a.monitor()
-	go a.work()
+	for i := range lanes {
+		go a.work(i)
+	}
 }
 
 // Close stops everything, telling the server to stop drawing too.
@@ -259,10 +267,10 @@ func (a *App) monitor() {
 			a.look()
 		}
 		a.mu.Lock()
-		b, status, kind := a.b, a.conn.Status, a.conn.Caps.Kind
+		b, status, kind, idle := a.b, a.conn.Status, a.conn.Caps.Kind, a.gates().draw.idle()
 		a.mu.Unlock()
 		// koboldcpp answers while busy, but there is no need to bother it.
-		if b != nil && status != "password" && (status != "online" || a.gate.idle()) {
+		if b != nil && status != "password" && (status != "online" || idle) {
 			caps, err := b.Probe(a.ctx)
 			if errors.Is(err, backend.ErrOffline) && status == "online" && misses < 1 {
 				misses++ // forgive one hiccup
@@ -493,13 +501,14 @@ func (a *App) SetAuto(check, fix bool) {
 // Options are switches that only change how Genwell itself behaves. Nil means
 // unchanged.
 type Options struct {
-	OpenTab     *bool   `json:"openTab"`
-	RightAway   *bool   `json:"rightAway"`
-	QuitOnClose *bool   `json:"quitOnClose"`
-	App         *string `json:"app"`
-	Me          *Me     `json:"me"`
-	Theme       *string `json:"theme"`
-	ShowAdult   *bool   `json:"showAdult"`
+	OpenTab     *bool      `json:"openTab"`
+	RightAway   *bool      `json:"rightAway"`
+	QuitOnClose *bool      `json:"quitOnClose"`
+	App         *string    `json:"app"`
+	Me          *Me        `json:"me"`
+	Personas    *[]Persona `json:"personas"`
+	Theme       *string    `json:"theme"`
+	ShowAdult   *bool      `json:"showAdult"`
 }
 
 // SetOptions stores them.
@@ -520,6 +529,14 @@ func (a *App) SetOptions(o Options) {
 	}
 	if o.Me != nil {
 		a.prefs.Me = *o.Me
+	}
+	if o.Personas != nil {
+		a.prefs.Personas = slices.Clone(*o.Personas)
+		for i := range a.prefs.Personas {
+			if p := &a.prefs.Personas[i]; p.ID == "" {
+				p.ID = library.NewID()
+			}
+		}
 	}
 	if o.Theme != nil && (*o.Theme == "" || *o.Theme == "light" || *o.Theme == "dark") {
 		a.prefs.Theme = *o.Theme
@@ -574,12 +591,13 @@ type publicPrefs struct {
 	Services    []publicService `json:"services"`
 	App         string          `json:"app"`
 	Me          Me              `json:"me"`
+	Personas    []Persona       `json:"personas"`
 	Theme       string          `json:"theme"`
 	ShowAdult   bool            `json:"showAdult"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me, a.prefs.Theme, a.prefs.ShowAdult}
+	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me, append([]Persona{}, a.prefs.Personas...), a.prefs.Theme, a.prefs.ShowAdult}
 }
 
 // Subscribe returns a stream of events, starting with the full state.
