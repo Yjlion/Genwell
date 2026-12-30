@@ -25,6 +25,12 @@ Change anything you like before drawing. **Write a new script** starts again. Wi
 
 [Faces vary](characters.md#will-they-look-the-same-every-time) between panels with some image models.
 
+## Photo and magazine
+
+With the art style **Photo**, the panels look like stills from a film. **Magazine** asks for glossy, well-lit photos and also changes the pages: no black borders, plain lettering, and a cover that fills the page with a large title.
+
+**Page look** changes only the pages, so you can put a drawn comic in a magazine, or photos in a comic book. Nothing is drawn again. How real the photos look depends on the image model.
+
 ## Speech bubbles
 
 Genwell adds the lettering itself, because image models garble text. There is speech, thought, shout, caption and title. Drag a bubble to move it, and drag the dot at the end of its tail to whoever is speaking. The arrow keys work too.

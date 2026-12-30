@@ -345,6 +345,10 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 		req.Negative = ""
 	}
 
+	if p := j.proposal; p != nil && conn.Profile.WordsOnly && (p.Kind == fix.Area || p.Kind == fix.Redraw) {
+		return conn.wordsOnly()
+	}
+
 	var patch *fix.Patch
 	switch p := j.proposal; {
 	case p == nil && len(j.refs) > 0:
@@ -577,6 +581,9 @@ func (a *App) propose(ctx context.Context, t ai.Chatter, conn Conn, im library.I
 		if im.Prompt == "" {
 			im.Prompt, _ = describe(ctx, t, conn, small)
 			im.Negative = conn.Negative
+		}
+		if conn.Profile.WordsOnly { // the only thing it can do
+			p.Kind, p.Why = fix.Reprompt, conn.Caps.ImageModel+" cannot be given a picture. This draws a new one from a description of yours."
 		}
 		if im.Prompt == "" { // left for the person to fill in
 			return p
@@ -905,6 +912,8 @@ func (a *App) edit(id string, r EditRequest, place func(*library.Image)) error {
 	}
 	var j *job
 	switch {
+	case conn.Profile.WordsOnly && (len(r.Mask) > 0 || im.Mode == imported):
+		return conn.wordsOnly()
 	case len(r.Mask) > 0:
 		mask, err := fix.DecodeMask(r.Mask, im.Settings.Width, im.Settings.Height)
 		if err != nil {

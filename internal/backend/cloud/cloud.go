@@ -51,6 +51,7 @@ type Service struct {
 	Passes  bool     `json:"passes,omitempty"`  // it passes requests on to other companies
 	Free    bool     `json:"free,omitempty"`    // some of its text models and voices cost nothing
 	Speech  bool     `json:"speech,omitempty"`  // it can read aloud and take dictation
+	Offer   bool     `json:"offer,omitempty"`   // it has a subscription that includes some of its text models
 
 	base       string
 	imageModel string
@@ -87,7 +88,7 @@ var services = []Service{
 	{ID: "openrouter", Name: "OpenRouter", base: "https://openrouter.ai/api", Passes: true, Free: true, Speech: true,
 		imageModel: "google/gemini-nano-banana-3", chatModel: "google/gemini-3.8-flash", freeModel: "openrouter/free",
 		voiceModel: "hexgrad/kokoro-82m", freeVoice: "fish-audio/s3-pro:free", earModel: "openai/whisper-large-v3-turbo"},
-	{ID: "nanogpt", Name: "NanoGPT", base: "https://nano-gpt.com/api", Passes: true, Speech: true,
+	{ID: "nanogpt", Name: "NanoGPT", base: "https://nano-gpt.com/api", Passes: true, Speech: true, Offer: true,
 		imageModel: "nano-banana-3", chatModel: "google/gemini-3.8-flash",
 		voiceModel: "Kokoro-82m", earModel: "Whisper-Large-V3"},
 	{ID: "plugsky", Name: "Plugsky", base: "https://api.plugsky.com", Plan: true,
@@ -116,6 +117,7 @@ type Config struct {
 	EarModel   string // or NoEars
 	Free       bool   // only text models that cost nothing
 	FreeSpeech bool   // the same for reading aloud
+	Included   bool   // only text models that a subscription includes
 }
 
 // Client is a connection to one service.
@@ -419,6 +421,7 @@ func (c *Client) look(ctx context.Context) (backend.Caps, error) {
 		}
 	}
 	c.choose(&caps)
+	caps.MarkAdult()
 	return caps, nil
 }
 
@@ -426,7 +429,7 @@ func (c *Client) look(ctx context.Context) (backend.Caps, error) {
 func (c *Client) choose(caps *backend.Caps) {
 	s := c.Service
 	var im, ch string
-	im, caps.Models = pick(caps.Models, c.chosen.ImageModel, s.imageModel)
+	im, caps.Models = pick(caps.Models, c.chosen.ImageModel, s.imageModel, caps.Adult...)
 	chosen, usual := c.chosen.ChatModel, s.chatModel
 	if c.chosen.Free {
 		usual = s.freeModel
@@ -434,7 +437,10 @@ func (c *Client) choose(caps *backend.Caps) {
 			chosen = "" // and never one that costs money instead
 		}
 	}
-	ch, caps.TextModels = pick(caps.TextModels, chosen, usual)
+	if c.chosen.Included && !slices.Contains(caps.TextModels, chosen) {
+		chosen = ""
+	}
+	ch, caps.TextModels = pick(caps.TextModels, chosen, usual, caps.Adult...)
 	c.image.Store(&im)
 	c.chat.Store(&ch)
 	caps.ImageModel, caps.TextModel = im, ch
@@ -442,8 +448,9 @@ func (c *Client) choose(caps *backend.Caps) {
 
 // pick decides on a model. A usual one that has been retired makes way for the
 // one with the most similar name; some services do not list every model, so an empty list says
-// nothing.
-func pick(list []string, chosen, usual string) (string, []string) {
+// nothing. Those in avoid, and other uncensored ones, only make way for it if
+// there is nothing else.
+func pick(list []string, chosen, usual string, avoid ...string) (string, []string) {
 	slices.Sort(list)
 	list = slices.Compact(list)
 	want := first(chosen, usual)
@@ -451,10 +458,10 @@ func pick(list []string, chosen, usual string) (string, []string) {
 		return want, list
 	}
 	if chosen == "" && len(list) > 0 {
-		best := list[0]
+		best, score := list[0], -1
 		for _, m := range list { // the last of equals, because names end in version numbers
-			if alike(m, usual) >= alike(best, usual) {
-				best = m
+			if n := alike(m, usual); n >= score && !slices.Contains(avoid, m) && !backend.AdultName(m) {
+				best, score = m, n
 			}
 		}
 		return best, list
@@ -479,6 +486,9 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 	if len(r.Schema) > 0 {
 		r.System += "\nReply with one JSON object only, matching this JSON schema:\n" + string(r.Schema)
 	}
+	if err := c.covered(ctx); err != nil {
+		return "", err
+	}
 	r.MaxTokens += roomToThink
 	if c.responds() {
 		return c.respond(ctx, r)
@@ -499,6 +509,16 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 		return c.answer("", false)
 	}
 	return c.answer(out.Choices[0].Message.Content, refused.MatchString(out.Choices[0].Finish))
+}
+
+// covered makes sure that the models of a subscription are known before one is
+// asked, because any other would be charged.
+func (c *Client) covered(ctx context.Context) error {
+	if !c.chosen.Included || c.list.Load() != nil {
+		return nil
+	}
+	_, err := c.Probe(ctx)
+	return err
 }
 
 // responds reports whether the service has the newer interface that OpenAI and

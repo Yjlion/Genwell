@@ -339,6 +339,9 @@ func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
 				"problem": "The left hand has six fingers.", "kind": "anatomy", "severity": "major", "confidence": "high", "local": true,
 				"box": map[string]int{"left": 18, "top": 58, "right": 36, "bottom": 76}, "edit": "Give the left hand five natural fingers", "redraw": "a relaxed left hand with five fingers"}}}
 		}
+	case strings.Contains(format, `"voice"`): // the last one offered
+		list := strings.Split(strings.TrimSpace(user), "\n")
+		out = map[string]any{"voice": list[len(list)-1]}
 	case strings.Contains(format, `"query"`):
 		query := "tide times harbour today"
 		if strings.Contains(user, "unicorns") {

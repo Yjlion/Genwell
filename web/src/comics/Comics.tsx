@@ -10,7 +10,7 @@ import { Viewer } from '../Viewer'
 import type { ComicInfo, Picture, State } from '../types'
 import { PageView } from './PageView'
 import { PanelForm } from './PanelForm'
-import { blankDoc, blankPanel, drawPage, fontReady, layoutOf, layouts, letter, newID, papers, rects, type Doc, type Page, type Panel, type Paper } from './page'
+import { blankDoc, blankPanel, drawPage, fontReady, layoutOf, layouts, letter, looks, newID, papers, rects, type Doc, type Look, type Page, type Panel, type Paper } from './page'
 
 type Props = { s: State; id: string; onConnect: () => void }
 type Saved = ComicInfo & { doc: Doc }
@@ -54,7 +54,12 @@ export function shownIn(p: Panel, st?: Stack): Picture | undefined {
   return chosen && last && p.picked && last.created <= p.picked ? chosen : last
 }
 
-const comicStyles = ['Comic book', 'Manga, black and white', 'Watercolour', 'Newspaper strip', 'Film noir ink', 'Children’s book']
+/** What an image model is told instead of these names. "Magazine cover" would make it paint lettering. */
+const photographic: Record<string, string> = {
+  Photo: 'Realistic photo, like a still from a film, natural skin and light',
+  Magazine: 'Glossy editorial photo, professional studio lighting, fashion photography, sharp focus, rich colours',
+}
+const comicStyles = ['Comic book', 'Photo', 'Magazine', 'Manga, black and white', 'Watercolour', 'Newspaper strip', 'Film noir ink', 'Children’s book']
 const varied = [4, 5, 3, 4, 6, 3]
 type ScriptPage = { panels: { shot: string; scene: string; cast: string[]; words: { kind: string; who: string; text: string }[] }[] }
 
@@ -128,7 +133,8 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
       setTitle(name)
       const pages: Page[] = []
       if (doc.cover) {
-        pages.push({ id: newID(), layout: '1', panels: [{ ...blankPanel(), shot: 'dramatic cover composition', scene: `Cover of a comic: ${doc.idea}`, cast: people.slice(0, 3).map((c) => c.name),
+        const photo = /photo|magazine/i.test(doc.style) // the word "comic" would turn it into a drawing
+        pages.push({ id: newID(), layout: '1', panels: [{ ...blankPanel(), shot: photo ? 'dramatic full-length composition' : 'dramatic cover composition', scene: `${photo ? 'The main characters of this story, together' : 'Cover of a comic'}: ${doc.idea}`, cast: people.slice(0, 3).map((c) => c.name),
           bubbles: [{ id: newID(), kind: 'title', who: '', text: name, x: 0.5, y: 0.13, w: 0.86, tx: 0.5, ty: 0.5, size: 1 }] }] })
       }
       setDoc((d) => ({ ...d, cast: people, pages }))
@@ -157,11 +163,11 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
     await attempt(async () => {
       await flush()
       for (const { page: n, panel: p, place } of list) {
-        const [, , w, h] = rects(doc.pages[n], 1000, doc.paper)[place]
+        const [, , w, h] = rects(doc.pages[n], 1000, doc.paper, doc.look)[place]
         const cast = doc.cast.filter((c) => p.cast.includes(c.name))
         await post('draw', {
           app: 'comics', owner: start.id, batch: p.id, title: `${title || 'Comic'}, page ${n + 1}, panel ${place + 1}`, shape: nearest(w, h), count: 1,
-          cast: cast.map((c) => ({ name: c.name, look: c.look, character: c.character ?? '' })), scene: p.scene, style: doc.style, shot: p.shot, prompt: p.prompt,
+          cast: cast.map((c) => ({ name: c.name, look: c.look, character: c.character ?? '' })), scene: p.scene, style: photographic[doc.style.trim()] ?? doc.style, shot: p.shot, prompt: p.prompt,
         })
       }
     })
@@ -209,13 +215,15 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
           <Cast s={s} doc={doc} set={set} />
           <div className="field"><label htmlFor="comic-style">Art style</label>
             <input id="comic-style" value={doc.style} onChange={(e) => set({ style: e.target.value })} />
-            <Chips options={comicStyles} value={doc.style} onPick={(style) => set({ style })} /></div>
+            <Chips options={comicStyles} value={doc.style} onPick={(style) => set({ style, look: style === 'Magazine' ? 'magazine' : 'comic' })} /></div>
           <div className="field inline"><label htmlFor="pages">Pages</label>
             <input id="pages" className="short" type="number" min={1} max={24} value={doc.pageCount} onChange={(e) => set({ pageCount: Math.max(1, Math.min(24, parseInt(e.target.value) || 1)) })} /></div>
           <div className="field inline"><label htmlFor="per">Panels on each page</label>
             <select id="per" className="short" value={doc.perPage} onChange={(e) => set({ perPage: +e.target.value })}><option value={0}>Varied</option>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}</select></div>
           <div className="field inline"><label htmlFor="paper">Paper</label>
             <select id="paper" className="short" value={doc.paper} onChange={(e) => set({ paper: e.target.value as Paper })}>{Object.entries(papers).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}</select></div>
+          <div className="field inline"><label htmlFor="look">Page look</label>
+            <select id="look" className="short" value={doc.look} onChange={(e) => set({ look: e.target.value as Look })}>{Object.entries(looks).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></div>
           <label className="switch"><input type="checkbox" checked={doc.cover} onChange={(e) => set({ cover: e.target.checked })} />Add a cover</label>
           <div className="actions">
             {busy ? <button className="wide" onClick={() => abort.current?.abort()}><i className="spin" />{busy}… Cancel</button>
@@ -258,7 +266,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
             <button className="quiet small" disabled={!!busy} onClick={removePage}>Delete page</button>
           </div>
           <div className="easel">
-            <PageView page={page} paper={doc.paper} pictureOf={pictureOf} stackOf={stackOf} selected={selected} onSelect={pick} onPanel={setPanel} />
+            <PageView page={page} paper={doc.paper} look={doc.look} pictureOf={pictureOf} stackOf={stackOf} selected={selected} onSelect={pick} onPanel={setPanel} />
             <div className="side">
               <button disabled={!canDraw || !onPage.length} onClick={() => drawAll(onPage)}>Draw this page</button>
               <span className="hint">Layout</span>
@@ -371,7 +379,7 @@ function Export({ doc, id, missing, pictureOf, flush, onClose }: { doc: Doc; id:
       setBusy(`Page ${n + 1} of ${doc.pages.length}`)
       const pics = new Map<string, ImageBitmap>()
       for (const p of doc.pages[n].panels) { const pic = pictureOf(p); if (pic) pics.set(p.id, await load(pic.id)) }
-      drawPage(c, doc.pages[n], canvas.width, doc.paper, (p) => pics.get(p.id))
+      drawPage(c, doc.pages[n], canvas.width, doc.paper, doc.look, (p) => pics.get(p.id))
       pics.forEach((b) => b.close())
       const url = canvas.toDataURL(format === 'png' ? 'image/png' : 'image/jpeg', 0.92)
       await post(`comics/${id}/page`, { n, page: url.split(',')[1] })

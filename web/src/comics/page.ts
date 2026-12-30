@@ -14,11 +14,13 @@ export type Panel = {
 export type Page = { id: string; layout: string; panels: Panel[] }
 export type Member = { id: string; name: string; look: string; character?: string }
 export type Paper = 'comic' | 'a4'
-export type Doc = { idea: string; style: string; pageCount: number; perPage: number; cover: boolean; paper: Paper; cast: Member[]; pages: Page[] }
+/** How the page itself looks: borders, gaps and lettering. */
+export type Look = 'comic' | 'magazine'
+export type Doc = { idea: string; style: string; look: Look; pageCount: number; perPage: number; cover: boolean; paper: Paper; cast: Member[]; pages: Page[] }
 
 export const newID = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
 export const blankPanel = (): Panel => ({ id: newID(), shot: '', scene: '', cast: [], bubbles: [], prompt: '', px: 0.5, py: 0.5 })
-export const blankDoc: Doc = { idea: '', style: 'Comic book', pageCount: 4, perPage: 0, cover: true, paper: 'comic', cast: [], pages: [] }
+export const blankDoc: Doc = { idea: '', style: 'Comic book', look: 'comic', pageCount: 4, perPage: 0, cover: true, paper: 'comic', cast: [], pages: [] }
 
 /** Width of the paper in mm, and its shape. */
 export const papers: Record<Paper, { name: string; mm: number; ratio: number }> = {
@@ -56,16 +58,18 @@ export const layouts: { id: string; rects: Rect[] }[] = [
 ]
 export const layoutOf = (id: string) => layouts.find((l) => l.id === id) ?? layouts[6]
 
-const margin = 0.045, gutter = 0.018 // of the page's width
+export const looks: Record<Look, string> = { comic: 'Comic book', magazine: 'Magazine' }
+const spaces: Record<Look, [margin: number, gutter: number]> = { comic: [0.045, 0.018], magazine: [0.035, 0.008] } // of the page's width
 /** Where the panels are, in pixels of a page this wide. */
-export function rects(page: Page, W: number, paper: Paper): Rect[] {
+export function rects(page: Page, W: number, paper: Paper, look: Look): Rect[] {
   const H = W * papers[paper].ratio
+  const [margin, gutter] = page.layout === '1' && look === 'magazine' ? [0, 0] : spaces[look] // a cover without a frame
   const m = margin * W, g = (gutter * W) / 2
   const w = W - 2 * m + 2 * g, h = H - 2 * m + 2 * g
   return layoutOf(page.layout).rects.map(([x, y, a, b]) => [m - g + x * w + g, m - g + y * h + g, a * w - 2 * g, b * h - 2 * g])
 }
 
-const family = '"Comic Neue", "Comic Sans MS", "Noto Sans", system-ui, sans-serif'
+const families: Record<Look, string> = { comic: '"Comic Neue", "Comic Sans MS", "Noto Sans", system-ui, sans-serif', magazine: '"Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Noto Sans", sans-serif' }
 export const fontReady = () => document.fonts.load(`700 20px "Comic Neue"`).then(() => {}, () => {})
 
 function wrap(c: CanvasRenderingContext2D, text: string, width: number): string[] {
@@ -90,28 +94,38 @@ function wrap(c: CanvasRenderingContext2D, text: string, width: number): string[
 
 type Laid = { lines: string[]; font: number; step: number; box: Rect }
 /** Measures a bubble. box is what it covers, without the tail. */
-export function lay(c: CanvasRenderingContext2D, b: Bubble, [x, y, w, h]: Rect, W: number): Laid {
-  const font = W * (b.kind === 'title' ? 0.075 : b.kind === 'caption' ? 0.0205 : 0.0215) * (b.size || 1)
-  c.font = `700 ${font}px ${family}`
+export function lay(c: CanvasRenderingContext2D, b: Bubble, [x, y, w, h]: Rect, W: number, look: Look): Laid {
+  const plain = look === 'magazine'
+  const font = W * (b.kind === 'title' ? (plain ? 0.105 : 0.075) : plain ? 0.0185 : b.kind === 'caption' ? 0.0205 : 0.0215) * (b.size || 1)
+  c.font = `${plain && b.kind !== 'title' && b.kind !== 'shout' ? 400 : 700} ${font}px ${families[look]}`
   const lines = wrap(c, b.kind === 'shout' || b.kind === 'title' ? b.text.toUpperCase() : b.text, b.w * w)
-  const step = font * (b.kind === 'title' ? 1.05 : 1.2)
+  const step = font * (b.kind === 'title' ? (plain ? 0.95 : 1.05) : plain ? 1.32 : 1.2)
   const tw = Math.max(font, ...lines.map((l) => c.measureText(l).width)), th = lines.length * step
-  const [fx, fy, pad] = b.kind === 'caption' ? [1, 1, 0.9] : b.kind === 'title' ? [1, 1, 0.3] : b.kind === 'shout' ? [1.35, 1.5, 1.4] : [1.18, 1.3, 1.1]
+  const [fx, fy, pad] = plain && b.kind !== 'title' ? [1, 1, 1.3] : b.kind === 'caption' ? [1, 1, 0.9] : b.kind === 'title' ? [1, 1, 0.3] : b.kind === 'shout' ? [1.35, 1.5, 1.4] : [1.18, 1.3, 1.1]
   const bw = tw * fx + font * pad, bh = th * fy + font * pad * 0.8
   // Kept on the page, whatever the panel's size.
   const cx = Math.min(Math.max(x + b.x * w, bw / 2 + 4), W - bw / 2 - 4), cy = Math.max(y + b.y * h, bh / 2 + 4)
   return { lines, font, step, box: [cx - bw / 2, cy - bh / 2, bw, bh] }
 }
 
-function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number) {
+function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number, look: Look) {
   if (!b.text.trim()) return
-  const { lines, font, step, box: [x, y, w, h] } = lay(c, b, r, W)
+  const plain = look === 'magazine'
+  const { lines, font, step, box: [x, y, w, h] } = lay(c, b, r, W, look)
   const cx = x + w / 2, cy = y + h / 2, line = W * 0.0026
   const tx = r[0] + b.tx * r[2], ty = r[1] + b.ty * r[3]
   c.save()
   c.lineJoin = 'round'
   c.textAlign = 'center'
   c.textBaseline = 'middle'
+  if (b.kind === 'title' && plain) { // a masthead, readable on any picture
+    c.fillStyle = '#fff'
+    c.shadowColor = 'rgba(0, 0, 0, 0.55)'
+    c.shadowBlur = font * 0.25
+    lines.forEach((l, i) => c.fillText(l, cx, cy + (i - (lines.length - 1) / 2) * step))
+    c.restore()
+    return
+  }
   if (b.kind === 'title') {
     c.lineWidth = font * 0.22
     c.strokeStyle = '#111'
@@ -122,6 +136,7 @@ function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number) 
   }
   const shape = new Path2D()
   if (b.kind === 'caption') shape.rect(x, y, w, h)
+  else if (plain) shape.roundRect(x, y, w, h, b.kind === 'thought' ? Math.min(w, h) / 2 : font * 0.6)
   else if (b.kind === 'shout') {
     const n = 22
     for (let i = 0; i <= n * 2; i++) {
@@ -161,10 +176,12 @@ function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number) 
     }
   }
   // Outlined first and filled after, so that the parts become one.
-  c.strokeStyle = '#111'
-  c.lineWidth = line * 2
-  c.stroke(shape)
-  c.fillStyle = b.kind === 'caption' ? '#fff3c4' : '#fff'
+  if (!plain) {
+    c.strokeStyle = '#111'
+    c.lineWidth = line * 2
+    c.stroke(shape)
+  }
+  c.fillStyle = b.kind === 'caption' && !plain ? '#fff3c4' : '#fff'
   c.fill(shape, 'nonzero')
   c.fillStyle = '#111'
   lines.forEach((l, i) => c.fillText(l, cx, cy + (i - (lines.length - 1) / 2) * step + font * 0.04))
@@ -172,11 +189,11 @@ function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number) 
 }
 
 /** Draws a page as wide as W. Pictures that are missing stay grey. */
-export function drawPage(c: CanvasRenderingContext2D, page: Page, W: number, paper: Paper, picture: (p: Panel) => CanvasImageSource & { width: number; height: number } | undefined) {
+export function drawPage(c: CanvasRenderingContext2D, page: Page, W: number, paper: Paper, look: Look, picture: (p: Panel) => CanvasImageSource & { width: number; height: number } | undefined) {
   const H = Math.round(W * papers[paper].ratio)
   c.fillStyle = '#fff'
   c.fillRect(0, 0, W, H)
-  const places = rects(page, W, paper)
+  const places = rects(page, W, paper, look)
   places.forEach(([x, y, w, h], i) => {
     const p = page.panels[i]
     const im = p && picture(p)
@@ -192,11 +209,12 @@ export function drawPage(c: CanvasRenderingContext2D, page: Page, W: number, pap
       c.drawImage(im, x - (im.width * k - w) * p.px, y - (im.height * k - h) * p.py, im.width * k, im.height * k)
     }
     c.restore()
+    if (look === 'magazine') return
     c.strokeStyle = '#111'
     c.lineWidth = W * 0.0035
     c.strokeRect(x, y, w, h)
   })
-  places.forEach((r, i) => page.panels[i]?.bubbles.forEach((b) => drawBubble(c, b, r, W)))
+  places.forEach((r, i) => page.panels[i]?.bubbles.forEach((b) => drawBubble(c, b, r, W, look)))
 }
 
 /** Lettering from a script, spread so that it reads from the top left. */

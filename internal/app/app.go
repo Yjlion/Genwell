@@ -46,8 +46,9 @@ type Prefs struct {
 	Think         string            `json:"think,omitempty"`  // paid service that writes and checks; empty = whatever draws
 	Speech        string            `json:"speech,omitempty"` // service that reads aloud and takes dictation; empty = koboldcpp
 	Services      map[string]Saved  `json:"services,omitempty"`
-	Theme         string            `json:"theme,omitempty"` // light or dark; empty = like the system
-	App           string            `json:"app,omitempty"`   // the one used last
+	Theme         string            `json:"theme,omitempty"`     // light or dark; empty = like the system
+	ShowAdult     bool              `json:"showAdult,omitempty"` // list uncensored models too
+	App           string            `json:"app,omitempty"`       // the one used last
 	Me            Me                `json:"me"`
 }
 
@@ -107,6 +108,7 @@ type App struct {
 	gate          gate
 	replies       map[string]*reply             // being written, by chat
 	recalls       map[string]context.CancelFunc // chats being summarised
+	matching      sync.Mutex                    // held while a voice is chosen for a character
 	pages         map[string][][]byte           // of comics being exported
 	subs          map[chan []byte]bool
 	ctx           context.Context
@@ -325,6 +327,7 @@ func (a *App) describe(detect bool) {
 	c.Profile = models.Get(c.Detection.Family, c.Detection.Fast, c.Detection.Steps)
 	if c.Service != "" {
 		c.Profile = models.Cloud(c.server())
+		c.Profile.Edits, c.Profile.WordsOnly = !c.Caps.WordsOnly, c.Caps.WordsOnly
 	}
 	c.Override = choice.Override
 	c.Auto = models.Resolve(c.Profile, models.Override{}, c.Caps, "square")
@@ -478,6 +481,7 @@ type Options struct {
 	App         *string `json:"app"`
 	Me          *Me     `json:"me"`
 	Theme       *string `json:"theme"`
+	ShowAdult   *bool   `json:"showAdult"`
 }
 
 // SetOptions stores them.
@@ -501,6 +505,9 @@ func (a *App) SetOptions(o Options) {
 	}
 	if o.Theme != nil && (*o.Theme == "" || *o.Theme == "light" || *o.Theme == "dark") {
 		a.prefs.Theme = *o.Theme
+	}
+	if o.ShowAdult != nil {
+		a.prefs.ShowAdult = *o.ShowAdult
 	}
 	a.savePrefs()
 	a.emit("prefs", a.publicPrefs())
@@ -550,10 +557,11 @@ type publicPrefs struct {
 	App         string          `json:"app"`
 	Me          Me              `json:"me"`
 	Theme       string          `json:"theme"`
+	ShowAdult   bool            `json:"showAdult"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me, a.prefs.Theme}
+	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me, a.prefs.Theme, a.prefs.ShowAdult}
 }
 
 // Subscribe returns a stream of events, starting with the full state.

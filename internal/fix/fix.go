@@ -75,7 +75,7 @@ func Choose(issues []ai.Issue, p models.Profile) Proposal {
 		return Proposal{Kind: Edit, Instruction: strings.Join(edits, " ") + " Keep everything else exactly the same.",
 			Why: p.Name + " can edit pictures, so only the problem changes."}
 	}
-	if local && len(issues) > 0 && union.Valid() && union.Share() <= maxLocal {
+	if !p.WordsOnly && local && len(issues) > 0 && union.Valid() && union.Share() <= maxLocal {
 		return Proposal{Kind: Area, Box: &union, AreaPrompt: strings.Join(areas, ", "),
 			Why: "The problem is in one spot, so only that area is redrawn."}
 	}

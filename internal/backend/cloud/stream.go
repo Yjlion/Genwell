@@ -13,6 +13,9 @@ import (
 // Stream answers piece by piece. Like Chat, it never asks twice, because each
 // request can cost money.
 func (c *Client) Stream(ctx context.Context, r backend.ChatRequest, piece func(string)) (string, error) {
+	if err := c.covered(ctx); err != nil {
+		return "", err
+	}
 	r.MaxTokens += roomToThink
 	url, body, read := c.chatBase()+"/chat/completions", map[string]any(nil), kobold.ReadDeltas
 	if c.responds() {

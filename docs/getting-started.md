@@ -84,7 +84,7 @@ Once connected, you can choose the **Image model** and the **Text model**. Type 
 You need an **API key** from your account with the service. For Gemini, make one in [Google AI Studio](https://aistudio.google.com/). Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
 
 - **OpenRouter** gives access to models of many companies with one key. Genwell lists the image models that can both draw and edit, and all text models. Some of them are [free](#free-text-models).
-- **NanoGPT** also gives access to models of many companies with one key, paid from a balance. Genwell lists the image models that can both draw and edit.
+- **NanoGPT** also gives access to models of many companies with one key, paid from a balance or partly by a [subscription](#nanogpt-subscription). Genwell lists every image model that draws from words. Tools such as upscalers and background removers are left out. Many models there only read words: they cannot change a picture or be shown a portrait, so a fix draws the whole picture again and faces vary more.
 - **Plugsky** is a subscription with a free plan. The free plan has a daily limit, and can write and check but not draw. When Plugsky edits or draws characters, it sees only one picture, so it knows what only one of them looks like.
 
 ### Free text models
@@ -94,6 +94,16 @@ OpenRouter has text models that cost nothing, and which ones changes from day to
 - You still need an API key. OpenRouter allows about 20 free requests a minute and 50 a day, or 1,000 a day once you have bought 10 credits. It can change these limits.
 - Companies that offer free models may keep what you send, and train on it.
 - OpenRouter has no free image models, so pictures still cost money when it draws them. You can draw with koboldcpp and only write with OpenRouter.
+
+### NanoGPT subscription
+
+NanoGPT has no free models, but its subscription includes many text models. If you have one, tick **Only text models in my subscription** to see only those. Genwell then never changes to one outside it by itself. Pictures and speech still cost money, and past the limits of your subscription NanoGPT may charge your balance.
+
+### Uncensored and NSFW models
+
+These are hidden from the lists of models at first, and the list says how many. Tick **Show uncensored and NSFW models** under **Connection** to see them. They may write or draw things for adults, even unasked.
+
+Genwell goes by what the service says and by the name of the model, so it may miss some. NanoGPT also marks some well-known image models because they allow such pictures. The switch only changes the lists: it does not make a model stricter or less strict. A model you already use stays in the list.
 
 ### Speech from a service
 
@@ -108,7 +118,7 @@ On OpenRouter, **Only free voices** uses voice models that cost nothing. It has 
 - **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
 - A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
 
-**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. So are the pictures and the text of the files you attach in Chat, the words of attached sound, and what a web search found. A service for speech gets the messages it reads aloud, what you dictate and the sounds you attach. OpenRouter and NanoGPT pass them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
+**Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. So are the pictures and the text of the files you attach in Chat, the words of attached sound, and what a web search found. A service that writes also gets the description of a character when it chooses their voice. A service for speech gets the messages it reads aloud, what you dictate and the sounds you attach. OpenRouter and NanoGPT pass them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
 
 Genwell also tells OpenRouter its own name and website with each request, so OpenRouter counts what you use in its [public app rankings](https://openrouter.ai/apps). The rankings show totals for Genwell, not who used it or what was sent.
 

@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/yjlion/genwell/internal/ai"
 	"github.com/yjlion/genwell/internal/backend"
 	"github.com/yjlion/genwell/internal/backend/cloud"
+	"github.com/yjlion/genwell/internal/cards"
+	"github.com/yjlion/genwell/internal/models"
 )
 
 // voice reads aloud and writes down what is said: koboldcpp, or a service.
@@ -234,8 +238,97 @@ func (a *App) Voices(ctx context.Context) (list []string, err error) {
 	return v.Voices(ctx) // it answers while busy
 }
 
-// Aloud reads a message, and returns a sound file and its type.
-func (a *App) Aloud(ctx context.Context, id, message, voiceName string) (sound []byte, kind string, err error) {
+// speechModel is what reads aloud, to remember voices by.
+func (c Conn) speechModel() string {
+	if c.Speaker != nil {
+		return c.Speaker.Voice
+	}
+	return "koboldcpp"
+}
+
+// patience is the longest a message waits for a voice to be chosen, which may
+// have to wait for a picture.
+const patience = time.Minute
+
+// voiceFor is the voice of a character: the one a person chose, if this speech
+// model has it, or else one that suits them. That is chosen once for each
+// speech model. Whenever this is not possible, it is the usual one.
+func (a *App) voiceFor(ctx context.Context, c Chat, who, usual string) string {
+	person, ok := a.people.Get(who)
+	if !ok {
+		return usual
+	}
+	voices, err := a.Voices(ctx)
+	if (err != nil || len(voices) == 0) && person.Voice != "" { // they are unknown, not missing
+		return person.Voice
+	} else if err != nil || len(voices) == 0 {
+		return usual
+	}
+	_, conn, err := a.online()
+	if err != nil {
+		return usual
+	}
+	model := conn.speechModel()
+	own := func(p cards.Character) string {
+		for _, v := range []string{p.Voice, p.Matched[model]} {
+			if v != "" && slices.Contains(voices, v) {
+				return v
+			}
+		}
+		return ""
+	}
+	if v := own(person); v != "" {
+		return v
+	}
+	if len(voices) == 1 || !conn.Caps.Text {
+		return usual
+	}
+	a.matching.Lock()
+	defer a.matching.Unlock()
+	if person, ok = a.people.Get(who); !ok {
+		return usual
+	}
+	if v := own(person); v != "" { // chosen while waiting
+		return v
+	}
+	var taken []string
+	for _, m := range c.Members {
+		if other, ok := a.people.Get(m); ok && m != who {
+			if v := own(other); v != "" {
+				taken = append(taken, v)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	match := ""
+	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) (err error) {
+		match, err = ai.MatchVoice(ctx, t, ai.Actor{Name: person.Name, About: person.About, Personality: person.Personality, Examples: person.Greeting}, person.Look, voices, taken)
+		return
+	})
+	if err != nil {
+		return usual
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now, ok := a.people.Get(who)
+	if !ok || now.Name != person.Name || now.About != person.About || now.Personality != person.Personality || now.Look != person.Look {
+		return match // changed meanwhile, so it is chosen again next time
+	}
+	now.Matched = maps.Clone(now.Matched) // copies share it
+	if now.Matched == nil {
+		now.Matched = map[string]string{}
+	}
+	now.Matched[model] = match
+	if a.people.Put(who, now) == nil {
+		a.emit("character", now)
+	}
+	return match
+}
+
+// Aloud reads a message, and returns a sound file and its type. usual is the
+// voice for everyone who has none of their own.
+func (a *App) Aloud(ctx context.Context, id, message, usual string) (sound []byte, kind string, err error) {
 	c, err := a.Chat(id)
 	if err != nil {
 		return nil, "", err
@@ -248,6 +341,7 @@ func (a *App) Aloud(ctx context.Context, id, message, voiceName string) (sound [
 	if text == "" {
 		return nil, "", errors.New("there is nothing to read aloud in this answer")
 	}
+	voiceName := a.voiceFor(ctx, c, c.Messages[i].Who, usual) // before extras, which may hold the same gate
 	var parts [][]byte
 	err = a.extras(ctx, func(c backend.Caps) bool { return c.Speak }, errNoVoice, func(v voice) error {
 		size := 400

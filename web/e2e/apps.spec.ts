@@ -1,6 +1,6 @@
 // Tests of the home screen, Characters, Roleplay and Comics.
 import type { Page } from '@playwright/test'
-import { readFileSync, readdirSync } from 'node:fs'
+import { copyFileSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Rig } from './rig'
 
@@ -149,6 +149,24 @@ test('roleplay: dictate, read aloud, download', async ({ rig }) => {
   // The microphone and the voice go away with the models.
   await rig.options({ NoVoice: true })
   await expect(button(page, 'Dictate')).toHaveCount(0, { timeout: 15_000 })
+})
+
+test('a character gets a voice that suits them', async ({ rig }) => {
+  const { page, shot } = rig
+  await build(rig)
+  const choice = page.getByRole('combobox', { name: /^Voice/ })
+  await expect(choice.locator('option').first()).toHaveText('Match automatically')
+  const last = (await choice.locator('option').last().textContent())!
+  await button(page, 'Chat with Mira').click()
+  const tts = async () => (await rig.requests()).extras.filter((e) => e.path.endsWith('/tts'))
+  await button(page, 'Read aloud').click()
+  await expect.poll(async () => (await tts()).length).toBe(1)
+  expect((await tts())[0].voice).toBe(last) // the stand-in always chooses the last one
+  await nav(page, 'Characters').click()
+  await page.getByRole('link', { name: /Mira/ }).click()
+  await expect(choice.locator('option').first()).toHaveText(`Match automatically (${last})`)
+  await choice.scrollIntoViewIfNeeded()
+  await shot('extra/voice-matched')
 })
 
 test('an online service speaks and listens', async ({ rig }) => {
@@ -400,6 +418,48 @@ test('a comic, from an idea to a file', async ({ rig }) => {
     await p.screenshot({ path: join(process.env.SHOTS!, `extra/export-${n}.png`) })
     await p.close()
   })
+})
+
+test('a magazine looks like one, on the screen and in the file', async ({ rig }) => {
+  test.setTimeout(90_000)
+  const { page, shot, data } = rig
+  await rig.options({ CleanChecks: true })
+  await nav(page, 'Comics').click()
+  await button(page, 'New comic').click()
+  await page.getByLabel('What is it about?').fill('Two old friends race a storm')
+  await button(page, 'Magazine').click()
+  await page.getByLabel('Pages', { exact: true }).fill('1')
+  await button(page, 'Write the script').click()
+  await expect(page.getByRole('heading', { name: 'Page 2' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Pages' }).click()
+  await expect(page.getByLabel('Page look')).toHaveValue('magazine')
+  await button(page, /^Draw everything/).click()
+  await expect(button(page, 'Draw everything')).toBeDisabled()
+  await expect.poll(async () => (await rig.requests()).images.length, { timeout: 40_000 }).toBe(5)
+  const drawn = (await rig.requests()).images
+  for (const i of drawn) expect(i.prompt).toContain('editorial photo')
+  expect(drawn.some((i) => /comic/i.test(i.prompt))).toBe(false)
+  await shot('extra/magazine-cover')
+  await button(page, 'Page 2').click()
+  await expect(page.locator('.cell .progress')).toHaveCount(0)
+  await shot('extra/magazine-page')
+  const save = async () => {
+    await button(page, 'Export').click()
+    await page.getByRole('radio', { name: 'PNG pages' }).check()
+    await page.getByRole('dialog').getByRole('button', { name: 'Export' }).click()
+    await expect(page.getByText(/^Saved as/)).toBeVisible({ timeout: 20_000 })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    return readdirSync(join(data, 'exports')).map((f) => join(data, 'exports', f))
+  }
+  const magazine = (await save())[0]
+  if (process.env.SHOTS) for (const n of [1, 2]) copyFileSync(join(magazine, `page-0${n}.png`), join(process.env.SHOTS, `extra/magazine-export-${n}.png`))
+  // The look can be changed by itself, and changes the file too.
+  await page.getByLabel('Page look').selectOption('comic')
+  await page.reload()
+  await expect(page.getByLabel('Page look')).toHaveValue('comic')
+  const comic = (await save()).find((f) => f !== magazine)!
+  expect(readFileSync(join(comic, 'page-02.png')).equals(readFileSync(join(magazine, 'page-02.png')))).toBe(false)
 })
 
 test('without a text model, everything can be done by hand', async ({ rig }) => {

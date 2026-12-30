@@ -71,9 +71,9 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
           <optgroup label="Services that need a key">{choices}</optgroup>
         </select>
       </label>
-      {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} checks={!conn.thinker} picks={[
-        { label: 'Image model', name: 'imageModel', value: c.imageModel, list: c.models },
-        ...(conn.thinker ? [] : [{ label: 'Text model', name: 'chatModel', value: c.textModel, list: c.textModels, blind: c.blind, help: 'Writes, chats, and looks for mistakes.' }]),
+      {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} checks={!conn.thinker} subscribed={!conn.thinker && c.subscribed} picks={[
+        { label: 'Image model', name: 'imageModel', value: c.imageModel, list: c.models, adult: c.adult, all: prefs.showAdult },
+        ...(conn.thinker ? [] : [{ label: 'Text model', name: 'chatModel', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult, help: 'Writes, chats, and looks for mistakes.' }]),
       ]} />}
       {(!draw || draw === 'horde') && <form onSubmit={(e) => { e.preventDefault(); go() }}>
         {!draw && <label className="field">
@@ -110,8 +110,8 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
         </select>
         <small>Writes prompts, plans sets and looks for mistakes.</small>
       </label>
-      {service(think) && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} picks={[
-        { label: 'Text model', name: 'chatModel', value: conn.thinker?.model ?? '', list: conn.thinker?.models, blind: conn.thinker?.blind },
+      {service(think) && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} subscribed={conn.thinker?.subscribed} picks={[
+        { label: 'Text model', name: 'chatModel', value: conn.thinker?.model ?? '', list: conn.thinker?.models, blind: conn.thinker?.blind, adult: conn.thinker?.adult, all: prefs.showAdult },
       ]} />}
 
       <label className="field">
@@ -142,13 +142,17 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
       {online && horde && (!draw || draw === 'horde') && c.models && (
         <label className="field">
           <span>Image model on AI Horde</span>
-          <select value={c.imageModel} disabled={busy} onChange={(e) => go({ hordeModel: e.target.value }, conn.url)}>{c.models.map((m) => <option key={m}>{m}</option>)}</select>
+          <select value={c.imageModel} disabled={busy} onChange={(e) => go({ hordeModel: e.target.value }, conn.url)}>{c.models.filter((m) => prefs.showAdult || m === c.imageModel || !c.adult?.includes(m)).map((m) => <option key={m}>{m}</option>)}</select>
           <small>The models most volunteers offer come first.</small>
         </label>
       )}
       {online && horde && (!draw || draw === 'horde') && !conn.thinker && c.textModels && (
-        <Choice pick={{ label: 'Text model on AI Horde', name: 'hordeText', value: c.textModel, list: c.textModels, blind: c.blind }} busy={busy} onPick={(m) => go({ hordeText: m }, conn.url)} />
+        <Choice pick={{ label: 'Text model on AI Horde', name: 'hordeText', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult }} busy={busy} onPick={(m) => go({ hordeText: m }, conn.url)} />
       )}
+      <div className="field">
+        <label className="switch"><input type="checkbox" checked={prefs.showAdult} onChange={(e) => attempt(() => post('options', { showAdult: e.target.checked }))} />Show uncensored and NSFW models</label>
+        <small>Adds them to the lists of models. They may write or draw things for adults, even unasked. Some well-known models are marked by their service too, because they allow it.</small>
+      </div>
       <label className="field">
         <span>Colours</span>
         <select value={prefs.theme} onChange={(e) => setTheme(e.target.value as Theme)}>
@@ -173,8 +177,8 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   )
 }
 
-/** One thing to choose for a service: the name of its setting, what is in use, and what there is. */
-type Pick = { label: string; name: string; value: string; list?: string[]; blind?: string[]; none?: string; help?: string }
+/** One thing to choose for a service: the name of its setting, what is in use, and what there is. Those in adult are hidden unless all is set. */
+type Pick = { label: string; name: string; value: string; list?: string[]; blind?: string[]; none?: string; help?: string; adult?: string[]; all?: boolean }
 
 const uses = {
   cloud: { now: 'draws your pictures now', every: 'picture' },
@@ -183,7 +187,7 @@ const uses = {
 }
 
 /** Chooses a service, for drawing ("cloud"), for writing and checking ("think") or for speech. */
-function Paid({ service, path, active, picks, checks }: { service: Service; path: keyof typeof uses; active: boolean; picks: Pick[]; checks?: boolean }) {
+function Paid({ service, path, active, picks, checks, subscribed }: { service: Service; path: keyof typeof uses; active: boolean; picks: Pick[]; checks?: boolean; subscribed?: boolean }) {
   const { id, name, regions, plan, passes } = service
   const [key, setKey] = useState('')
   const [region, setRegion] = useState(service.region || regions?.[0].id || '')
@@ -197,6 +201,7 @@ function Paid({ service, path, active, picks, checks }: { service: Service; path
   const writes = path === 'think' || !!checks
   const canFree = !!service.free && (speech || writes)
   useEffect(() => setFree(kept), [kept])
+  const canInclude = !!service.offer && writes && active && (!!subscribed || service.included)
 
   async function go(extra: object = {}) {
     setBusy(true)
@@ -242,6 +247,10 @@ function Paid({ service, path, active, picks, checks }: { service: Service; path
         }} />{speech ? 'Only free voices' : 'Only free text models'}</label>
         <small className="indent">{speech ? 'Dictation has no free models. It stays off unless you choose one that costs money.' : `Which models are free changes from day to day. ${name} allows about 20 free requests a minute and 50 a day, or 1,000 a day once you have bought 10 credits.${path === 'cloud' ? ' Pictures still cost money.' : ''}`}</small>
       </>}
+      {canInclude && <>
+        <label className="switch"><input type="checkbox" checked={service.included} disabled={busy} onChange={(e) => go({ included: e.target.checked, remember: service.kept })} />Only text models in my subscription</label>
+        <small className="indent">{!subscribed && `${name} says you have no subscription at the moment, so they are charged. `}Pictures and speech still cost money. Past the limits of your subscription, {name} may charge your balance, depending on the settings of your account there.</small>
+      </>}
       {active && picks.map((p) => p.list && p.list.length > 0 && <Choice key={p.name} pick={p} busy={busy} onPick={(v) => go({ [p.name]: v, remember: service.kept })} />)}
       {error && <p className="error" role="alert">{error}</p>}
       {consent ? (
@@ -263,11 +272,15 @@ const LONG = 25 // more than this is easier to search than to scroll through
 
 /** Chooses a model. A long list can be searched by typing. */
 function Choice({ pick, busy, onPick }: { pick: Pick; busy: boolean; onPick: (v: string) => void }) {
-  const { label, name, value, list = [], blind, none, help } = pick
+  const { label, name, value, blind, none, help, adult = [], all } = pick
+  const hidden = (m: string) => !all && m !== value && adult.includes(m)
+  const list = (pick.list ?? []).filter((m) => !hidden(m))
+  const kept = (pick.list ?? []).length - list.length
   const [typed, setTyped] = useState<string | null>(null) // null = not being changed
   const note = (m: string) => (blind?.includes(m) ? 'cannot look at pictures' : '')
   const choose = (v: string) => {
     const got = v.trim()
+    if (got && hidden(got) && pick.list?.includes(got)) return say(`${got} is uncensored. Turn on “Show uncensored and NSFW models” first`, true)
     if (got && got !== value && !list.includes(got) && got !== none) return say(`There is no model called ${got}`, true)
     setTyped(null)
     if (got && got !== (value || none)) onPick(got === none ? 'none' : got)
@@ -291,7 +304,7 @@ function Choice({ pick, busy, onPick }: { pick: Pick; busy: boolean; onPick: (v:
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); choose(typed ?? '') } }} />
         <datalist id={'list-' + name}>{none && <option value={none} />}{list.map((m) => <option key={m} value={m}>{note(m)}</option>)}</datalist>
       </>}
-      <small>{list.length > LONG && `${list.length} to choose from. Type a part of the name, then choose one or press Enter. `}{note(value) && 'This one cannot look at pictures, so it cannot check them. '}{help}</small>
+      <small>{list.length > LONG && `${list.length} to choose from. Type a part of the name, then choose one or press Enter. `}{note(value) && 'This one cannot look at pictures, so it cannot check them. '}{help}{kept > 0 && ` ${kept === 1 ? '1 uncensored model is' : `${kept} uncensored models are`} hidden.`}</small>
     </label>
   )
 }

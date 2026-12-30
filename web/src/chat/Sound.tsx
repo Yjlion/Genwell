@@ -115,9 +115,10 @@ export const joined = (text: string, more: string) => (text.trimEnd() + ' ' + mo
 
 /**
  * Reads a message aloud. With auto it starts by itself. onDone is told when it
- * is over, and whether the person or an error stopped it.
+ * is over, and whether the person or an error stopped it. Characters have
+ * voices of their own, which the program knows.
  */
-export function Aloud({ s, chat, m, voice, auto, onDone }: { s: State; chat: string; m: Message; voice?: string; auto?: boolean; onDone?: (stopped: boolean) => void }) {
+export function Aloud({ s, chat, m, auto, onDone }: { s: State; chat: string; m: Message; auto?: boolean; onDone?: (stopped: boolean) => void }) {
   const [sound, setSound] = useState<{ url: string; name: string } | null>(null)
   const [busy, setBusy] = useState<AbortController | null>(null)
   const running = useRef<AbortController | null>(null)
@@ -129,7 +130,7 @@ export function Aloud({ s, chat, m, voice, auto, onDone }: { s: State; chat: str
   const start = async () => {
     const stop = running.current = new AbortController()
     setBusy(stop)
-    const got = await attempt(() => post<{ sound: string; type: string }>(`chats/${chat}/aloud`, { message: m.id, voice: voice || usualVoice.get() }, stop.signal))
+    const got = await attempt(() => post<{ sound: string; type: string }>(`chats/${chat}/aloud`, { message: m.id, voice: usualVoice.get() }, stop.signal))
     if (stop.signal.aborted) return
     setBusy(null)
     if (!got) return onDone?.(true)
@@ -151,6 +152,9 @@ export function Aloud({ s, chat, m, voice, auto, onDone }: { s: State; chat: str
   if (busy) return <button className="quiet small" onClick={() => { busy.abort(); setBusy(null); onDone?.(true) }}><i className="spin" />Stop reading</button>
   return <button className="quiet small" disabled={!canSpeak(s)} title={canSpeak(s) ? '' : 'Needs a text-to-speech model in koboldcpp, or an online service for speech'} onClick={start}>Read aloud</button>
 }
+
+/** What reads aloud, as Genwell remembers matched voices by. */
+export const speechModel = (s: State) => (s.conn.speaker ? s.conn.speaker.voice : 'koboldcpp')
 
 /** Chooses who reads aloud. */
 export function Voice({ s, label, usual, help, value, onChange }: { s: State; label: string; usual: string; help: string; value: string; onChange: (v: string) => void }) {

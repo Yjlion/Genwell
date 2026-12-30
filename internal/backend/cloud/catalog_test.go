@@ -219,6 +219,131 @@ func TestSpeech(t *testing.T) {
 	}
 }
 
+func TestSizeNames(t *testing.T) {
+	sdxl := []string{"1024x1024", "1920x1088", "1088x1920", "768x1024", "1024x768", "1408x1024", "512x512", "2048x2048"}
+	names := []string{"square_hd", "square", "landscape_4_3", "landscape_16_9", "portrait_4_3", "portrait_16_9", "auto"}
+	for _, x := range []struct {
+		w, h  int
+		sizes []string
+		want  string
+	}{
+		{1024, 1024, sdxl, "1024x1024"},
+		{512, 512, sdxl, "512x512"},
+		{1344, 768, sdxl, "1920x1088"},
+		{896, 1152, sdxl, "768x1024"},
+		{1344, 768, []string{"256*256", "1024*1024", "1280*720", "720*1280"}, "1280*720"},
+		{1024, 1024, names, "square_hd"},
+		{768, 1344, names, "portrait_16_9"},
+		{1152, 896, names, "landscape_4_3"},
+		{768, 1344, []string{"1:1", "19.5:9", "9:16", "16:9", "1k", "2k"}, "9:16"},
+		{1024, 1024, []string{"auto", "1k", "webpage_1k", "source", "0x0"}, ""},
+		{1024, 1024, nil, ""},
+	} {
+		if got := fit(x.w, x.h, x.sizes); got != x.want {
+			t.Errorf("%dx%d: %q, want %q", x.w, x.h, got, x.want)
+		}
+	}
+	for _, x := range [][2]string{{"a red fox runs", "a red fox"}, {"short", "short"}, {"éééééééééééééé", "éééééééééé"}} {
+		if got := shorten(x[0], 10); got != x[1] {
+			t.Errorf("%q", got)
+		}
+	}
+	if shorten("a red fox runs", 0) != "a red fox runs" {
+		t.Error("cut without a limit")
+	}
+}
+
+func TestTools(t *testing.T) {
+	for _, id := range []string{"bria/upscale-exact", "bria/rmbg-3", "Cropper", "glm-image-edit", "nano-banana-pro-edit-ultra", "gemini-flash-edit", "bytedance/seedream/v5/flash/layerize",
+		"flux-2-pro-image-to-image", "z-image-turbo-lora", "recraft-ai/recraft-v4.1/text-to-vector", "recraft-ai/recraft-20b-svg", "flux-pro/v1/vto", "bria/virtual-try-on", "meta/sam-3.1/image", "sam3-image",
+		"persona:376130@2456367", "background-remover", "imagineart/imagineart-2.0-edit-preview/image-to-image", "flux-lora/inpainting", "qwen-edit-uncensored"} {
+		if !tools.MatchString(id) {
+			t.Errorf("%s would be offered", id)
+		}
+	}
+	for _, id := range []string{"nano-banana-3", "krea-2/turbo", "z-image-turbo", "seedream-v4.5", "flux-kontext", "chroma", "recraft-v4", "flux-2-klein-base-9b/text-to-image", "ideogram/v4.6", "hidream-i1-fast",
+		"dreamshaper-xl", "runware:106@1", "qwen-image-3-uncensored", "sensenova-u1-infographic", "minimax-h3/text-to-image"} {
+		if tools.MatchString(id) {
+			t.Errorf("%s is missing", id)
+		}
+	}
+}
+
+func TestNanoGPTLists(t *testing.T) {
+	c, fake := client(t, "nanogpt", fakekobold.CloudKey)
+	caps, err := c.Probe(bg)
+	if err != nil || caps.Subscribed || caps.WordsOnly || caps.Refs != 14 {
+		t.Fatalf("%+v %v", caps, err)
+	}
+	if want := []string{"krea-v2/turbo", "maker/any-shape", "maker/pixels", "maker/stars", "maker/words-to-picture", "nano-banana-3"}; !slices.Equal(caps.Models, want) {
+		t.Error(caps.Models)
+	}
+	for _, m := range []string{"google/gemma-only-members", "maker/only-paid"} {
+		if !slices.Contains(caps.TextModels, m) {
+			t.Error(m, "is missing")
+		}
+	}
+	if !slices.Contains(caps.Blind, "zai-org/glm-5.3") {
+		t.Error("the first list should win")
+	}
+	if want := []string{"TEE/honest-uncensored", "maker/honest-7b", "maker/stars"}; !slices.Equal(caps.Adult, want) {
+		t.Error(caps.Adult)
+	}
+
+	// Each model gets sizes the way it writes them.
+	c = New(c.Service, Config{Key: fakekobold.CloudKey, ImageModel: "maker/pixels"})
+	c.Base = strings.TrimSuffix(clientBase(t, fake), "/") + "/nanogpt"
+	if caps, err = c.Probe(bg); err != nil || !caps.WordsOnly || caps.Refs != 0 {
+		t.Fatalf("%+v %v", caps, err)
+	}
+	long := strings.Repeat("a quiet harbour, ", 9)
+	for i, x := range []struct{ model, size string }{{"maker/pixels", "768x1024"}, {"maker/stars", "720*1280"}} {
+		if _, err := c.Generate(bg, backend.ImageRequest{Model: x.model, Prompt: long, Width: 832, Height: 1216}, nil); err != nil {
+			t.Fatal(err)
+		}
+		got := fake.Requests("v1/images")[i].Body
+		if got["resolution"] != x.size || got["aspect_ratio"] != nil || (len(got["prompt"].(string)) <= 60) != (i == 0) {
+			t.Error(got)
+		}
+	}
+}
+
+func clientBase(t *testing.T, fake http.Handler) string {
+	ts := httptest.NewServer(fake)
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
+func TestSubscription(t *testing.T) {
+	old, fake := client(t, "nanogpt", fakekobold.CloudKey)
+	fake.Look(func(f *fakekobold.Cloud) { f.Member = true })
+	make := func(model string) *Client {
+		c := New(old.Service, Config{Key: fakekobold.CloudKey, Included: true, ChatModel: model})
+		c.Base = old.Base
+		return c
+	}
+	// Even before the list was asked for, nothing outside it is used.
+	c := make("maker/only-paid")
+	if _, err := c.Chat(bg, backend.ChatRequest{User: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if m := fake.Requests("chat")[0].Body["model"]; m != "google/gemma-only-members" {
+		t.Error(m, "was asked")
+	}
+	caps, err := c.Probe(bg)
+	if err != nil || !caps.Subscribed || !slices.Equal(caps.TextModels, []string{"TEE/honest-uncensored", "google/gemma-only-members", "zai-org/glm-5.3"}) || caps.ImageModel != "nano-banana-3" {
+		t.Errorf("%+v %v", caps, err)
+	}
+	if caps, err := make("zai-org/glm-5.3").Probe(bg); err != nil || caps.TextModel != "zai-org/glm-5.3" || caps.Vision {
+		t.Errorf("%+v %v", caps, err)
+	}
+	fake.Look(func(f *fakekobold.Cloud) { f.NoList = true })
+	n := len(fake.Requests(""))
+	if _, err := make("maker/only-paid").Chat(bg, backend.ChatRequest{User: "u"}); err == nil || len(fake.Requests("")) != n {
+		t.Error("asked without knowing what is included:", err)
+	}
+}
+
 // Runs only when asked, because it needs the internet. It costs nothing: the
 // lists are public, and the key is made up.
 func TestRealLists(t *testing.T) {
