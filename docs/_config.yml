@@ -4,5 +4,5 @@ url: https://yjlion.github.io
 defaults:
   - scope: { path: "" }
     values: { layout: default }
-# The release workflow uses this one.
-exclude: [release-notes.md]
+# The release workflow uses these.
+exclude: [releases]
