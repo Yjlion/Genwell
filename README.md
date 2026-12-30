@@ -12,7 +12,7 @@ Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and make
 - **Chat** answers questions, reads your pictures, documents and sound, and can draw, search the web and read aloud.
 - **Characters** builds someone from a sentence, with a story, a voice and a portrait. It reads and writes SillyTavern character cards.
 - **Roleplay** lets you talk with your characters, one at a time or in a group, draws the scene when you ask, and can read replies aloud.
-- **Comics** goes from an idea to a script, drawn panels and speech bubbles, and exports PDF, CBZ or PNG.
+- **Comics** goes from an idea to a script, drawn panels and speech bubbles, and exports PDF, CBZ, PNG or a webtoon strip.
 
 A character you build once can be in your roleplay and your comics.
 

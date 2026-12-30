@@ -20,16 +20,17 @@ import (
 // about is what a backup says besides its files. Passwords, keys and addresses
 // are left out on purpose.
 type about struct {
-	Genwell  string            `json:"genwell"` // the version that made it
-	Me       Me                `json:"me"`
-	Personas []Persona         `json:"personas,omitempty"`
-	Models   map[string]Choice `json:"models,omitempty"`
+	Genwell     string            `json:"genwell"` // the version that made it
+	Me          Me                `json:"me"`
+	Personas    []Persona         `json:"personas,omitempty"`
+	Models      map[string]Choice `json:"models,omitempty"`
+	Collections []Collection      `json:"collections,omitempty"`
 }
 
 // Backup writes everything the person made into one archive.
 func (a *App) Backup(w io.Writer) error {
 	a.mu.Lock()
-	info := about{a.Version, a.prefs.Me, slices.Clone(a.prefs.Personas), map[string]Choice{}}
+	info := about{a.Version, a.prefs.Me, slices.Clone(a.prefs.Personas), map[string]Choice{}, slices.Clone(a.collections)}
 	for k, v := range a.prefs.Models {
 		info.Models[k] = v
 	}
@@ -125,6 +126,14 @@ func (a *App) RestoreBackup(from io.Reader) (out Restored, err error) {
 		if !slices.ContainsFunc(a.prefs.Personas, func(o Persona) bool { return o.ID == p.ID }) && p.ID != "" {
 			a.prefs.Personas = append(a.prefs.Personas, p)
 		}
+	}
+	for _, c := range info.Collections {
+		if idRe.MatchString(c.ID) && a.collection(c.ID) == nil {
+			a.collections = append(a.collections, c)
+		}
+	}
+	if err := a.saveCollections(); err != nil {
+		return out, err
 	}
 	for k, v := range info.Models {
 		if _, ok := a.prefs.Models[k]; !ok {

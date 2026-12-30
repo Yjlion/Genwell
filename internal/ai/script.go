@@ -86,7 +86,7 @@ type Panel struct {
 
 // WritePage turns page n (from 0) of an outline into panels. before are the
 // scenes of the page that came just before.
-func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before string) ([]Panel, error) {
+func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before string, rtl bool) ([]Panel, error) {
 	if n < 0 || n >= len(o.Pages) {
 		return nil, errors.New("there is no such page")
 	}
@@ -99,6 +99,9 @@ func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before 
 		user.WriteString("\nThe page before showed:\n" + before + "\n")
 	}
 	fmt.Fprintf(&user, "\nWrite page %d.", n+1)
+	if rtl {
+		user.WriteString(" The comic is read from right to left, so in each scene, place whoever speaks first on the right.")
+	}
 	var out struct {
 		Panels []Panel `json:"panels"`
 	}

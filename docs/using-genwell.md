@@ -64,6 +64,12 @@ Search looks at titles, ideas, prompts and model names. Press **Favourite** in a
 
 ![Two pictures selected](screenshots/select.png)
 
+### Collections
+
+A collection is a name for pictures that belong together. In an open picture, or with **Select**, choose **Add to a collection**. Then choose the collection above the pictures to see only those, also from the other apps. New versions of a picture stay in its collections. Deleting a collection keeps its pictures.
+
+![A collection above the pictures](screenshots/collections.png)
+
 **Use again**, in an open picture, puts its idea, prompt, shape and seed back in the form. With the same model and settings you get the same picture again, so you can change one thing at a time. Most paid services ignore the seed and draw a new one. To choose a seed yourself, open **More options**.
 
 ## Check pictures
@@ -91,6 +97,12 @@ Press **Fix** to use the suggestion. You can edit it first.
 If a flaw was missed, press **Paint an area to redo**, paint over it, and describe what should be there. **Change something** takes a request in words, such as "make it night".
 
 ![Painting over an area to redo](screenshots/paint.png)
+
+### Extend
+
+**Extend** draws more around a picture. Choose the sides and how much, up to half of the picture on each side, and say what should be there if you like. The picture itself stays as it is, except for a narrow band where old and new meet. Models that draw from words only cannot do this, and a paid service may match the edges less well.
+
+![Extending a picture to the top and the right](screenshots/extend.png)
 
 ### Upscale
 

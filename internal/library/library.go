@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,8 +54,12 @@ type Image struct {
 	// Changes the person asked for that were drawn onto the picture, oldest
 	// first. The prompt does not mention them.
 	Changes []string `json:"changes,omitempty"`
-	Depth   int      `json:"depth"` // automatic fixes so far
-	Check   *Check   `json:"check,omitempty"`
+	// What was added around the picture it was made from.
+	Extended *fix.Sides `json:"extended,omitempty"`
+	// IDs of the collections it is in.
+	Collections []string `json:"collections,omitempty"`
+	Depth       int      `json:"depth"` // automatic fixes so far
+	Check       *Check   `json:"check,omitempty"`
 }
 
 type Library struct {
@@ -282,6 +287,21 @@ func (l *Library) SetCheck(id string, c *Check) (Image, bool) {
 // SetFavourite marks a picture, or removes the mark.
 func (l *Library) SetFavourite(id string, on bool) (Image, bool) {
 	return l.update(id, func(im *Image) { im.Favourite = on })
+}
+
+// SetCollection puts a picture in a collection, or takes it out. ok is false if
+// nothing changed.
+func (l *Library) SetCollection(id, collection string, on bool) (im Image, ok bool) {
+	if im, ok = l.Get(id); !ok || slices.Contains(im.Collections, collection) == on {
+		return im, false
+	}
+	return l.update(id, func(im *Image) {
+		if on {
+			im.Collections = append(slices.Clone(im.Collections), collection)
+		} else {
+			im.Collections = slices.DeleteFunc(slices.Clone(im.Collections), func(c string) bool { return c == collection })
+		}
+	})
 }
 
 // List returns all pictures, newest first.

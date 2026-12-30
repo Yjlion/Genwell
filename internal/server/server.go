@@ -363,6 +363,30 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		return nil, a.ThrowAway(v.ID)
 	case "empty-trash":
 		return nil, a.EmptyTrash()
+	case "collection":
+		v, err := read[struct {
+			ID, Name string
+			IDs      []string
+			On       bool
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		if v.Name != "" {
+			if v.ID, err = a.NameCollection(v.ID, v.Name); err != nil {
+				return nil, err
+			}
+		}
+		if len(v.IDs) > 0 {
+			err = a.Collect(v.ID, v.IDs, v.On)
+		}
+		return map[string]string{"id": v.ID}, err
+	case "delete-collection":
+		v, err := read[struct{ ID string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.DeleteCollection(v.ID)
 	case "favourite":
 		v, err := read[struct {
 			IDs []string
@@ -436,6 +460,12 @@ func (s *Server) postImage(r *http.Request, id, action string) error {
 			return err
 		}
 		return a.Upscale(id, v.Times)
+	case "extend":
+		v, err := read[app.ExtendRequest](r)
+		if err != nil {
+			return err
+		}
+		return a.Extend(id, v)
 	case "reveal":
 		p, ok := a.Lib.Path(id)
 		if !ok {

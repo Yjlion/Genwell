@@ -103,6 +103,7 @@ type App struct {
 	thinker       ai.Streamer                 // nil = b
 	speaker       *speaker                    // nil = b
 	costs         map[string]map[string]Spent // by day and service
+	collections   []Collection                // sorted by name
 	costMu        sync.Mutex                  // one write of costs.json at a time
 	keys          map[string]string           // of paid services
 	caps          backend.Caps                // what b itself can do
@@ -182,6 +183,7 @@ func New(dataDir, version string) (*App, error) {
 		_ = os.Remove(f)
 	}
 	a.loadCosts()
+	a.loadCollections()
 	a.loadQueue()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
@@ -651,7 +653,7 @@ func (a *App) state() map[string]any {
 	return map[string]any{
 		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
 		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "done": append([]doneView{}, a.done...), "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
-		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(), "trash": a.trashList(), "costs": a.costsView(),
+		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(), "trash": a.trashList(), "costs": a.costsView(), "collections": slices.Clone(a.collections),
 	}
 }
 

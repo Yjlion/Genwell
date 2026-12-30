@@ -180,23 +180,25 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			Outline   ai.Outline
 			N, Panels int
 			Before    string
+			RTL       bool
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		panels, err := a.WritePage(r.Context(), v.Outline, v.N, v.Panels, v.Before)
+		panels, err := a.WritePage(r.Context(), v.Outline, v.N, v.Panels, v.Before, v.RTL)
 		return map[string]any{"panels": panels}, err
 	case "comics/*/delete":
 		return binned(a.DeleteComic(id))
 	case "comics/*/page":
 		v, err := read[struct {
-			N    int
-			Page []byte
+			N     int
+			Page  []byte
+			Strip bool
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return nil, a.ExportPage(id, v.N, v.Page)
+		return nil, a.ExportPage(id, v.N, v.Page, v.Strip)
 	case "comics/*/export":
 		v, err := read[struct {
 			Format string

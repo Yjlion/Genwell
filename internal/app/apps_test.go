@@ -318,12 +318,12 @@ func TestComicRevisionsAndExport(t *testing.T) {
 	_ = jpeg.Encode(&page, image.NewGray(image.Rect(0, 0, 60, 90)), nil)
 	seen := map[string]bool{}
 	for _, f := range []string{"pdf", "cbz", "png", "png"} { // within a second, often
-		r.must(r.ExportPage(info.ID, 0, page.Bytes()))
-		if f == "pdf" && r.ExportPage(info.ID, 2, page.Bytes()) == nil {
+		r.must(r.ExportPage(info.ID, 0, page.Bytes(), false))
+		if f == "pdf" && r.ExportPage(info.ID, 2, page.Bytes(), false) == nil {
 			t.Error("skipped a page")
 		}
-		r.must(r.ExportPage(info.ID, 0, page.Bytes()))
-		r.must(r.ExportPage(info.ID, 1, page.Bytes()))
+		r.must(r.ExportPage(info.ID, 0, page.Bytes(), false))
+		r.must(r.ExportPage(info.ID, 1, page.Bytes(), false))
 		path, err := r.ExportComic(info.ID, f, 168)
 		r.must(err)
 		if st, err := os.Stat(path); err != nil || st.Size() == 0 || !strings.HasPrefix(path, r.DataDir) || seen[path] {

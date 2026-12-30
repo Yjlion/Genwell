@@ -399,10 +399,20 @@ func (a *App) runImage(r *run) error {
 		req.Negative = ""
 	}
 
-	if p := j.proposal; p != nil && conn.Profile.WordsOnly && (p.Kind == fix.Area || p.Kind == fix.Redraw) {
+	if p := j.proposal; p != nil && conn.Profile.WordsOnly && (p.Kind == fix.Area || p.Kind == fix.Redraw || p.Kind == fix.Extend) {
 		return conn.wordsOnly()
 	}
 
+	patched := func(prepare func([]byte, *image.Gray, models.Profile, int) (*fix.Patch, error), picture []byte, mask *image.Gray) (patch *fix.Patch, err error) {
+		if patch, err = prepare(picture, mask, conn.Profile, models.Side(conn.Profile, conn.Override)); err != nil {
+			return nil, err
+		}
+		req.Init, req.Denoise, req.Width, req.Height = patch.Init, j.denoise, patch.Width, patch.Height
+		if b.SupportsMask() {
+			req.Mask = patch.Mask
+		}
+		return patch, nil
+	}
 	var patch *fix.Patch
 	switch p := j.proposal; {
 	case p == nil && len(j.refs) > 0:
@@ -459,15 +469,49 @@ func (a *App) runImage(r *run) error {
 			mask = fix.MaskFromBox(*p.Box, s.Width, s.Height)
 		}
 		var err error
-		if patch, err = fix.Prepare(parent, mask, conn.Profile, models.Side(conn.Profile, conn.Override)); err != nil {
+		if patch, err = patched(fix.Prepare, parent, mask); err != nil {
 			return err
 		}
-		req.Init, req.Denoise = patch.Init, j.denoise
-		if b.SupportsMask() {
-			req.Mask = patch.Mask
-		}
-		req.Width, req.Height = patch.Width, patch.Height
 		req.Prompt = ai.SameLoras(ai.Finish(p.AreaPrompt, conn.Profile), im.Prompt)
+	case p.Kind == fix.Extend:
+		what := strings.TrimSuffix(p.AreaPrompt, ".")
+		if im.Prompt == "" { // the person's own picture
+			im.Negative = conn.Negative
+			if conn.Caps.Vision {
+				if err := r.writing(); err != nil {
+					return err
+				}
+				a.progress(j, backend.Progress{Note: "Looking at the picture"})
+				var err error
+				if im.Prompt, err = describe(ctx, t, conn, parent); err != nil {
+					return err
+				}
+			}
+			req.Negative = im.Negative
+			if !models.UsesNegative(s.CFG) {
+				req.Negative = ""
+			}
+		}
+		wide, mask, err := fix.Widen(parent, *p.Sides)
+		if err != nil {
+			return err
+		}
+		if patch, err = patched(fix.PrepareSides, wide, mask); err != nil {
+			return err
+		}
+		switch {
+		case conn.Service != "": // told what to do instead of shown where
+			req.Prompt = "The outer part of this picture is only a blur. Paint it, so that the scene goes on there as if the picture had always been larger. Keep everything else exactly the same."
+			if what != "" {
+				req.Prompt += " The new part shows: " + what + "."
+			}
+		case what != "":
+			req.Prompt = ai.SameLoras(ai.Finish(strings.Trim(what+", "+im.Prompt, ", "), conn.Profile), im.Prompt)
+		case im.Prompt != "":
+			req.Prompt = im.Prompt
+		default:
+			req.Prompt = ai.Finish("the same scene goes on", conn.Profile)
+		}
 	}
 
 	if conn.Service != "" { // they shrink large pictures anyway, or refuse them
@@ -718,7 +762,7 @@ func (a *App) bring(im library.Image, picture []byte) (library.Image, error) {
 func child(im library.Image, kind, note string) library.Image {
 	return library.Image{App: im.App, Owner: im.Owner, Batch: im.Batch, Index: im.Index, Mode: im.Mode, Title: im.Title, Request: im.Request,
 		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Enlarged: im.Enlarged, Parent: im.ID, FixKind: kind, FixNote: note,
-		Changes: slices.Clone(im.Changes)}
+		Changes: slices.Clone(im.Changes), Collections: slices.Clone(im.Collections)}
 }
 
 func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
@@ -728,6 +772,11 @@ func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
 		note = p.Instruction
 	case fix.Area:
 		note = "Redrew one area: " + p.AreaPrompt
+	case fix.Extend:
+		note = "Extended"
+		if p.AreaPrompt != "" {
+			note += ": " + p.AreaPrompt
+		}
 	}
 	next := child(im, p.Kind, note)
 	if p.Kind == fix.Redraw {
@@ -787,6 +836,52 @@ func (a *App) Upscale(id string, times int) error {
 	}
 	j := a.fixJob(im, fix.Proposal{Kind: fix.Upscale})
 	j.image.FixNote, j.times, j.denoise, j.prio = note, times, 0.3, prioPerson
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.enqueue(j)
+	return nil
+}
+
+// ExtendRequest says how much to add on each side, in percent of the picture,
+// and perhaps what should be there.
+type ExtendRequest struct {
+	Left   int    `json:"left"`
+	Top    int    `json:"top"`
+	Right  int    `json:"right"`
+	Bottom int    `json:"bottom"`
+	Words  string `json:"words"`
+}
+
+// Extend makes a version with more around the picture.
+func (a *App) Extend(id string, r ExtendRequest) error {
+	im, conn, err := a.picture(id)
+	if err != nil {
+		return err
+	}
+	if conn.Profile.WordsOnly {
+		return conn.wordsOnly()
+	}
+	if min(r.Left, r.Top, r.Right, r.Bottom) < 0 || max(r.Left, r.Top, r.Right, r.Bottom) > 50 {
+		return errors.New("a side can grow by half of the picture at most")
+	}
+	w, h := im.Settings.Width, im.Settings.Height
+	s := fix.Sides{Left: r.Left * w / 100, Top: r.Top * h / 100, Right: r.Right * w / 100, Bottom: r.Bottom * h / 100}
+	if s == (fix.Sides{}) {
+		return errors.New("choose a side to extend first")
+	}
+	w, h = w+s.Left+s.Right, h+s.Top+s.Bottom
+	if max(w, h) > maxUpscaled {
+		return fmt.Errorf("the result would be larger than %d pixels", maxUpscaled)
+	}
+	j := a.fixJob(im, fix.Proposal{Kind: fix.Extend, Sides: &s, AreaPrompt: trim(r.Words)})
+	// Nearly from scratch, because there is only a blur to begin with.
+	j.denoise, j.prio = 0.92, prioPerson
+	j.Width, j.Height = w, h
+	j.image.Settings.Width, j.image.Settings.Height = w, h
+	j.image.Extended, j.image.Enlarged = &s, true
+	if j.proposal.AreaPrompt != "" {
+		j.image.Changes = append(j.image.Changes, j.proposal.AreaPrompt)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.enqueue(j)

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { attempt, post, say, toTrash } from './api'
 import { Dialog } from './Connect'
+import { InCollections } from './Collections'
+import { Extend } from './Extend'
 import { Badge, Failed, Progress, type Stack } from './Gallery'
 import type { Box, Picture, Proposal, State } from './types'
 
-type Tool = 'look' | 'compare' | 'paint'
+type Tool = 'look' | 'compare' | 'paint' | 'extend'
 
 export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; all: Stack[]; shown: Stack[]; id: string; onOpen: (id: string | null) => void; onReuse?: (p: Picture) => void; use?: { label: string; chosen?: string; onUse: (p: Picture) => void } }) {
   const at = all.findIndex((x) => x.versions.some((v) => v.id === id))
@@ -31,7 +33,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, select') || tool === 'paint') return
+      if ((e.target as HTMLElement).closest('input, textarea, select') || tool === 'paint' || tool === 'extend') return
       if (e.key === 'ArrowLeft') go(-1)
       if (e.key === 'ArrowRight') go(1)
     }
@@ -54,6 +56,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
         <div className="canvas">
           {tool === 'compare' && parent ? <Compare before={parent} after={pic} />
             : tool === 'paint' ? <Paint key={pic.id} pic={pic} box={box} words={words} onWords={setWords} disabled={!online} onDone={() => setTool('look')} />
+            : tool === 'extend' ? <Extend key={pic.id} pic={pic} disabled={!online || !!job} onDone={() => setTool('look')} />
             : <Picture pic={pic} />}
           <div className="tools">
             <button onClick={() => go(-1)}>Previous</button>
@@ -61,6 +64,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
             <span className="grow" />
             {parent && <button aria-pressed={tool === 'compare'} onClick={() => setTool(tool === 'compare' ? 'look' : 'compare')}>Before and after</button>}
             <button aria-pressed={tool === 'paint'} disabled={wordsOnly} title={wordsOnly ? `${s.conn.caps.imageModel} draws from words only, and cannot change a picture` : ''} onClick={() => { setBox(undefined); setTool(tool === 'paint' ? 'look' : 'paint') }}>Paint an area to redo</button>
+            <button aria-pressed={tool === 'extend'} disabled={wordsOnly} title={wordsOnly ? `${s.conn.caps.imageModel} draws from words only, and cannot change a picture` : 'Add more around the picture'} onClick={() => setTool(tool === 'extend' ? 'look' : 'extend')}>Extend</button>
           </div>
         </div>
 
@@ -86,7 +90,7 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
 
           <CheckPanel s={s} st={st} pic={pic} onAdjust={(p) => { setBox(p.box); setWords(p.areaPrompt ?? ''); setTool('paint') }} />
 
-          {tool !== 'paint' && <EditWords key={pic.id} s={s} pic={pic} />}
+          {tool !== 'paint' && tool !== 'extend' && <EditWords key={pic.id} s={s} pic={pic} />}
 
           {use && <button className="primary" disabled={use.chosen === pic.id} onClick={() => use.onUse(pic)}>{use.chosen === pic.id ? 'In use' : use.label}</button>}
           <div className="row wrap">
@@ -102,6 +106,8 @@ export function Viewer({ s, all, shown, id, onOpen, onReuse, use }: { s: State; 
             <button onClick={() => attempt(() => post(`images/${pic.id}/reveal`))}>Show file</button>
             <button onClick={() => attempt(() => toTrash('delete', { ids: [pic.id] }, 'The picture is in the trash'))}>Delete</button>
           </div>
+
+          <InCollections s={s} ids={st.versions.map((v) => v.id)} has={st.versions.flatMap((v) => v.collections ?? [])} />
 
           {(pic.settings.steps > 0 || pic.model) && <details>
             <summary>How it was made</summary>
@@ -137,10 +143,13 @@ function Picture({ pic }: { pic: Picture }) {
 
 function Compare({ before, after }: { before: Picture; after: Picture }) {
   const [x, setX] = useState(50)
+  // An extended picture shows the one it was made from where it was.
+  const { extended: e, settings: { width: w, height: h } } = after
+  const inside = e && { left: `${(e.left / w) * 100}%`, top: `${(e.top / h) * 100}%`, width: `${(1 - (e.left + e.right) / w) * 100}%`, height: `${(1 - (e.top + e.bottom) / h) * 100}%` }
   return (
     <div className="fit compare" style={fit(after)}>
       <img src={`/api/images/${after.id}/file`} alt="After" />
-      <img src={`/api/images/${before.id}/file`} alt="Before" style={{ clipPath: `inset(0 ${100 - x}% 0 0)` }} />
+      <div className="before" style={{ clipPath: `inset(0 ${100 - x}% 0 0)` }}><img src={`/api/images/${before.id}/file`} alt="Before" style={inside} /></div>
       <i style={{ left: `${x}%` }} />
       <span className="badge l">Before</span><span className="badge r">After</span>
       <input type="range" min={0} max={100} value={x} onChange={(e) => setX(+e.target.value)} aria-label="Move between before and after" />

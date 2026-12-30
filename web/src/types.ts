@@ -33,6 +33,7 @@ export type Check = { status: 'done' | 'failed'; error?: string; summary?: strin
 export type Picture = {
   id: string; file: string; created: string; app?: string; owner?: string; batch: string; index: number; mode: string; title: string; request: string
   prompt: string; negative: string; seed: number; settings: Settings; model: string; parent?: string; fixKind?: string; fixNote?: string; check?: Check; favourite?: boolean
+  extended?: { left: number; top: number; right: number; bottom: number }; collections?: string[]
 }
 export type Job = {
   id: string; kind: 'image' | 'check' | 'fix'; app?: string; owner?: string; batch: string; index: number; title: string; prompt: string
@@ -46,8 +47,9 @@ export type Prefs = { url: string; recent: string[]; remember: boolean; hasPassw
 export type Theme = '' | 'light' | 'dark'
 export type State = {
   version: string; dataDir: string; dataNote: string; families: Profile[]; conn: Conn; prefs: Prefs; jobs: Job[]; done: Done[]; images: Picture[]; draft: unknown; tray: boolean
-  characters: Character[]; chats: ChatInfo[]; comics: ComicInfo[]; replies: Reply[]; trash: Binned[]; costs: Costs
+  characters: Character[]; chats: ChatInfo[]; comics: ComicInfo[]; replies: Reply[]; trash: Binned[]; costs: Costs; collections: Collection[]
 }
+export type Collection = { id: string; name: string }
 type Spent = { dollars: number; requests: number; unknown?: number }
 /** What services charged, by service. limit is in dollars a day, 0 for none. */
 export type Costs = { today: Record<string, Spent>; month: Record<string, Spent>; limit: number; reached: boolean }

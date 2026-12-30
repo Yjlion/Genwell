@@ -16,7 +16,9 @@ export type Member = { id: string; name: string; look: string; character?: strin
 export type Paper = 'comic' | 'a4'
 /** How the page itself looks: borders, gaps and lettering. */
 export type Look = 'comic' | 'magazine'
-export type Doc = { idea: string; style: string; look: Look; pageCount: number; perPage: number; cover: boolean; paper: Paper; cast: Member[]; pages: Page[] }
+export type Doc = { idea: string; style: string; look: Look; pageCount: number; perPage: number; cover: boolean; paper: Paper; cast: Member[]; pages: Page[]; rtl?: boolean }
+/** What all pages of a comic share. rtl: read from right to left. */
+export type Sheet = Pick<Doc, 'paper' | 'look' | 'rtl'>
 
 export const newID = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
 export const blankPanel = (): Panel => ({ id: newID(), shot: '', scene: '', cast: [], bubbles: [], prompt: '', px: 0.5, py: 0.5 })
@@ -61,12 +63,12 @@ export const layoutOf = (id: string) => layouts.find((l) => l.id === id) ?? layo
 export const looks: Record<Look, string> = { comic: 'Comic book', magazine: 'Magazine' }
 const spaces: Record<Look, [margin: number, gutter: number]> = { comic: [0.045, 0.018], magazine: [0.035, 0.008] } // of the page's width
 /** Where the panels are, in pixels of a page this wide. */
-export function rects(page: Page, W: number, paper: Paper, look: Look): Rect[] {
+export function rects(page: Page, W: number, { paper, look, rtl }: Sheet): Rect[] {
   const H = W * papers[paper].ratio
   const [margin, gutter] = page.layout === '1' && look === 'magazine' ? [0, 0] : spaces[look] // a cover without a frame
   const m = margin * W, g = (gutter * W) / 2
   const w = W - 2 * m + 2 * g, h = H - 2 * m + 2 * g
-  return layoutOf(page.layout).rects.map(([x, y, a, b]) => [m - g + x * w + g, m - g + y * h + g, a * w - 2 * g, b * h - 2 * g])
+  return layoutOf(page.layout).rects.map(([x, y, a, b]) => [m - g + (rtl ? 1 - x - a : x) * w + g, m - g + y * h + g, a * w - 2 * g, b * h - 2 * g])
 }
 
 const families: Record<Look, string> = { comic: '"Comic Neue", "Comic Sans MS", "Noto Sans", system-ui, sans-serif', magazine: '"Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Noto Sans", sans-serif' }
@@ -92,11 +94,13 @@ function wrap(c: CanvasRenderingContext2D, text: string, width: number): string[
   return out
 }
 
+/** The width of the paper, and that of the page the lettering is meant for if it differs. */
+type Print = { W: number; look: Look; type?: number }
 type Laid = { lines: string[]; font: number; step: number; box: Rect }
 /** Measures a bubble. box is what it covers, without the tail. */
-export function lay(c: CanvasRenderingContext2D, b: Bubble, [x, y, w, h]: Rect, W: number, look: Look): Laid {
+export function lay(c: CanvasRenderingContext2D, b: Bubble, [x, y, w, h]: Rect, { W, look, type = W }: Print): Laid {
   const plain = look === 'magazine'
-  const font = W * (b.kind === 'title' ? (plain ? 0.105 : 0.075) : plain ? 0.0185 : b.kind === 'caption' ? 0.0205 : 0.0215) * (b.size || 1)
+  const font = type * (b.kind === 'title' ? (plain ? 0.105 : 0.075) : plain ? 0.0185 : b.kind === 'caption' ? 0.0205 : 0.0215) * (b.size || 1)
   c.font = `${plain && b.kind !== 'title' && b.kind !== 'shout' ? 400 : 700} ${font}px ${families[look]}`
   const lines = wrap(c, b.kind === 'shout' || b.kind === 'title' ? b.text.toUpperCase() : b.text, b.w * w)
   const step = font * (b.kind === 'title' ? (plain ? 0.95 : 1.05) : plain ? 1.32 : 1.2)
@@ -108,11 +112,12 @@ export function lay(c: CanvasRenderingContext2D, b: Bubble, [x, y, w, h]: Rect, 
   return { lines, font, step, box: [cx - bw / 2, cy - bh / 2, bw, bh] }
 }
 
-function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number, look: Look) {
+export function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, print: Print) {
   if (!b.text.trim()) return
+  const { W, look, type = W } = print
   const plain = look === 'magazine'
-  const { lines, font, step, box: [x, y, w, h] } = lay(c, b, r, W, look)
-  const cx = x + w / 2, cy = y + h / 2, line = W * 0.0026
+  const { lines, font, step, box: [x, y, w, h] } = lay(c, b, r, print)
+  const cx = x + w / 2, cy = y + h / 2, line = type * 0.0026
   const tx = r[0] + b.tx * r[2], ty = r[1] + b.ty * r[3]
   c.save()
   c.lineJoin = 'round'
@@ -188,43 +193,50 @@ function drawBubble(c: CanvasRenderingContext2D, b: Bubble, r: Rect, W: number, 
   c.restore()
 }
 
+/** One panel without its frame and lettering. */
+export function drawPanel(c: CanvasRenderingContext2D, p: Panel | undefined, [x, y, w, h]: Rect, im?: CanvasImageSource & { width: number; height: number }) {
+  c.save()
+  c.beginPath()
+  c.rect(x, y, w, h)
+  c.fillStyle = '#d9dad7'
+  c.fill()
+  c.clip()
+  if (im && p) {
+    const k = Math.max(w / im.width, h / im.height)
+    c.imageSmoothingQuality = 'high'
+    c.drawImage(im, x - (im.width * k - w) * p.px, y - (im.height * k - h) * p.py, im.width * k, im.height * k)
+  }
+  c.restore()
+}
+
 /** Draws a page as wide as W. Pictures that are missing stay grey. */
-export function drawPage(c: CanvasRenderingContext2D, page: Page, W: number, paper: Paper, look: Look, picture: (p: Panel) => CanvasImageSource & { width: number; height: number } | undefined) {
-  const H = Math.round(W * papers[paper].ratio)
+export function drawPage(c: CanvasRenderingContext2D, page: Page, W: number, sheet: Sheet, picture: (p: Panel) => CanvasImageSource & { width: number; height: number } | undefined) {
+  const { look } = sheet
+  const H = Math.round(W * papers[sheet.paper].ratio)
   c.fillStyle = '#fff'
   c.fillRect(0, 0, W, H)
-  const places = rects(page, W, paper, look)
-  places.forEach(([x, y, w, h], i) => {
+  const places = rects(page, W, sheet)
+  places.forEach((r, i) => {
+    const [x, y, w, h] = r
     const p = page.panels[i]
-    const im = p && picture(p)
-    c.save()
-    c.beginPath()
-    c.rect(x, y, w, h)
-    c.fillStyle = '#d9dad7'
-    c.fill()
-    c.clip()
-    if (im) {
-      const k = Math.max(w / im.width, h / im.height)
-      c.imageSmoothingQuality = 'high'
-      c.drawImage(im, x - (im.width * k - w) * p.px, y - (im.height * k - h) * p.py, im.width * k, im.height * k)
-    }
-    c.restore()
+    drawPanel(c, p, r, p && picture(p))
     if (look === 'magazine') return
     c.strokeStyle = '#111'
     c.lineWidth = W * 0.0035
     c.strokeRect(x, y, w, h)
   })
-  places.forEach((r, i) => page.panels[i]?.bubbles.forEach((b) => drawBubble(c, b, r, W, look)))
+  places.forEach((r, i) => page.panels[i]?.bubbles.forEach((b) => drawBubble(c, b, r, { W, look })))
 }
 
-/** Lettering from a script, spread so that it reads from the top left. */
-export function letter(words: { kind: string; who: string; text: string }[]): Bubble[] {
+/** Lettering from a script, spread so that it reads from the top left, or from the top right. */
+export function letter(words: { kind: string; who: string; text: string }[], rtl = false): Bubble[] {
   const spots = [[0.3, 0.14], [0.68, 0.34], [0.34, 0.86]]
   let n = 0
   return words.slice(0, 3).map((w): Bubble => {
     const kind: Kind = w.kind === 'thought' || w.kind === 'shout' || w.kind === 'caption' ? w.kind : 'speech'
     const [x, y] = spots[n++]
     const down = y < 0.5
-    return { id: newID(), kind, who: w.who, text: w.text.trim(), x, y, w: kind === 'caption' ? 0.5 : 0.42, tx: x < 0.5 ? x + 0.12 : x - 0.1, ty: down ? y + 0.3 : y - 0.24, size: 1 }
+    const side = (v: number) => (rtl ? 1 - v : v)
+    return { id: newID(), kind, who: w.who, text: w.text.trim(), x: side(x), y, w: kind === 'caption' ? 0.5 : 0.42, tx: side(x < 0.5 ? x + 0.12 : x - 0.1), ty: down ? y + 0.3 : y - 0.24, size: 1 }
   })
 }

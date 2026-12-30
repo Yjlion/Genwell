@@ -9,6 +9,8 @@ import { Checks, Chips, Empty, Face, Notes, useAutosave } from '../Shared'
 import { Viewer } from '../Viewer'
 import type { ComicInfo, Picture, State } from '../types'
 import { PageView } from './PageView'
+import { binPictures, useHistory } from './history'
+import { drawPiece, near, piece, pieceHeight, strip, stripWidth } from './webtoon'
 import { PanelForm } from './PanelForm'
 import { blankDoc, blankPanel, drawPage, fontReady, layoutOf, layouts, letter, looks, newID, papers, rects, type Doc, type Look, type Page, type Panel, type Paper } from './page'
 
@@ -64,8 +66,11 @@ const varied = [4, 5, 3, 4, 6, 3]
 type ScriptPage = { panels: { shot: string; scene: string; cast: string[]; words: { kind: string; who: string; text: string }[] }[] }
 
 function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: () => void }) {
-  const [title, setTitle] = useState(start.title)
-  const [doc, setDoc] = useState(start.doc)
+  const history = useHistory({ title: start.title, doc: start.doc }, (panels) => binned.current(panels))
+  const { now: whole, change } = history
+  const { title, doc } = whole
+  const setTitle = (title: string) => change((w) => ({ ...w, title }))
+  const setDoc = (f: (d: Doc) => Doc) => change((w) => ({ ...w, doc: f(w.doc) }))
   const [tab, setTab] = useState<'story' | 'panel'>('story')
   const [view, setView] = useState<'pages' | 'script'>('pages')
   const [at, setAt] = useState(0)
@@ -77,7 +82,6 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
   const rev = useRef(start.rev)
   const gone = useRef(false)
 
-  const whole = useMemo(() => ({ title, doc }), [title, doc])
   const flush = useAutosave(whole, async (v) => {
     if (gone.current) return
     const r = await post<ComicInfo>('comics/save', { id: start.id, rev: rev.current, title: v.title, pages: v.doc.pages.length, cover: v.doc.pages[0]?.panels[0]?.id, doc: v.doc })
@@ -112,23 +116,31 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
   const pick = (id: string) => { setSelected(id); if (id) setTab('panel') }
 
   /** Forgets the pictures of panels that no longer exist. */
-  const discard = (pages: Page[]) => {
-    const ids = new Set(pages.flatMap((p) => p.panels.map((x) => x.id)))
+  const discard = (pages: Page[]) => history.discard(new Set(pages.flatMap((p) => p.panels.map((x) => x.id))))
+  const binned = useRef(async (_: Set<string>) => '')
+  binned.current = async (ids) => {
     ids.forEach((batch) => { if (s.jobs.some((j) => j.batch === batch)) attempt(() => post('cancel', { batch })) })
-    const pics = s.images.filter((i) => mine(i) && ids.has(i.batch)).map((i) => i.id)
-    if (pics.length) attempt(() => post('delete', { ids: pics }))
+    return (await attempt(() => binPictures(s.images.filter((i) => mine(i) && ids.has(i.batch)).map((i) => i.id)))) ?? ''
   }
+  // Undo can change a page that is not on screen, so it is turned to.
+  const { n: moves, from } = history.moved
+  useEffect(() => {
+    const n = moves ? doc.pages.findIndex((p, i) => p !== from[i]) : -1
+    if (n >= 0) setAt(n)
+  }, [moves])
 
   async function writeScript() {
     const had = doc.pages
-    if (had.length && !confirm('Write a new script? It replaces all pages and their lettering, and their pictures go to the trash.')) return
+    if (had.length && !confirm('Write a new script? It replaces all pages, their pictures and their lettering. Undo brings them back until you close this comic.')) return
     const { signal } = (abort.current = new AbortController())
     setBusy('Planning the story')
+    let end = () => {}
     await attempt(async () => {
       const cast = doc.cast.filter((c) => c.name.trim())
       const outline = await post<{ title: string; cast: { name: string; look: string }[]; pages: string[] }>('comics/outline',
         { idea: doc.idea, pages: doc.pageCount, cast: cast.map(({ name, look }) => ({ name, look })) }, signal)
       const name = title.trim() || outline.title
+      end = history.begin()
       const people = [...cast, ...outline.cast.slice(cast.length).map((c) => ({ id: newID(), ...c }))]
       setTitle(name)
       const pages: Page[] = []
@@ -144,18 +156,19 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
       for (let n = 0; n < outline.pages.length; n++) {
         setBusy(`Writing page ${n + 1} of ${outline.pages.length}`)
         const count = doc.perPage || varied[n % varied.length]
-        const { panels } = await post<ScriptPage>('comics/page', { outline: { ...outline, title: name }, n, panels: count, before }, signal)
+        const { panels } = await post<ScriptPage>('comics/page', { outline: { ...outline, title: name }, n, panels: count, before, rtl: doc.rtl }, signal)
         before = panels.map((p) => p.scene).join('\n')
         const fit = layouts.filter((l) => l.rects.length === panels.length)
         const names = people.map((c) => c.name)
         const made: Page = { id: newID(), layout: fit[n % fit.length].id, panels: panels.map((p) => ({
-          ...blankPanel(), shot: p.shot, scene: p.scene, bubbles: letter(p.words),
+          ...blankPanel(), shot: p.shot, scene: p.scene, bubbles: letter(p.words, doc.rtl),
           cast: names.filter((x) => p.cast.some((y) => y.toLowerCase() === x.toLowerCase())),
         })) }
         setDoc((d) => ({ ...d, pages: [...d.pages, made] }))
       }
       setView('script')
     })
+    end()
     setBusy('')
   }
 
@@ -163,7 +176,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
     await attempt(async () => {
       await flush()
       for (const { page: n, panel: p, place } of list) {
-        const [, , w, h] = rects(doc.pages[n], 1000, doc.paper, doc.look)[place]
+        const [, , w, h] = rects(doc.pages[n], 1000, doc)[place]
         const cast = doc.cast.filter((c) => p.cast.includes(c.name))
         await post('draw', {
           app: 'comics', owner: start.id, batch: p.id, title: `${title || 'Comic'}, page ${n + 1}, panel ${place + 1}`, shape: nearest(w, h), count: 1,
@@ -189,9 +202,10 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
     setAt(doc.pages.length ? index + 1 : 0)
   }
   const removePage = () => {
-    if (!page || !confirm(`Delete page ${index + 1} and its lettering? Its pictures go to the trash.`)) return
-    discard([page])
+    if (!page) return
     set({ pages: doc.pages.filter((p) => p !== page) })
+    discard([page])
+    say(`Page ${index + 1} is deleted. Undo brings it back`)
   }
   const remove = () => confirm('Delete this comic and all its pictures? It goes to the trash.') && attempt(async () => {
     gone.current = true
@@ -224,6 +238,8 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
             <select id="paper" className="short" value={doc.paper} onChange={(e) => set({ paper: e.target.value as Paper })}>{Object.entries(papers).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}</select></div>
           <div className="field inline"><label htmlFor="look">Page look</label>
             <select id="look" className="short" value={doc.look} onChange={(e) => set({ look: e.target.value as Look })}>{Object.entries(looks).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></div>
+          <div className="field"><label className="switch"><input type="checkbox" checked={!!doc.rtl} onChange={(e) => set({ rtl: e.target.checked || undefined })} />Read from right to left</label>
+            {doc.rtl && doc.pages.some((p) => p.panels.some((x) => x.bubbles.length)) && <small>The panels change places. Bubbles stay where they are in their panel, so check their order.</small>}</div>
           <label className="switch"><input type="checkbox" checked={doc.cover} onChange={(e) => set({ cover: e.target.checked })} />Add a cover</label>
           <div className="actions">
             {busy ? <button className="wide" onClick={() => abort.current?.abort()}><i className="spin" />{busy}… Cancel</button>
@@ -245,6 +261,8 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
             <button role="tab" aria-selected={view === 'pages'} onClick={() => setView('pages')}>Pages</button>
             <button role="tab" aria-selected={view === 'script'} onClick={() => setView('script')}>Script</button>
           </div>
+          <button className="quiet icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!history.canUndo || !!busy} onClick={history.undo}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8.5 5 4 9.5 8.5 14M4.5 9.5H14a5 5 0 0 1 0 10H9" /></svg></button>
+          <button className="quiet icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!history.canRedo || !!busy} onClick={history.redo}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15.5 5 20 9.5 15.5 14M19.5 9.5H10a5 5 0 0 0 0 10h5" /></svg></button>
           <Checks s={s} />
           <span className="grow" />
           {drawing > 0 && <span className="hint" role="status">{drawing} to draw</span>}
@@ -266,14 +284,14 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
             <button className="quiet small" disabled={!!busy} onClick={removePage}>Delete page</button>
           </div>
           <div className="easel">
-            <PageView page={page} paper={doc.paper} look={doc.look} pictureOf={pictureOf} stackOf={stackOf} selected={selected} onSelect={pick} onPanel={setPanel} />
+            <PageView page={page} sheet={doc} pictureOf={pictureOf} stackOf={stackOf} selected={selected} onSelect={pick} onPanel={setPanel} />
             <div className="side">
               <button disabled={!canDraw || !onPage.length} onClick={() => drawAll(onPage)}>Draw this page</button>
               <span className="hint">Layout</span>
               <div className="layouts" role="group" aria-label="Layout">
                 {layouts.map((l) => (
                   <button key={l.id} aria-pressed={page.layout === l.id} aria-label={`Layout ${l.id}, ${l.rects.length} panels`} onClick={() => setLayout(page.id, l.id)}>
-                    <svg viewBox="-1 -1 32 46" width="30" height="43">{l.rects.map(([x, y, w, h], i) => <rect key={i} x={x * 30 + 1} y={y * 44 + 1} width={w * 30 - 2} height={h * 44 - 2} />)}</svg>
+                    <svg viewBox="-1 -1 32 46" width="30" height="43">{l.rects.map(([x, y, w, h], i) => <rect key={i} x={(doc.rtl ? 1 - x - w : x) * 30 + 1} y={y * 44 + 1} width={w * 30 - 2} height={h * 44 - 2} />)}</svg>
                   </button>
                 ))}
               </div>
@@ -372,6 +390,25 @@ function Export({ doc, id, missing, pictureOf, flush, onClose }: { doc: Doc; id:
     await flush()
     await fontReady()
     const canvas = document.createElement('canvas')
+    if (format === 'webtoon') {
+      const { placed, height } = strip(doc)
+      const pics = new Map<string, ImageBitmap>()
+      const pieces = Math.ceil(height / pieceHeight)
+      for (let n = 0; n < pieces && !stop.current; n++) {
+        setBusy(`Piece ${n + 1} of ${pieces}`)
+        const top = n * pieceHeight
+        canvas.width = stripWidth
+        canvas.height = Math.min(pieceHeight, height - top)
+        const here = near(placed, top, canvas.height)
+        pics.forEach((b, id) => { if (!here.some((x) => x.panel.id === id)) { b.close(); pics.delete(id) } })
+        for (const { panel: p } of here) { const pic = !pics.has(p.id) && pictureOf(p); if (pic) pics.set(p.id, await load(pic.id)) }
+        drawPiece(canvas.getContext('2d')!, doc, here, top, canvas.height, (p) => pics.get(p.id))
+        await post(`comics/${id}/page`, { n, page: await piece(canvas), strip: true })
+      }
+      pics.forEach((b) => b.close())
+      if (!stop.current) setPath((await post<{ path: string }>(`comics/${id}/export`, { format, width: 0 })).path)
+      return
+    }
     canvas.width = Math.round((papers[doc.paper].mm / 25.4) * 300) // 300 dots per inch, as printers like it
     canvas.height = Math.round(canvas.width * papers[doc.paper].ratio)
     const c = canvas.getContext('2d')!
@@ -379,7 +416,7 @@ function Export({ doc, id, missing, pictureOf, flush, onClose }: { doc: Doc; id:
       setBusy(`Page ${n + 1} of ${doc.pages.length}`)
       const pics = new Map<string, ImageBitmap>()
       for (const p of doc.pages[n].panels) { const pic = pictureOf(p); if (pic) pics.set(p.id, await load(pic.id)) }
-      drawPage(c, doc.pages[n], canvas.width, doc.paper, doc.look, (p) => pics.get(p.id))
+      drawPage(c, doc.pages[n], canvas.width, doc, (p) => pics.get(p.id))
       pics.forEach((b) => b.close())
       const url = canvas.toDataURL(format === 'png' ? 'image/png' : 'image/jpeg', 0.92)
       await post(`comics/${id}/page`, { n, page: url.split(',')[1] })
@@ -389,7 +426,7 @@ function Export({ doc, id, missing, pictureOf, flush, onClose }: { doc: Doc; id:
   return (
     <Dialog title="Export" onClose={onClose}>
       <div className="field">
-        {[['pdf', 'PDF', 'To read, print or send.'], ['cbz', 'CBZ', 'For comic book readers.'], ['png', 'PNG pages', 'A folder with one picture for each page.']].map(([v, name, help]) => (
+        {[['pdf', 'PDF', 'To read, print or send.'], ['cbz', 'CBZ', 'For comic book readers.'], ['png', 'PNG pages', 'A folder with one picture for each page.'], ['webtoon', 'Webtoon', 'One long strip for phones, cut into pictures that Webtoon accepts.']].map(([v, name, help]) => (
           <label key={v} className="switch"><input type="radio" name="format" checked={format === v} onChange={() => setFormat(v)} /><span><b>{name}</b> <small>{help}</small></span></label>
         ))}
       </div>
