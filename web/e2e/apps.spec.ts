@@ -95,7 +95,12 @@ test('delete portraits', async ({ rig }) => {
   await expect(thumbs(page)).toHaveCount(3)
   await expect(button(page, 'Use picture 2')).toHaveCount(0)
   await expect(page.getByRole('group', { name: 'Avatars' }).locator('[aria-pressed=true]')).toHaveCount(1) // another one takes its place
-  for (const n of [1, 3, 4]) await button(page, `Delete picture ${n}`).click()
+  for (const [i, n] of [1, 3, 4].entries()) {
+    // The next portrait has to be there before it is deleted too, or the browser reports it as missing.
+    await expect.poll(() => page.locator('img[src$="/file"]').evaluateAll((all) => all.length === 1 && (all[0] as HTMLImageElement).complete)).toBe(true)
+    await button(page, `Delete picture ${n}`).click()
+    await expect(thumbs(page)).toHaveCount(2 - i)
+  }
   await expect(page.getByText('Their portrait appears here.')).toBeVisible()
   await page.reload()
   await expect(page.getByText('Their portrait appears here.')).toBeVisible()
