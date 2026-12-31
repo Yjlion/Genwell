@@ -28,16 +28,18 @@ type Cloud struct {
 	Asked []Asked
 	Leaks int // downloads that carried the key
 	// What to do with requests for pictures and answers:
-	Drop   bool   // hang up after receiving them
-	Busy   int    // turn this many away with "too many requests"
-	Status int    // fail with this...
-	Reply  string // ...and this
-	NoList bool   // the model list cannot be reached
-	Clean  bool   // checks find no problem
-	Say    string // the streamed reply; empty is a refusal
-	Cut    bool   // streams end without saying so
-	NoFree bool   // the free models of the day are others
-	Member bool   // the account at NanoGPT has a subscription
+	Drop   bool          // hang up after receiving them
+	Busy   int           // turn this many away with "too many requests"
+	Status int           // fail with this...
+	Reply  string        // ...and this
+	NoList bool          // the model list cannot be reached
+	Clean  bool          // checks find no problem
+	Say    string        // the streamed reply; empty is a refusal
+	Cut    bool          // streams end without saying so
+	NoFree bool          // the free models of the day are others
+	Member bool          // the account at NanoGPT has a subscription
+	Cost   float64       // dollars a request at OpenRouter costs; negative = it does not say
+	Hold   chan struct{} `json:"-"` // answer once this is closed
 	thinks *Server
 }
 
@@ -49,7 +51,92 @@ func many(n int) (list string) {
 	return
 }
 
-func NewCloud() *Cloud { return &Cloud{thinks: New(Options{}), Say: "*nods* As you wish."} }
+func NewCloud() *Cloud { return &Cloud{thinks: New(Options{}), Say: "*nods* As you wish.", Cost: 0.25} }
+
+// Own imitates a text server of a person's own. Kind is "ollama", "lmstudio",
+// "llama.cpp", or empty for one that says nothing about itself. It lives at the
+// address it is served from.
+type Own struct {
+	*Cloud
+	Kind    string
+	Key     string // if it wants one
+	Plain   bool   // it does not take schemas
+	Context int    // of the loaded model
+	Sees    bool
+	Thinks  bool // aloud, before it answers
+	Models  []string
+}
+
+func (o *Own) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.Key != "" && r.Header.Get("Authorization") != "Bearer "+o.Key {
+		send(w, 401, map[string]any{"error": "unauthorized"})
+		return
+	}
+	models := o.Models
+	if models == nil {
+		models = []string{"gemma-own:12b", "nomic-embed-text:latest"}
+	}
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	at := o.Kind + " " + r.Method + " " + r.URL.Path
+	switch {
+	case r.URL.Path == "/v1/models":
+		var data []any
+		for _, id := range models {
+			data = append(data, map[string]any{"id": id, "object": "model"})
+		}
+		send(w, 200, map[string]any{"object": "list", "data": data})
+	case at == "ollama POST /api/show":
+		can := []string{"completion", "tools"}
+		if o.Sees {
+			can = append(can, "vision")
+		}
+		if o.Thinks {
+			can = append(can, "thinking")
+		}
+		send(w, 200, map[string]any{"capabilities": can, "model_info": map[string]any{"gemma.context_length": 131072}})
+	case at == "ollama GET /api/ps":
+		var data []any
+		if o.Context > 0 {
+			data = append(data, map[string]any{"name": models[0], "context_length": o.Context})
+		}
+		send(w, 200, map[string]any{"models": data})
+	case at == "lmstudio GET /api/v1/models":
+		var loaded []any
+		if o.Context > 0 {
+			loaded = append(loaded, map[string]any{"id": models[0], "config": map[string]any{"context_length": o.Context}})
+		}
+		send(w, 200, map[string]any{"models": []any{
+			map[string]any{"type": "llm", "key": models[0], "loaded_instances": loaded, "max_context_length": 262144, "capabilities": map[string]any{"vision": o.Sees}},
+			map[string]any{"type": "embedding", "key": "nomic-embed-text:latest", "loaded_instances": []any{}, "max_context_length": 2048}}})
+	case at == "llama.cpp GET /props":
+		send(w, 200, map[string]any{"default_generation_settings": map[string]any{"n_ctx": o.Context}, "modalities": map[string]any{"vision": o.Sees}})
+	case r.URL.Path == "/v1/chat/completions":
+		o.Asked = append(o.Asked, Asked{"own/v1/chat/completions", body})
+		if o.Plain && body["response_format"] != nil {
+			send(w, 400, map[string]any{"error": map[string]any{"message": "'response_format.type' must be 'text'"}})
+			return
+		}
+		if o.Status != 0 {
+			w.WriteHeader(o.Status)
+			fmt.Fprint(w, o.Reply)
+			return
+		}
+		thought := ""
+		if o.Thinks && body["reasoning_effort"] != "none" {
+			thought = "<think>Hmm, {well}. </think>\n\n"
+		}
+		if body["stream"] == true {
+			o.stream(w, "chat", thought+o.Say)
+			return
+		}
+		reply(w, thought+o.think(body["response_format"], body["messages"]))
+	default:
+		send(w, 404, map[string]any{"error": "unknown " + r.URL.Path})
+	}
+}
 
 // Look reads or changes the fake safely while it is running.
 func (c *Cloud) Look(f func(*Cloud)) { c.mu.Lock(); defer c.mu.Unlock(); f(c) }
@@ -213,6 +300,11 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Asked = append(c.Asked, Asked{strings.TrimPrefix(r.URL.Path, "/"), body})
+	if hold := c.Hold; hold != nil {
+		c.mu.Unlock()
+		<-hold
+		c.mu.Lock()
+	}
 	switch {
 	case c.Drop:
 		hangUp(w)
@@ -259,7 +351,7 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a, b := wh(strings.Replace(str(body, "resolution"), "*", "x", 1), "x"); a > 0 && b > 0 {
 			pw, ph = a, b
 		}
-		send(w, 200, map[string]any{"created": 1, "data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0), "media_type": "image/png"}}})
+		send(w, 200, c.priced(map[string]any{"created": 1, "data": []any{map[string]any{"b64_json": Picture(pw, ph, n, 0), "media_type": "image/png"}}}))
 	case "/plugsky/v1/images/generations":
 		pw, ph := wh(str(body, "size"), "x")
 		if pw < 256 || ph < 256 || max(pw, ph) > 1792 {
@@ -294,6 +386,13 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/gemini/v1beta/openai/chat/completions", "/qwen/compatible-mode/v1/chat/completions", "/openrouter/v1/chat/completions", "/plugsky/v1/chat/completions", "/nanogpt/v1/chat/completions":
 		if body["stream"] == true {
 			c.stream(w, "chat", c.Say)
+			if strings.HasPrefix(r.URL.Path, "/openrouter/") && !c.Cut && c.Cost >= 0 {
+				fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"completion_tokens\":5,\"cost\":%g}}\n\ndata: [DONE]\n\n", c.Cost)
+			}
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/openrouter/") {
+			send(w, 200, c.priced(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": c.think(body["response_format"], body["messages"])}}}}))
 			return
 		}
 		reply(w, c.think(body["response_format"], body["messages"]))
@@ -309,6 +408,14 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		send(w, 404, map[string]any{"error": map[string]any{"message": "unknown " + r.URL.Path}})
 	}
+}
+
+// priced adds what a request cost.
+func (c *Cloud) priced(out map[string]any) map[string]any {
+	if c.Cost >= 0 {
+		out["usage"] = map[string]any{"prompt_tokens": 10, "cost": c.Cost}
+	}
+	return out
 }
 
 // MP3 is silence, in frames of 26 milliseconds.

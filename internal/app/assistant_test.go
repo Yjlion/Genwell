@@ -105,12 +105,12 @@ func TestAssistantChat(t *testing.T) {
 	if r.AskAgain(id, c.Messages[1].ID, "x") == nil || r.Say(id, "x") == nil || r.DrawScene(id) == nil {
 		t.Error("allowed")
 	}
-	story, _ := r.NewChat([]string{r.person("Mira")})
+	story, _ := r.NewChat([]string{r.person("Mira")}, "")
 	if r.Ask(story, Question{Text: "x"}) == nil || r.read(story).Kind != "" {
 		t.Error("a roleplay became a regular chat")
 	}
 	r.ask(id, Question{Text: "Once more", Files: []Upload{sound(), photo(t)}})
-	r.must(r.DeleteChat(id))
+	r.gone(r.DeleteChat(id))
 	if _, err := os.Stat(r.filesDir(id)); !os.IsNotExist(err) || len(r.Lib.List()) != 0 {
 		t.Error("files stayed behind")
 	}
@@ -271,7 +271,7 @@ func TestDrawInChat(t *testing.T) {
 	if strings.Count(r.sent(), "data:image/jpeg") != 3 {
 		t.Error("the model did not see the pictures")
 	}
-	r.must(r.DeleteMessage(id, last.ID))
+	r.gone(r.DeleteMessage(id, last.ID))
 	if len(r.Lib.List()) != 2 {
 		t.Error("the picture stayed behind")
 	}

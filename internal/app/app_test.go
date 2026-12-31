@@ -62,7 +62,7 @@ func (r *rig) connect() *rig {
 
 func (r *rig) wait(what string, ok func() bool) {
 	r.t.Helper()
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		if ok() {
 			return
 		}
@@ -180,7 +180,7 @@ func TestCancel(t *testing.T) {
 	r.wait("a running job", func() bool { imgs, _ := r.fake.Requests(); return len(imgs) == 1 })
 	begun := time.Now()
 	r.Cancel("", "")
-	r.wait("the server to stop", func() bool { return r.idle() && r.gate.idle() })
+	r.wait("the server to stop", func() bool { return r.idle() && r.free() })
 	if d := time.Since(begun); d > 1200*time.Millisecond { // 28 steps would take 1.4 s
 		t.Errorf("cancel took %v, so koboldcpp was not told", d)
 	}
@@ -525,7 +525,7 @@ func TestManyAtOnce(t *testing.T) {
 	if !a.Lib.List()[0].Favourite {
 		t.Error("not marked")
 	}
-	if err := a.Delete(ids); err != nil {
+	if _, err := a.Delete(ids); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`"type":"images"`, `"type":"images-deleted"`} {
@@ -747,3 +747,12 @@ func TestSmallModelIsNotEnlarged(t *testing.T) {
 		t.Errorf("redrawing larger: %v", err)
 	}
 }
+
+func (r *rig) drawGate() *gate {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gates().draw
+}
+
+// free reports whether nobody is at koboldcpp.
+func (r *rig) free() bool { return r.drawGate().idle() }

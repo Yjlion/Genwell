@@ -13,10 +13,29 @@ Press **New chat** and choose a character. Enter sends your message, and Shift+E
 - **Stop** ends an answer and keeps what was written so far.
 - **Regenerate** writes the last answer again. The arrows go back to earlier ones.
 - **Edit** changes any message, yours or theirs. The character then remembers it that way.
+- **Branch** copies the chat up to that message, with its pictures, so that it can go on in another way. The first chat stays as it is, and you can delete either one.
 
 An answer keeps being written if you switch to another app or close the window while Genwell stays in the tray.
 
 **About you** gives you a name and a description. Every character knows it, and it can be made up. Set your name first: characters call you "You" until then, and a greeting that is already in a chat does not change.
+
+**Add another** lets you be someone else in some chats. Choose who you are when you start a chat, or later under **Chat settings**. The choice counts for the whole chat, also for what you said before. If you remove one, their chats use the first.
+
+## How they answer
+
+![Chat settings, with a hint, the length of replies and the mood](screenshots/chat-settings.png)
+
+Under **Chat settings**:
+
+- **How to go on** is a hint for every reply, such as "slowly" or "someone is listening at the door". It is not part of the chat, and counts until you change it.
+- **Length of replies** can be short, normal or long. A model with little room for text writes shorter ones.
+- **Mood** is calm, normal or creative. Calm keeps to what is likely, creative surprises more. OpenAI, Gemini and some other models ignore it.
+
+## Lorebooks
+
+A lorebook holds facts about a character's world. Write one at the end of the character's page in **Characters**, or import a card that has one. When the last messages mention one of the keywords, the text model is told that entry. **Lore used** under a reply shows which ones it saw. In a group, everyone's book counts.
+
+Together, the entries can take up a fifth of what the model can take in. If there are more, those that are always told come first, then the ones with the highest priority in the card. An entry is never cut in half.
 
 ## Groups
 

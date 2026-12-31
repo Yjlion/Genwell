@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { attempt, post } from './api'
+import { attempt, post, toTrash } from './api'
+import { AddTo, collect, Manage } from './Collections'
 import type { Job, Picture, State } from './types'
 
 /** All versions of one picture, oldest first, plus whatever is happening to it. */
@@ -39,7 +40,7 @@ export function Badge({ pic, checking }: { pic: Picture; checking?: Job }) {
 
 export function Progress({ job }: { job: Job }) {
   const p = job.progress
-  const text = job.status === 'queued' ? 'Waiting' : p?.note ?? (p?.steps ? `Step ${p.step} of ${p.steps}` : 'Starting')
+  const text = job.status === 'queued' ? 'Waiting' : job.status === 'paused' ? 'Paused' : p?.note ?? (p?.steps ? `Step ${p.step} of ${p.steps}` : 'Starting')
   const eta = job.status === 'running' && p && p.eta > 1 ? `, ${p.eta > 90 ? Math.round(p.eta / 60) + ' min' : Math.round(p.eta) + ' s'} left` : ''
   return <div className="progress"><div><i style={{ width: `${Math.round((p?.fraction ?? 0) * 100)}%` }} /></div><span>{text}{eta}</span></div>
 }
@@ -47,11 +48,12 @@ export function Progress({ job }: { job: Job }) {
 const PAGE = 30
 
 /** What the gallery shows. picked holds stack keys while selecting, and is null otherwise. */
-export type Filter = { text: string; favourites: boolean; everything: boolean; picked: Set<string> | null }
-export const noFilter: Filter = { text: '', favourites: false, everything: false, picked: null }
+export type Filter = { text: string; favourites: boolean; everything: boolean; collection: string; picked: Set<string> | null }
+export const noFilter: Filter = { text: '', favourites: false, everything: false, collection: '', picked: null }
 
 export function matches(st: Stack, f: Filter) {
   if (f.favourites && !st.versions.some((v) => v.favourite)) return false
+  if (f.collection && !st.versions.some((v) => v.collections?.includes(f.collection))) return false
   const words = f.text.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return true
   const text = [st.making?.title, st.making?.prompt, ...st.versions.flatMap((v) => [v.title, v.request, v.prompt, v.model])].join(' ').toLowerCase()
@@ -60,30 +62,35 @@ export function matches(st: Stack, f: Filter) {
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-export function Finder({ shown, filter, onFilter, others }: { shown: Stack[]; filter: Filter; onFilter: (f: Filter) => void; others: boolean }) {
+export function Finder({ s, shown, filter, onFilter, others }: { s: State; shown: Stack[]; filter: Filter; onFilter: (f: Filter) => void; others: boolean }) {
   const { picked } = filter
   const able = shown.filter((st) => st.versions.length)
   const chosen = able.filter((st) => picked?.has(st.key)) // only what can be seen
   const files = chosen.flatMap((st) => st.versions)
   const starred = chosen.length > 0 && chosen.every((st) => st.versions.some((v) => v.favourite))
+  const inside = s.collections.find((c) => c.id === filter.collection)
   const pick = (p: Set<string> | null) => onFilter({ ...filter, picked: p })
 
   const favourite = () => attempt(() => post('favourite', { ids: starred ? files.map((v) => v.id) : chosen.map((st) => st.versions.at(-1)!.id), on: !starred }))
   const remove = () => {
     const extra = files.length > chosen.length ? `, with all their versions (${files.length} files)` : ''
-    if (!confirm(`Delete ${count(chosen.length, 'picture')}${extra}? This cannot be undone.`)) return
-    attempt(async () => { await post('delete', { ids: files.map((v) => v.id) }); pick(null) })
+    const done = `${count(chosen.length, 'picture')}${extra} ${files.length === 1 ? 'is' : 'are'} in the trash`
+    attempt(async () => { await toTrash('delete', { ids: files.map((v) => v.id) }, done); pick(null) })
   }
   return (
     <div className="finder">
       <input type="search" aria-label="Search pictures" placeholder="Search pictures" value={filter.text} onChange={(e) => onFilter({ ...filter, text: e.target.value })} />
       <button aria-pressed={filter.favourites} onClick={() => onFilter({ ...filter, favourites: !filter.favourites })}>Favourites</button>
       {others && <button aria-pressed={filter.everything} title="Also show avatars, comic panels and pictures from chats" onClick={() => onFilter({ ...filter, everything: !filter.everything })}>From all apps</button>}
+      {s.collections.length > 0 && <select aria-label="Collection" value={filter.collection} onChange={(e) => onFilter({ ...filter, collection: e.target.value })}><option value="">All collections</option>{s.collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+      {inside && !picked && <Manage c={inside} onGone={() => onFilter({ ...filter, collection: '' })} />}
       <span className="grow" />
       {picked ? <>
         <span className="hint" role="status">{chosen.length} selected</span>
         <button onClick={() => pick(chosen.length === able.length ? new Set() : new Set(able.map((st) => st.key)))}>{able.length && chosen.length === able.length ? 'Select none' : `Select all ${able.length}`}</button>
         <button disabled={!chosen.length} onClick={favourite}>{starred ? 'Remove from favourites' : 'Add to favourites'}</button>
+        <AddTo s={s} ids={files.map((v) => v.id)} disabled={!chosen.length} />
+        {inside && <button disabled={!chosen.length} onClick={() => collect(inside, files.map((v) => v.id), false)}>Take out of {inside.name}</button>}
         <button disabled={!chosen.length} onClick={remove}>Delete selected</button>
         <button className="primary" onClick={() => pick(null)}>Done</button>
       </> : <button onClick={() => pick(new Set())}>Select</button>}
@@ -105,8 +112,8 @@ export function Gallery({ s, all, filter, onFilter, onOpen, empty }: { s: State;
     else batches.push([st])
   }
   if (!batches.length) {
-    if (filter.text.trim() || filter.favourites) {
-      return <div className="empty"><h2>No pictures match</h2><p>{filter.favourites ? 'Open a picture and press Favourite to keep it here.' : 'Try fewer or different words.'}</p><button onClick={() => onFilter({ ...filter, text: '', favourites: false })}>Show everything</button></div>
+    if (filter.text.trim() || filter.favourites || filter.collection) {
+      return <div className="empty"><h2>No pictures match</h2><p>{filter.favourites ? 'Open a picture and press Favourite to keep it here.' : filter.collection && !filter.text.trim() ? 'Select pictures and add them to this collection.' : 'Try fewer or different words.'}</p><button onClick={() => onFilter({ ...filter, text: '', favourites: false, collection: '' })}>Show everything</button></div>
     }
     return empty ? (
       <div className="empty">

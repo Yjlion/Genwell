@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Failed, Progress, type Stack } from '../Gallery'
 import type { Picture } from '../types'
-import { drawPage, fontReady, lay, papers, rects, type Bubble, type Look, type Page, type Panel, type Paper, type Rect } from './page'
+import { drawPage, fontReady, lay, papers, rects, type Bubble, type Page, type Panel, type Rect, type Sheet } from './page'
 
 const kept = new Map<string, HTMLImageElement>() // pictures never change
 const W = 1400 // the page is drawn this wide and shown smaller
@@ -9,24 +9,24 @@ const W = 1400 // the page is drawn this wide and shown smaller
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
 
 type Props = {
-  page: Page; paper: Paper; look: Look; selected: string; onSelect: (panel: string) => void
+  page: Page; sheet: Sheet; selected: string; onSelect: (panel: string) => void
   pictureOf: (p: Panel) => Picture | undefined; stackOf: (p: Panel) => Stack | undefined
   onPanel: (id: string, change: Partial<Panel>) => void
 }
 
 /** A page as it will be exported, with handles on top. */
-export function PageView({ page, paper, look, pictureOf, stackOf, selected, onSelect, onPanel }: Props) {
+export function PageView({ page, sheet, pictureOf, stackOf, selected, onSelect, onPanel }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [, redraw] = useState(0)
   const [boxes, setBoxes] = useState<Record<string, Rect>>({})
-  const H = Math.round(W * papers[paper].ratio)
-  const places = rects(page, W, paper, look)
+  const H = Math.round(W * papers[sheet.paper].ratio)
+  const places = rects(page, W, sheet)
   const ids = page.panels.map((p) => pictureOf(p)?.id ?? '')
 
   useEffect(() => { fontReady().then(() => redraw((n) => n + 1)) }, [])
   useEffect(() => {
     const c = canvas.current!.getContext('2d')!
-    drawPage(c, page, W, paper, look, (p) => {
+    drawPage(c, page, W, sheet, (p) => {
       const pic = pictureOf(p)
       if (!pic) return undefined
       let im = kept.get(pic.id)
@@ -39,7 +39,7 @@ export function PageView({ page, paper, look, pictureOf, stackOf, selected, onSe
       return im.naturalWidth ? im : undefined
     })
     const next: typeof boxes = {}
-    places.forEach((r, i) => page.panels[i]?.bubbles.forEach((b) => { if (b.text.trim()) next[b.id] = lay(c, b, r, W, look).box }))
+    places.forEach((r, i) => page.panels[i]?.bubbles.forEach((b) => { if (b.text.trim()) next[b.id] = lay(c, b, r, { W, look: sheet.look }).box }))
     setBoxes((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
   })
 

@@ -158,11 +158,9 @@ test('search, favourites and deleting several', async ({ rig }) => {
   await page.getByRole('button', { name: 'Add to favourites' }).click()
   await expect(page.getByRole('img', { name: 'Favourite' })).toHaveCount(2)
   await shot('select')
-  let asked = ''
-  page.once('dialog', (d) => { asked = d.message(); d.accept() })
   await page.getByRole('button', { name: 'Delete selected' }).click()
   await expect(tiles).toHaveCount(1)
-  expect(asked).toContain('Delete 2 pictures?')
+  await expect(page.getByRole('status')).toContainText('2 pictures are in the trash')
   const day = readdirSync(join(data, 'images'))[0]
   expect(readdirSync(join(data, 'images', day))).toHaveLength(2)
 })

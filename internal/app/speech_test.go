@@ -40,11 +40,12 @@ func TestSpeechFromService(t *testing.T) {
 		t.Error(text, err)
 	}
 	// It speaks even while a picture is being drawn.
-	r.must(r.gate.acquire(bg, prioPerson))
+	g := r.drawGate()
+	r.must(g.acquire(bg, prioPerson))
 	if _, err := r.Dictate(bg, fakekobold.Sound(1e9)); err != nil {
 		t.Error(err)
 	}
-	r.gate.release()
+	g.release()
 	id := r.assistant()
 	r.ask(id, Question{Text: "Listen", Files: []Upload{sound()}, Web: true})
 	if !strings.Contains(r.sent(), "The lamp is lit.") || !strings.Contains(r.sent(), "tides.example") {
@@ -165,7 +166,7 @@ func TestVoicesMatchCharacters(t *testing.T) {
 	r, paid := startCloud(t, fakekobold.Options{}, nil)
 	r.connect()
 	mira, tom := r.person("Mira"), r.person("Tom")
-	id, err := r.NewChat([]string{mira, tom})
+	id, err := r.NewChat([]string{mira, tom}, "")
 	r.must(err)
 	aloud := func() string {
 		t.Helper()
@@ -229,7 +230,7 @@ func TestUsualVoiceWithoutTextModel(t *testing.T) {
 	t.Parallel()
 	r := start(t, fakekobold.Options{NoText: true}, nil).connect()
 	mira := r.person("Mira")
-	id, err := r.NewChat([]string{mira})
+	id, err := r.NewChat([]string{mira}, "")
 	r.must(err)
 	if v := r.voiceFor(bg, r.read(id), mira, "usual"); v != "usual" {
 		t.Error(v)

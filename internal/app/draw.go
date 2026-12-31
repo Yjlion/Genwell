@@ -170,25 +170,3 @@ func (a *App) refer(req *backend.ImageRequest, refs []reference, conn Conn) {
 			". Keep their faces, hair and clothing, but not the pose, framing or background. " + req.Prompt
 	}
 }
-
-// deleteOwned removes everything drawn for a character, chat or comic.
-func (a *App) deleteOwned(app, owner, batch string) error {
-	mine := func(im library.Image) bool {
-		return im.App == app && im.Owner == owner && (batch == "" || im.Batch == batch)
-	}
-	a.mu.Lock()
-	a.cancelLocked(func(j *job) bool {
-		return j.App == app && j.Owner == owner && (batch == "" || j.Batch == batch)
-	})
-	a.mu.Unlock()
-	var ids []string
-	for _, im := range a.Lib.List() {
-		if mine(im) {
-			ids = append(ids, im.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	return a.Delete(ids)
-}

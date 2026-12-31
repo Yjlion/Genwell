@@ -13,9 +13,9 @@ export function Images({ s, id, onConnect }: { s: State; id: string; onConnect: 
   const [reuse, setReuse] = useState<Reuse | null>(null)
   const [filter, setFilter] = useState(noFilter)
   const all = useMemo(() => {
-    const mine = (x: { app?: string }) => filter.everything || !x.app
+    const mine = (x: { app?: string; collections?: string[] }) => filter.everything || !x.app || (!!filter.collection && !!x.collections?.includes(filter.collection))
     return stacks(s.images.filter(mine), s.jobs.filter(mine))
-  }, [s.images, s.jobs, filter.everything])
+  }, [s.images, s.jobs, filter.everything, filter.collection])
   const shown = useMemo(() => all.filter((st) => matches(st, filter)), [all, filter])
 
   // A picture opened from elsewhere, once. location.replace leaves no trace for the back button.
@@ -31,7 +31,7 @@ export function Images({ s, id, onConnect }: { s: State; id: string; onConnect: 
   function again(pic: Picture) {
     // An edit or a redrawn area cannot be repeated from the prompt. The picture it was made from can.
     let from: Picture | undefined = pic
-    while (from && ['edit', 'area', 'upscale'].includes(from.fixKind ?? '')) from = s.images.find((i) => i.id === from!.parent)
+    while (from && ['edit', 'area', 'upscale', 'extend'].includes(from.fixKind ?? '')) from = s.images.find((i) => i.id === from!.parent)
     if (from?.mode === 'import') from = undefined // drawn over a photo, which the form cannot do
     setReuse({ pic, seed: from?.seed ?? 0 })
     setOpen(null)
@@ -51,7 +51,7 @@ export function Images({ s, id, onConnect }: { s: State; id: string; onConnect: 
           <button className="quiet" onClick={() => attempt(() => post('folder'))}>Open folder</button>
         </div>
         {plan && <PlanSheet s={s} plan={plan} onChange={setPlan} />}
-        {s.images.length > 0 && <Finder shown={shown} filter={filter} onFilter={setFilter} others={s.images.some((i) => i.app)} />}
+        {s.images.length > 0 && <Finder s={s} shown={shown} filter={filter} onFilter={setFilter} others={s.images.some((i) => i.app)} />}
         <Gallery s={s} all={shown} filter={filter} onFilter={setFilter} onOpen={setOpen} empty={!plan && !all.length} />
       </main>
       {open && <Viewer s={s} all={all} shown={shown} id={open} onOpen={setOpen} onReuse={again} />}

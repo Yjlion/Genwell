@@ -68,12 +68,25 @@ func (s *Store[T]) Put(id string, v T) error {
 	return nil
 }
 
-func (s *Store[T]) Delete(id string) error {
+// Forget takes something out of the store, but leaves its file.
+func (s *Store[T]) Forget(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.all[id]; !ok {
-		return nil
-	}
 	delete(s.all, id)
-	return os.Remove(filepath.Join(s.dir, id+".json"))
+}
+
+// Load takes in a file that is in the folder already. Something with this ID
+// that is known stays as it is.
+func (s *Store[T]) Load(id string) (v T, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, known := s.all[id]; known {
+		return v, false
+	}
+	b, err := os.ReadFile(filepath.Join(s.dir, id+".json"))
+	if err != nil || json.Unmarshal(b, &v) != nil {
+		return v, false
+	}
+	s.all[id] = v
+	return v, true
 }

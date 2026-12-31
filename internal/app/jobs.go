@@ -9,7 +9,6 @@ import (
 	"image/png"
 	"math/rand/v2"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -41,7 +40,7 @@ type jobView struct {
 	Index    int               `json:"index"`
 	Title    string            `json:"title"`
 	Prompt   string            `json:"prompt"`
-	Status   string            `json:"status"` // queued, running, failed
+	Status   string            `json:"status"` // queued, running, failed, paused (from last time)
 	Error    string            `json:"error,omitempty"`
 	ImageID  string            `json:"imageId,omitempty"` // picture being checked or fixed
 	Width    int               `json:"width"`
@@ -74,9 +73,12 @@ type job struct {
 	refs     []reference   // what the people in it look like
 	words    string        // "edit with words", when the prompt must be rewritten first
 	mask     *image.Gray   // painted area
-	denoise  float64
-	auto     bool
-	times    int // enlarge with the upscaler; 0 = with the image model
+	// drawnMask is mask as a PNG, once it has been needed.
+	drawnMask []byte
+	paid      bool // a paid service works on it
+	denoise   float64
+	auto      bool
+	times     int // enlarge with the upscaler; 0 = with the image model
 }
 
 // enqueue must be called with a.mu held.
@@ -90,13 +92,31 @@ func (a *App) enqueue(js ...*job) {
 		a.jobs = append(a.jobs, j)
 		a.emit("job", j.jobView)
 	}
+	a.queueChanged()
 	a.poke()
 }
 
+// Pictures and checks each have a lane, and wait for each other only if the
+// same computer or service does both.
+const (
+	laneDraw = iota
+	laneCheck
+	lanes
+)
+
+func (j *job) lane() int {
+	if j.Kind == "check" {
+		return laneCheck
+	}
+	return laneDraw
+}
+
 func (a *App) poke() {
-	select {
-	case a.wake <- struct{}{}:
-	default:
+	for _, w := range a.wake {
+		select {
+		case w <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -122,6 +142,7 @@ func (a *App) cancelLocked(match func(*job) bool) {
 		}
 	}
 	a.jobs = kept
+	a.queueChanged()
 	a.remember(over...)
 }
 
@@ -146,12 +167,13 @@ func (a *App) remember(over ...doneView) {
 }
 
 // Cancel stops one job, a whole batch, or everything if both are empty. In
-// that case failed jobs stay, so that they can still be tried again.
+// that case failed jobs stay, so that they can still be tried again, and so do
+// those from last time, which have a button of their own.
 func (a *App) Cancel(id, batch string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cancelLocked(func(j *job) bool {
-		return (id == "" && batch == "" && j.Status != "failed") || (id != "" && j.ID == id) || (batch != "" && j.Batch == batch)
+		return (id == "" && batch == "" && j.Status != "failed" && j.Status != "paused") || (id != "" && j.ID == id) || (batch != "" && j.Batch == batch)
 	})
 }
 
@@ -163,69 +185,94 @@ func (a *App) Retry(id string) {
 		if j.ID == id && j.Status == "failed" {
 			j.Status, j.Error, j.tries = "queued", "", 0
 			a.done = slices.DeleteFunc(a.done, func(d doneView) bool { return d.ID == id })
+			a.queueChanged()
 			a.emit("job", j.jobView)
 		}
 	}
 	a.poke()
 }
 
-func (a *App) next() (*job, context.Context, backend.Backend, ai.Chatter, Conn) {
+// run is a job being worked on, with the connection as it was at the start.
+type run struct {
+	*job
+	ctx   context.Context
+	b     backend.Backend
+	t     ai.Chatter
+	conn  Conn
+	gates gates
+	lease lease
+}
+
+// writing goes through the gate for prompts and checks, drawing through the
+// one for pictures.
+func (r *run) writing() error { return r.lease.on(r.ctx, r.gates.write) }
+func (r *run) drawing() error { return r.lease.on(r.ctx, r.gates.draw) }
+
+func (a *App) next(lane int) *run {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.conn.Status != "online" {
-		return nil, nil, nil, nil, Conn{}
+		return nil
 	}
-	var queued []*job
+	g := a.gates()
+	shared := g.draw == g.write
+	if shared && a.working != [lanes]bool{} {
+		return nil
+	}
+	var first *job
 	for _, j := range a.jobs {
-		if j.Status == "queued" {
-			queued = append(queued, j)
+		if j.Status == "queued" && !a.overLimit(j) && (shared || j.lane() == lane) &&
+			(first == nil || j.prio < first.prio || (j.prio == first.prio && j.seq < first.seq)) {
+			first = j
 		}
 	}
-	if len(queued) == 0 {
-		return nil, nil, nil, nil, Conn{}
+	// With a single gate, only the most urgent job of all may go ahead.
+	if first == nil || first.lane() != lane {
+		return nil
 	}
-	sort.SliceStable(queued, func(i, k int) bool {
-		if queued[i].prio != queued[k].prio {
-			return queued[i].prio < queued[k].prio
-		}
-		return queued[i].seq < queued[k].seq
-	})
-	j := queued[0]
+	j := first
 	ctx, cancel := context.WithCancel(a.ctx)
+	a.working[lane] = true
 	j.cancel, j.Status, j.Progress = cancel, "running", nil
 	j.tries++
+	if j.paid = a.charges(j); j.paid {
+		a.saveQueue() // now, so that a crash cannot make it be paid for twice
+	}
 	a.emit("job", j.jobView)
-	return j, ctx, a.b, a.think(), a.conn
+	return &run{job: j, ctx: ctx, b: a.b, t: a.think(), conn: a.conn, gates: g, lease: lease{prio: j.prio}}
 }
 
-func (a *App) work() {
+func (a *App) work(lane int) {
 	defer a.wg.Done()
 	for {
-		j, ctx, b, t, conn := a.next()
-		if j == nil {
+		r := a.next(lane)
+		if r == nil {
 			select {
 			case <-a.ctx.Done():
 				return
-			case <-a.wake:
+			case <-a.wake[lane]:
 			}
 			continue
 		}
-		err := a.gate.acquire(ctx, j.prio)
-		if err == nil {
-			if j.Kind == "check" {
-				err = a.runCheck(ctx, j, t, conn)
-			} else {
-				err = a.runImage(ctx, j, b, t, conn)
-			}
-			a.gate.release()
+		var err error
+		if lane == laneCheck {
+			err = a.runCheck(r)
+		} else {
+			err = a.runImage(r)
 		}
-		a.finish(j, ctx, b, err)
+		r.lease.off()
+		a.finish(r.job, r.ctx, r.b, err)
+		a.mu.Lock()
+		a.working[lane] = false
+		a.mu.Unlock()
+		a.poke()
 	}
 }
 
 func (a *App) finish(j *job, ctx context.Context, b backend.Backend, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer a.queueChanged()
 	cancelled := ctx.Err() != nil
 	j.cancel()
 	j.cancel, j.Progress = nil, nil
@@ -280,7 +327,8 @@ const maxSeed = 1<<31 - 1
 
 func newSeed() int64 { return rand.Int64N(maxSeed) + 1 }
 
-func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chatter, conn Conn) error {
+func (a *App) runImage(r *run) error {
+	ctx, j, b, t, conn := r.ctx, r.job, r.b, r.t, r.conn
 	if !conn.Caps.Image {
 		return errors.New("no image model is loaded in koboldcpp")
 	}
@@ -304,6 +352,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 	}
 
 	if j.words != "" { // rewrite the prompt first
+		if err := r.writing(); err != nil {
+			return err
+		}
 		if im.Prompt == "" {
 			if conn.Caps.Vision {
 				a.progress(j, backend.Progress{Note: "Looking at the picture"})
@@ -333,6 +384,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 	}
 
 	if j.brief != nil {
+		if err := r.writing(); err != nil {
+			return err
+		}
 		if err := a.depict(ctx, j, &im, t, conn); err != nil {
 			return err
 		}
@@ -345,10 +399,20 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 		req.Negative = ""
 	}
 
-	if p := j.proposal; p != nil && conn.Profile.WordsOnly && (p.Kind == fix.Area || p.Kind == fix.Redraw) {
+	if p := j.proposal; p != nil && conn.Profile.WordsOnly && (p.Kind == fix.Area || p.Kind == fix.Redraw || p.Kind == fix.Extend) {
 		return conn.wordsOnly()
 	}
 
+	patched := func(prepare func([]byte, *image.Gray, models.Profile, int) (*fix.Patch, error), picture []byte, mask *image.Gray) (patch *fix.Patch, err error) {
+		if patch, err = prepare(picture, mask, conn.Profile, models.Side(conn.Profile, conn.Override)); err != nil {
+			return nil, err
+		}
+		req.Init, req.Denoise, req.Width, req.Height = patch.Init, j.denoise, patch.Width, patch.Height
+		if b.SupportsMask() {
+			req.Mask = patch.Mask
+		}
+		return patch, nil
+	}
 	var patch *fix.Patch
 	switch p := j.proposal; {
 	case p == nil && len(j.refs) > 0:
@@ -374,6 +438,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 		if im.Prompt == "" { // the person's own picture
 			im.Negative = conn.Negative
 			if conn.Caps.Vision {
+				if err := r.writing(); err != nil {
+					return err
+				}
 				a.progress(j, backend.Progress{Note: "Looking at the picture"})
 				var err error
 				if im.Prompt, err = describe(ctx, t, conn, parent); err != nil {
@@ -402,15 +469,49 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 			mask = fix.MaskFromBox(*p.Box, s.Width, s.Height)
 		}
 		var err error
-		if patch, err = fix.Prepare(parent, mask, conn.Profile, models.Side(conn.Profile, conn.Override)); err != nil {
+		if patch, err = patched(fix.Prepare, parent, mask); err != nil {
 			return err
 		}
-		req.Init, req.Denoise = patch.Init, j.denoise
-		if b.SupportsMask() {
-			req.Mask = patch.Mask
-		}
-		req.Width, req.Height = patch.Width, patch.Height
 		req.Prompt = ai.SameLoras(ai.Finish(p.AreaPrompt, conn.Profile), im.Prompt)
+	case p.Kind == fix.Extend:
+		what := strings.TrimSuffix(p.AreaPrompt, ".")
+		if im.Prompt == "" { // the person's own picture
+			im.Negative = conn.Negative
+			if conn.Caps.Vision {
+				if err := r.writing(); err != nil {
+					return err
+				}
+				a.progress(j, backend.Progress{Note: "Looking at the picture"})
+				var err error
+				if im.Prompt, err = describe(ctx, t, conn, parent); err != nil {
+					return err
+				}
+			}
+			req.Negative = im.Negative
+			if !models.UsesNegative(s.CFG) {
+				req.Negative = ""
+			}
+		}
+		wide, mask, err := fix.Widen(parent, *p.Sides)
+		if err != nil {
+			return err
+		}
+		if patch, err = patched(fix.PrepareSides, wide, mask); err != nil {
+			return err
+		}
+		switch {
+		case conn.Service != "": // told what to do instead of shown where
+			req.Prompt = "The outer part of this picture is only a blur. Paint it, so that the scene goes on there as if the picture had always been larger. Keep everything else exactly the same."
+			if what != "" {
+				req.Prompt += " The new part shows: " + what + "."
+			}
+		case what != "":
+			req.Prompt = ai.SameLoras(ai.Finish(strings.Trim(what+", "+im.Prompt, ", "), conn.Profile), im.Prompt)
+		case im.Prompt != "":
+			req.Prompt = im.Prompt
+		default:
+			req.Prompt = ai.Finish("the same scene goes on", conn.Profile)
+		}
 	}
 
 	if conn.Service != "" { // they shrink large pictures anyway, or refuse them
@@ -423,6 +524,9 @@ func (a *App) runImage(ctx context.Context, j *job, b backend.Backend, t ai.Chat
 		}
 	}
 
+	if err := r.drawing(); err != nil {
+		return err
+	}
 	var raw []byte
 	var err error
 	if j.times > 0 {
@@ -486,7 +590,8 @@ func checkJob(im library.Image, auto bool) *job {
 	return &job{jobView: jobView{Kind: "check", App: im.App, Owner: im.Owner, Batch: im.Batch, Index: im.Index, Title: "Checking " + im.Title, ImageID: im.ID}, prio: prio, auto: auto}
 }
 
-func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) error {
+func (a *App) runCheck(r *run) error {
+	ctx, j, t, conn := r.ctx, r.job, r.t, r.conn
 	if !conn.Caps.Vision {
 		return conn.needs("no vision model is loaded, so this picture cannot be checked")
 	}
@@ -503,6 +608,9 @@ func (a *App) runCheck(ctx context.Context, j *job, t ai.Chatter, conn Conn) err
 		return err
 	}
 	request, prompt := asked(im)
+	if err := r.writing(); err != nil {
+		return err
+	}
 	rev, err := ai.Check(ctx, t, small, request, prompt)
 	if err != nil {
 		return err
@@ -654,7 +762,7 @@ func (a *App) bring(im library.Image, picture []byte) (library.Image, error) {
 func child(im library.Image, kind, note string) library.Image {
 	return library.Image{App: im.App, Owner: im.Owner, Batch: im.Batch, Index: im.Index, Mode: im.Mode, Title: im.Title, Request: im.Request,
 		Prompt: im.Prompt, Negative: im.Negative, Seed: newSeed(), Settings: im.Settings, Enlarged: im.Enlarged, Parent: im.ID, FixKind: kind, FixNote: note,
-		Changes: slices.Clone(im.Changes)}
+		Changes: slices.Clone(im.Changes), Collections: slices.Clone(im.Collections)}
 }
 
 func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
@@ -664,6 +772,11 @@ func (a *App) fixJob(im library.Image, p fix.Proposal) *job {
 		note = p.Instruction
 	case fix.Area:
 		note = "Redrew one area: " + p.AreaPrompt
+	case fix.Extend:
+		note = "Extended"
+		if p.AreaPrompt != "" {
+			note += ": " + p.AreaPrompt
+		}
 	}
 	next := child(im, p.Kind, note)
 	if p.Kind == fix.Redraw {
@@ -723,6 +836,52 @@ func (a *App) Upscale(id string, times int) error {
 	}
 	j := a.fixJob(im, fix.Proposal{Kind: fix.Upscale})
 	j.image.FixNote, j.times, j.denoise, j.prio = note, times, 0.3, prioPerson
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.enqueue(j)
+	return nil
+}
+
+// ExtendRequest says how much to add on each side, in percent of the picture,
+// and perhaps what should be there.
+type ExtendRequest struct {
+	Left   int    `json:"left"`
+	Top    int    `json:"top"`
+	Right  int    `json:"right"`
+	Bottom int    `json:"bottom"`
+	Words  string `json:"words"`
+}
+
+// Extend makes a version with more around the picture.
+func (a *App) Extend(id string, r ExtendRequest) error {
+	im, conn, err := a.picture(id)
+	if err != nil {
+		return err
+	}
+	if conn.Profile.WordsOnly {
+		return conn.wordsOnly()
+	}
+	if min(r.Left, r.Top, r.Right, r.Bottom) < 0 || max(r.Left, r.Top, r.Right, r.Bottom) > 50 {
+		return errors.New("a side can grow by half of the picture at most")
+	}
+	w, h := im.Settings.Width, im.Settings.Height
+	s := fix.Sides{Left: r.Left * w / 100, Top: r.Top * h / 100, Right: r.Right * w / 100, Bottom: r.Bottom * h / 100}
+	if s == (fix.Sides{}) {
+		return errors.New("choose a side to extend first")
+	}
+	w, h = w+s.Left+s.Right, h+s.Top+s.Bottom
+	if max(w, h) > maxUpscaled {
+		return fmt.Errorf("the result would be larger than %d pixels", maxUpscaled)
+	}
+	j := a.fixJob(im, fix.Proposal{Kind: fix.Extend, Sides: &s, AreaPrompt: trim(r.Words)})
+	// Nearly from scratch, because there is only a blur to begin with.
+	j.denoise, j.prio = 0.92, prioPerson
+	j.Width, j.Height = w, h
+	j.image.Settings.Width, j.image.Settings.Height = w, h
+	j.image.Extended, j.image.Enlarged = &s, true
+	if j.proposal.AreaPrompt != "" {
+		j.image.Changes = append(j.image.Changes, j.proposal.AreaPrompt)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.enqueue(j)
@@ -960,13 +1119,14 @@ func (a *App) chat(ctx context.Context, f func(context.Context, ai.Chatter, mode
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	if err := a.gate.acquire(ctx, prioPerson); err != nil {
+	a.mu.Lock()
+	t, g := a.think(), a.gates().write
+	a.mu.Unlock()
+	l := lease{prio: prioPerson}
+	defer l.off()
+	if err := l.on(ctx, g); err != nil {
 		return err
 	}
-	defer a.gate.release()
-	a.mu.Lock()
-	t := a.think()
-	a.mu.Unlock()
 	return f(ctx, t, conn.Profile)
 }
 

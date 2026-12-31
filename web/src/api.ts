@@ -78,6 +78,15 @@ function connect() {
         const gone = new Set<string>(data)
         state = { ...state, images: state.images.filter((i) => !gone.has(i.id)) }
       }
+      if (type === 'images-back') {
+        const had = new Set(state.images.map((i) => i.id))
+        const all = [...state.images, ...(data as Picture[]).filter((i) => !had.has(i.id))]
+        state = { ...state, images: all.sort((a, b) => Date.parse(b.created) - Date.parse(a.created)) }
+      }
+      if (type === 'collections') state = { ...state, collections: data }
+      if (type === 'costs') state = { ...state, costs: data }
+      if (type === 'trash') state = { ...state, trash: data }
+      if (type === 'chat-changed' && data === wanted) openChat(wanted).catch(() => {})
     }
     changed()
   }
@@ -115,16 +124,26 @@ export async function get<T>(path: string): Promise<T> {
 }
 
 // Short messages at the bottom of the window.
-let toast: { text: string; bad: boolean } | null = null
+type Action = { label: string; run: () => void }
+let toast: { text: string; bad: boolean; action?: Action; n: number } | null = null
 let timer = 0
-export function say(text: string, bad = false) {
-  toast = { text: text.charAt(0).toUpperCase() + text.slice(1), bad }
+let said = 0
+export function say(text: string, bad = false, action?: Action) {
+  toast = { text: text.charAt(0).toUpperCase() + text.slice(1), bad, action, n: ++said }
   clearTimeout(timer)
-  timer = window.setTimeout(hush, bad ? 9000 : 3500)
+  timer = window.setTimeout(hush, bad ? 9000 : action ? 12000 : 3500)
   changed()
 }
 export const hush = () => { toast = null; changed() }
 export const useToast = () => useSyncExternalStore(subscribe, () => toast)
+
+/** Deletes something, and offers to take it back out of the trash. */
+export async function toTrash(path: string, body: unknown, done: string): Promise<string> {
+  const { trash } = await post<{ trash: string }>(path, body)
+  if (trash) say(done, false, { label: 'Undo', run: () => attempt(async () => { await restore(trash); say('Put back') }) })
+  return trash
+}
+export const restore = (id: string) => post('restore-trash', { id })
 
 /** Runs something and shows the error, if any, in plain sight. */
 export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> {

@@ -46,9 +46,16 @@ func TestThumb(t *testing.T) {
 	if b, _ := l.Thumb(im.ID); string(b) != "kept" {
 		t.Error("the thumbnail was made again")
 	}
-	if err := l.Delete(im.ID); err != nil {
-		t.Fatal(err)
+	if gone := l.Forget(im.ID, "unknown"); len(gone) != 1 || len(l.List()) != 0 {
+		t.Fatal(gone)
 	}
+	if back, ok := l.Load(im.Files()[1]); !ok || back.ID != im.ID || len(l.List()) != 1 {
+		t.Error("the picture did not come back")
+	}
+	if _, ok := l.Load(im.Files()[1]); ok {
+		t.Error("it came back twice")
+	}
+	l.Forget(im.ID)
 	if _, err := os.Stat(l.thumbPath(im.ID)); !os.IsNotExist(err) {
 		t.Error("the thumbnail outlived its picture")
 	}

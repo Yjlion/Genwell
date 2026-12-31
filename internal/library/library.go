@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,8 +54,12 @@ type Image struct {
 	// Changes the person asked for that were drawn onto the picture, oldest
 	// first. The prompt does not mention them.
 	Changes []string `json:"changes,omitempty"`
-	Depth   int      `json:"depth"` // automatic fixes so far
-	Check   *Check   `json:"check,omitempty"`
+	// What was added around the picture it was made from.
+	Extended *fix.Sides `json:"extended,omitempty"`
+	// IDs of the collections it is in.
+	Collections []string `json:"collections,omitempty"`
+	Depth       int      `json:"depth"` // automatic fixes so far
+	Check       *Check   `json:"check,omitempty"`
 }
 
 type Library struct {
@@ -72,22 +77,59 @@ func Open(dir string) (*Library, error) {
 	l := &Library{Dir: dir, thumbs: filepath.Join(filepath.Dir(dir), "thumbs"), all: map[string]*Image{}, building: make(chan struct{}, 3)}
 	files, _ := filepath.Glob(filepath.Join(dir, "*", "*.json"))
 	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			continue
+		if im, ok := l.read(f); ok {
+			l.all[im.ID] = &im
 		}
-		var im Image
-		if json.Unmarshal(b, &im) != nil || im.ID == "" {
-			continue
-		}
-		// Trust the location on disk over what the file claims.
-		im.File = filepath.Base(filepath.Dir(f)) + "/" + strings.TrimSuffix(filepath.Base(f), ".json") + ".png"
-		if _, err := os.Stat(l.path(im.File)); err != nil {
-			continue
-		}
-		l.all[im.ID] = &im
 	}
 	return l, nil
+}
+
+// read loads the details of a picture from its JSON file.
+func (l *Library) read(f string) (im Image, ok bool) {
+	b, err := os.ReadFile(f)
+	if err != nil || json.Unmarshal(b, &im) != nil || im.ID == "" {
+		return im, false
+	}
+	// Trust the location on disk over what the file claims.
+	im.File = filepath.Base(filepath.Dir(f)) + "/" + strings.TrimSuffix(filepath.Base(f), ".json") + ".png"
+	_, err = os.Stat(l.path(im.File))
+	return im, err == nil
+}
+
+// Forget takes pictures out of the library, but leaves their files. It returns
+// the pictures it knew.
+func (l *Library) Forget(ids ...string) (gone []Image) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, id := range ids {
+		if im, ok := l.all[id]; ok {
+			gone = append(gone, *im)
+			delete(l.all, id)
+			_ = os.Remove(l.thumbPath(id)) // it can be made again
+		}
+	}
+	return
+}
+
+// Files are the names of a picture's files, relative to the images folder.
+func (im Image) Files() []string {
+	return []string{im.File, strings.TrimSuffix(im.File, ".png") + ".json"}
+}
+
+// Load takes in a picture whose files are in the images folder already. file is
+// the name of its JSON file, relative to that. One that is known stays as it is.
+func (l *Library) Load(file string) (Image, bool) {
+	im, ok := l.read(l.path(file))
+	if !ok {
+		return im, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, known := l.all[im.ID]; known {
+		return im, false
+	}
+	l.all[im.ID] = &im
+	return im, true
 }
 
 func (l *Library) path(rel string) string { return filepath.Join(l.Dir, filepath.FromSlash(rel)) }
@@ -247,18 +289,19 @@ func (l *Library) SetFavourite(id string, on bool) (Image, bool) {
 	return l.update(id, func(im *Image) { im.Favourite = on })
 }
 
-func (l *Library) Delete(id string) error {
-	l.mu.Lock()
-	im, ok := l.all[id]
-	delete(l.all, id)
-	l.mu.Unlock()
-	if !ok {
-		return nil
+// SetCollection puts a picture in a collection, or takes it out. ok is false if
+// nothing changed.
+func (l *Library) SetCollection(id, collection string, on bool) (im Image, ok bool) {
+	if im, ok = l.Get(id); !ok || slices.Contains(im.Collections, collection) == on {
+		return im, false
 	}
-	_ = os.Remove(l.thumbPath(id))
-	p := l.path(im.File)
-	_ = os.Remove(strings.TrimSuffix(p, ".png") + ".json")
-	return os.Remove(p)
+	return l.update(id, func(im *Image) {
+		if on {
+			im.Collections = append(slices.Clone(im.Collections), collection)
+		} else {
+			im.Collections = slices.DeleteFunc(slices.Clone(im.Collections), func(c string) bool { return c == collection })
+		}
+	})
 }
 
 // List returns all pictures, newest first.

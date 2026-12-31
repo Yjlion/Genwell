@@ -144,13 +144,15 @@ func (a *App) Ask(id string, q Question) error {
 	}
 	a.mu.Unlock()
 	if err != nil {
-		_ = a.discard(inAssistant, id, m)
+		a.undo(inAssistant, id, m)
 		return err
 	}
 	if q.Draw {
 		if err := a.drawAsked(c, q, m, add[1].ID); err != nil {
 			for _, x := range add { // nothing was asked, then
-				_ = a.DeleteMessage(id, x.ID)
+				if bin, _ := a.DeleteMessage(id, x.ID); bin != "" {
+					_ = a.ThrowAway(bin)
+				}
 			}
 			return err
 		}
@@ -185,42 +187,44 @@ func (a *App) drawAsked(c Chat, q Question, m Message, batch string) error {
 // has it answered anew.
 func (a *App) AskAgain(id, message, text string) error {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.replies[id] != nil {
-		a.mu.Unlock()
 		return errWriting
 	}
-	var gone []Message
-	var now Message
-	err := a.changeChat(id, func(c *Chat) error {
-		i := c.find(message)
-		switch {
-		case c.Kind != Assistant:
-			return errKind
-		case i < 0:
-			return errors.New("that message no longer exists")
-		case c.Messages[i].Who != "" || c.Messages[i].Picture || c.Messages[i].Draw:
-			return errors.New("only a question can be asked again")
-		case trim(text) == "" && len(c.Messages[i].Files) == 0:
-			return errors.New("the message is empty. Delete it instead")
-		}
-		m := &c.Messages[i]
-		m.Texts, m.At, m.Query, m.Found = []string{trim(text)}, 0, "", nil
-		now, gone = *m, slices.Clone(c.Messages[i+1:])
-		c.Messages = c.Messages[:i+1]
-		return nil
-	})
-	if err == nil {
-		a.emitMessage(id, now)
-		for _, g := range gone {
-			a.emit("message-gone", map[string]string{"chat": id, "message": g.ID})
-		}
-		a.startReply(id, []string{Assistant}, "")
+	c, ok := a.chats.Get(id)
+	i := c.find(message)
+	switch {
+	case !ok:
+		return errNoChat
+	case c.Kind != Assistant:
+		return errKind
+	case i < 0:
+		return errors.New("that message no longer exists")
+	case c.Messages[i].Who != "" || c.Messages[i].Picture || c.Messages[i].Draw:
+		return errors.New("only a question can be asked again")
+	case trim(text) == "" && len(c.Messages[i].Files) == 0:
+		return errors.New("the message is empty. Delete it instead")
 	}
-	a.mu.Unlock()
-	if err != nil {
+	gone := c.Messages[i+1:]
+	if _, err := a.binMessages(c, gone, message); err != nil {
 		return err
 	}
-	return a.discard(inAssistant, id, gone...)
+	var now Message
+	if err := a.changeChat(id, func(c *Chat) error {
+		m := &c.Messages[i]
+		m.Texts, m.At, m.Query, m.Found = []string{trim(text)}, 0, "", nil
+		now = *m
+		c.Messages = c.Messages[:i+1]
+		return nil
+	}); err != nil {
+		return err
+	}
+	a.emitMessage(id, now)
+	for _, g := range gone {
+		a.emit("message-gone", map[string]string{"chat": id, "message": g.ID})
+	}
+	a.startReply(id, []string{Assistant}, "")
+	return nil
 }
 
 // step tells the window what is being done before the answer.
@@ -257,8 +261,8 @@ func (a *App) learn(id, message string, f func(*Message)) error {
 const maxMedia = 4
 
 // assist prepares the request for the next answer: it listens and searches
-// first, where needed. The gate must be held.
-func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.Backend, conn Conn, model ai.Streamer) (req backend.ChatRequest, note string, err error) {
+// first, where needed. Then it holds the gate for writing.
+func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.Backend, conn Conn, model ai.Streamer, l *lease, g gates) (req backend.ChatRequest, note string, err error) {
 	defer a.step(r, "")
 	ears := a.listener(b)
 	web, _ := b.(searcher)
@@ -279,6 +283,11 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 			if err != nil {
 				return req, "", errors.New("the sound " + f.Name + " no longer exists")
 			}
+			if _, service := ears.(*speaker); !service {
+				if err := l.on(ctx, g.draw); err != nil {
+					return req, "", err
+				}
+			}
 			said, err := ears.Transcribe(ctx, wav)
 			if err != nil {
 				return req, "", fmt.Errorf("the sound could not be written down: %w", err)
@@ -298,6 +307,9 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 			if web == nil || !conn.Caps.Search {
 				return req, "", errNoSearch
 			}
+			if err = l.on(ctx, g.write); err != nil {
+				return
+			}
 			a.step(r, "Searching the web")
 			if question.Query, err = ai.Query(ctx, model, lines, t.Today); err != nil {
 				return
@@ -306,6 +318,9 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 				return req, "", errors.New("write what to search the web for")
 			}
 			a.step(r, "Searching the web for “"+question.Query+"”")
+			if err = l.on(ctx, g.draw); err != nil {
+				return
+			}
 			if question.Found, err = web.Search(ctx, question.Query); err != nil {
 				return req, "", fmt.Errorf("the web could not be searched: %w", err)
 			}
@@ -316,7 +331,7 @@ func (a *App) assist(ctx context.Context, r *reply, id, until string, b backend.
 		t.Searched, t.Query, t.Found = true, question.Query, question.Found
 	}
 	req, note = t.Reply(conn.Caps.Context)
-	return req, note, nil
+	return req, note, l.on(ctx, g.write)
 }
 
 // before is every message up to the one with the given ID, or all of them.
@@ -421,7 +436,7 @@ func (a *App) ExportChat(id string) (text, name string, err error) {
 		return "", "", err
 	}
 	a.mu.Lock()
-	me := a.prefs.Me.actor().Name
+	me := a.me(c).actor().Name
 	a.mu.Unlock()
 	title := c.Title
 	if title == "" {

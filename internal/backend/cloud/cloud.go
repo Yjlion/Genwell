@@ -1,5 +1,6 @@
 // Package cloud talks to services that make pictures and answer questions:
-// OpenAI, Google AI Studio, Grok, Qwen, OpenRouter, Plugsky and NanoGPT.
+// OpenAI, Google AI Studio, Grok, Qwen, OpenRouter, Plugsky and NanoGPT, and
+// text servers of a person's own that work the same way.
 package cloud
 
 import (
@@ -52,6 +53,7 @@ type Service struct {
 	Free    bool     `json:"free,omitempty"`    // some of its text models and voices cost nothing
 	Speech  bool     `json:"speech,omitempty"`  // it can read aloud and take dictation
 	Offer   bool     `json:"offer,omitempty"`   // it has a subscription that includes some of its text models
+	Own     bool     `json:"own,omitempty"`     // a server of the person's own, which only writes and costs nothing
 
 	base       string
 	imageModel string
@@ -93,6 +95,7 @@ var services = []Service{
 		voiceModel: "Kokoro-82m", earModel: "Whisper-Large-V3"},
 	{ID: "plugsky", Name: "Plugsky", base: "https://api.plugsky.com", Plan: true,
 		imageModel: "plugsky-flux", chatModel: "plugsky-lite"},
+	{ID: OwnID, Name: "Your own server", Known: "Ollama, LM Studio", Own: true},
 }
 
 // All lists the services in the order they are shown.
@@ -118,6 +121,8 @@ type Config struct {
 	Free       bool   // only text models that cost nothing
 	FreeSpeech bool   // the same for reading aloud
 	Included   bool   // only text models that a subscription includes
+	Address    string // of a server of one's own, from ParseOwn
+	Sees       bool   // its model can look at pictures, if it does not say
 }
 
 // Client is a connection to one service.
@@ -126,12 +131,16 @@ type Client struct {
 	Base    string
 	// Pause is how long to wait when a busy service does not say.
 	Pause time.Duration
+	// Spent is told what each request cost, or that nobody knows.
+	Spent func(dollars float64, known bool)
 
 	key    string
 	image  atomic.Pointer[string]
 	chat   atomic.Pointer[string]
 	list   atomic.Pointer[catalog] // only for services that describe their models
 	speech atomic.Pointer[sounds]
+	mine   atomic.Pointer[model] // only for a server of one's own
+	simple atomic.Bool           // it does not take everything
 	chosen Config
 	http   *http.Client
 	plain  *http.Client // for downloads, which never get the key
@@ -148,7 +157,9 @@ func New(s Service, c Config) *Client {
 			base = r.base
 		}
 	}
-	if t := os.Getenv(TestEnv); t != "" && backend.IsLoopback(t) {
+	if s.Own {
+		base = c.Address
+	} else if t := os.Getenv(TestEnv); t != "" && backend.IsLoopback(t) {
 		base = strings.TrimRight(t, "/") + "/" + s.ID
 	}
 	cl := &Client{Service: s, Base: base, Pause: 5 * time.Second, key: strings.TrimSpace(c.Key), chosen: c,
@@ -158,6 +169,9 @@ func New(s Service, c Config) *Client {
 	im, ch := first(c.ImageModel, s.imageModel), first(c.ChatModel, s.chatModel)
 	if c.Free && !strings.HasSuffix(ch, freeMark) { // until the list is read
 		ch = s.freeModel
+	}
+	if s.Own {
+		cl.http.Timeout = 30 * time.Minute // some computers are slow
 	}
 	cl.image.Store(&im)
 	cl.chat.Store(&ch)
@@ -218,7 +232,7 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		if strings.HasPrefix(url, c.Base+"/v1beta/interactions") {
 			req.Header.Set("x-goog-api-key", c.key)
 			req.Header.Set("Api-Revision", "2026-05-20")
-		} else {
+		} else if c.key != "" {
 			req.Header.Set("Authorization", "Bearer "+c.key)
 		}
 		if c.Service.ID == "openrouter" {
@@ -228,22 +242,33 @@ func (c *Client) do(ctx context.Context, method, url string, in, out any, wait f
 		var data []byte
 		if stream, ok := out.(func(io.Reader) error); ok && err == nil && res.StatusCode == http.StatusOK {
 			defer res.Body.Close()
-			return stream(res.Body)
+			end := &tail{Reader: res.Body}
+			err := stream(end)
+			c.spent(in, end.last)
+			return err
 		}
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(res.Body, 128<<20))
 			res.Body.Close()
 		}
 		if err != nil {
+			if sent.Load() && method != "GET" {
+				c.spent(in, nil)
+			}
 			switch {
 			case ctx.Err() != nil:
 				return ctx.Err()
 			case !sent.Load() || method == "GET":
 				return backend.ErrOffline
+			case c.Service.Own:
+				return final("the connection to your own server broke before the answer came. It may have run out of memory")
 			}
 			return final("the connection to %s broke before the answer came. It was not tried again, because it may have been charged", name)
 		}
 		if res.StatusCode >= 200 && res.StatusCode < 300 {
+			if method != "GET" {
+				c.spent(in, data)
+			}
 			if json.Unmarshal(data, out) != nil {
 				return final("%s sent an answer Genwell could not read", name)
 			}
@@ -310,6 +335,10 @@ func (c *Client) problem(status int, data []byte) error {
 	code, msg := explain(data)
 	all := code + " " + msg
 	switch {
+	case c.Service.Own && status >= 400 && status < 500 && status != 401 && status != 403 && status != 429:
+		return turnedDown{final("%s said: %s", name, c.clean(first(msg, fmt.Sprintf("error %d", status))))}
+	case c.Service.Own && status == 403:
+		return keyError{name}
 	case status == 401 || badKey.MatchString(all):
 		return keyError{name}
 	case c.Service.Plan && noCredit.MatchString(all):
@@ -379,7 +408,7 @@ func (c *Client) chatBase() string {
 
 // Probe reads the list of models, which is free and also tests the key.
 func (c *Client) Probe(ctx context.Context) (backend.Caps, error) {
-	if c.key == "" { // not kept from last time
+	if c.key == "" && !c.Service.Own { // not kept from last time
 		return backend.Caps{}, keyError{c.Service.Name}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -399,6 +428,8 @@ func (c *Client) look(ctx context.Context) (backend.Caps, error) {
 		return c.plugsky(ctx)
 	case "nanogpt":
 		return c.nanoGPT(ctx)
+	case OwnID:
+		return c.own(ctx)
 	}
 	var list struct {
 		Data []struct {
@@ -489,7 +520,7 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 	if err := c.covered(ctx); err != nil {
 		return "", err
 	}
-	r.MaxTokens += roomToThink
+	r.MaxTokens += c.room()
 	if c.responds() {
 		return c.respond(ctx, r)
 	}
@@ -502,11 +533,18 @@ func (c *Client) Chat(ctx context.Context, r backend.ChatRequest) (string, error
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := c.do(ctx, "POST", c.chatBase()+"/chat/completions", body, &out, nil); err != nil {
+	err := c.do(ctx, "POST", c.chatBase()+"/chat/completions", body, &out, nil)
+	if c.plainer(err, body) {
+		err = c.do(ctx, "POST", c.chatBase()+"/chat/completions", c.chatBody(r), &out, nil)
+	}
+	if err != nil {
 		return "", err
 	}
 	if len(out.Choices) == 0 {
 		return c.answer("", false)
+	}
+	if c.Service.Own {
+		out.Choices[0].Message.Content = withoutThoughts(out.Choices[0].Message.Content)
 	}
 	return c.answer(out.Choices[0].Message.Content, refused.MatchString(out.Choices[0].Finish))
 }
@@ -535,6 +573,14 @@ func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
 		delete(body, "temperature") // it is meant to be left alone
 	case "qwen":
 		body["enable_thinking"] = false
+	case OwnID:
+		if c.about().thinks {
+			body["reasoning_effort"] = "none"
+		}
+		if c.simple.Load() {
+			delete(body, "response_format")
+			delete(body, "reasoning_effort")
+		}
 	default:
 		w := c.writer()
 		if w.low {
@@ -542,6 +588,8 @@ func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
 		}
 		if !w.temperature {
 			delete(body, "temperature")
+		} else if r.Temperature > 1 { // some of the models they pass it on to refuse more
+			body["temperature"] = 1
 		}
 		if w.most > 0 {
 			body["max_tokens"] = min(r.MaxTokens, w.most)

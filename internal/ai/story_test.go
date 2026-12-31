@@ -110,11 +110,11 @@ func TestScript(t *testing.T) {
 	if err != nil || len(o.Pages) != 2 || len(o.Cast) != 2 || o.Cast[0].Look != "red coat" {
 		t.Fatalf("%+v %v", o, err)
 	}
-	p, err := WritePage(bg, c, o, 1, 2, "")
+	p, err := WritePage(bg, c, o, 1, 2, "", false)
 	if err != nil || len(p) != 1 || p[0].Words == nil || len(p[0].Words) != 0 {
 		t.Errorf("%+v %v", p, err)
 	}
-	if _, err := WritePage(bg, c, o, 2, 2, ""); err == nil {
+	if _, err := WritePage(bg, c, o, 2, 2, "", false); err == nil {
 		t.Error("a page that does not exist")
 	}
 }

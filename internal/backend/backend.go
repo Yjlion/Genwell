@@ -47,6 +47,7 @@ type Caps struct {
 	TextModels []string  `json:"textModels,omitempty"` // the same for text (paid services)
 	Blind      []string  `json:"blind,omitempty"`      // those of TextModels that cannot look at pictures
 	Adult      []string  `json:"adult,omitempty"`      // those of Models and TextModels made for, or open to, adult content
+	Unsure     bool      `json:"unsure,omitempty"`     // nobody said whether TextModel can look at pictures
 	Subscribed bool      `json:"subscribed,omitempty"` // there is a subscription that covers some of TextModels
 	Refs       int       `json:"-"`                    // most reference pictures it takes, 0 if unknown
 	WordsOnly  bool      `json:"-"`                    // it draws from words, and cannot be given a picture

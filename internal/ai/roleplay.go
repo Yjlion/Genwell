@@ -9,11 +9,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/cards"
 )
 
 // Actor is a character as the text model needs to know them.
 type Actor struct {
 	Name, About, Personality, Examples string
+	Lore                               cards.Lore
 }
 
 // Line is one message of a chat. Who is a name.
@@ -27,10 +29,24 @@ type Talk struct {
 	Scenario string
 	Memory   string // what happened before Lines
 	Lines    []Line
+	Length   string // short, long, or empty for normal
+	Mood     string // calm, creative, or empty for normal
+	Note     string // how to go on, in the person's words
 }
 
+// lengths are what to write, and the tokens it may take.
+var lengths = map[string]struct {
+	what   string
+	tokens int
+}{
+	"short": {"one message of a few sentences, in a single paragraph", 250},
+	"":      {"one message of one to three short paragraphs", 700},
+	"long":  {"one long message of four to seven paragraphs, with plenty of detail", 1400},
+}
+
+var moods = map[string]float64{"calm": 0.6, "": 0.9, "creative": 1.1}
+
 const (
-	replyTokens    = 700
 	unknownContext = 4096 // the least a text model is likely to have
 )
 
@@ -60,6 +76,13 @@ func Tokens(s string) int {
 // oldest lines did not fit, and full how much of the room is used (0 to 1).
 func (t Talk) Reply(context int) (r backend.ChatRequest, dropped int, full float64) {
 	name, me := t.Speaker.Name, t.Me.Name
+	length, ok := lengths[t.Length]
+	if !ok {
+		length = lengths[""]
+	}
+	if context <= 0 {
+		context = unknownContext
+	}
 	fill := func(s string) string { return strings.TrimSpace(Names(s, name, me)) }
 	var sys strings.Builder
 	part := func(title, text string) {
@@ -69,7 +92,7 @@ func (t Talk) Reply(context int) (r backend.ChatRequest, dropped int, full float
 	}
 	sys.WriteString("This is a role-play chat. You are " + name + ", and you write only " + name + "'s next message. " +
 		"Stay in character, and use " + name + "'s own way of speaking. Write what " + name + " says, and put what they do between *asterisks*. " +
-		"Move things along instead of repeating what was said. Never speak, act or decide for " + me + others(t.Others) + ". Write one message of one to three short paragraphs, in the language of the chat.")
+		"Move things along instead of repeating what was said. Never speak, act or decide for " + me + others(t.Others) + ". Write " + length.what + ", in the language of the chat.")
 	part("About "+name+":", fill(t.Speaker.About))
 	part("Personality of "+name+":", fill(t.Speaker.Personality))
 	for _, o := range t.Others {
@@ -79,13 +102,18 @@ func (t Talk) Reply(context int) (r backend.ChatRequest, dropped int, full float
 	part("The situation:", fill(t.Scenario))
 	part("What happened earlier:", t.Memory)
 	part("Examples of how "+name+" talks. They are not part of this chat:", fill(t.Speaker.Examples))
+	// Last, because it changes most: a server keeps what it has read up to the
+	// first difference.
+	world, _ := t.lore(context)
+	part("What is true in this world:", world)
 	r.System = sys.String()
 
-	if context <= 0 {
-		context = unknownContext
+	note := ""
+	if s := fill(t.Note); s != "" {
+		note = "\n\n(How to go on. This is not part of the story, so do not mention it: " + s + ")"
 	}
-	r.MaxTokens = min(replyTokens, context/4)
-	room := max(context-r.MaxTokens-Tokens(r.System)-context/20, 200)
+	r.MaxTokens = min(length.tokens, context/4)
+	room := max(context-r.MaxTokens-Tokens(r.System)-Tokens(note)+Tokens("")-context/20, 200)
 	used, from := 0, len(t.Lines)
 	for i := len(t.Lines) - 1; i >= 0; i-- {
 		n := Tokens(t.Lines[i].Text) + 6
@@ -114,9 +142,11 @@ func (t Talk) Reply(context int) (r backend.ChatRequest, dropped int, full float
 		}
 	}
 	if last := turns[len(turns)-1]; last.Model {
-		turns = append(turns, backend.Turn{Text: "(" + name + " goes on.)"})
+		turns = append(turns, backend.Turn{Text: "(" + name + " goes on.)" + note})
 	} else if len(t.Others) > 0 {
-		turns[len(turns)-1].Text += "\n\n(Now write " + name + "'s message.)"
+		turns[len(turns)-1].Text += note + "\n\n(Now write " + name + "'s message.)"
+	} else {
+		turns[len(turns)-1].Text += note
 	}
 	r.Turns, r.User = turns[:len(turns)-1], turns[len(turns)-1].Text
 	r.Stop = []string{"\n" + me + ":"}
@@ -125,7 +155,9 @@ func (t Talk) Reply(context int) (r backend.ChatRequest, dropped int, full float
 			r.Stop = append(r.Stop, "\n"+o.Name+":")
 		}
 	}
-	r.Temperature = 0.9
+	if r.Temperature, ok = moods[t.Mood]; !ok {
+		r.Temperature = moods[""]
+	}
 	return r, dropped, float64(used) / float64(room)
 }
 
@@ -138,6 +170,15 @@ func others(list []Actor) string {
 }
 
 var openThink = regexp.MustCompile(`(?s)<think(?:ing)?>.*$`)
+
+// LoreUsed names the entries of lorebooks that Reply shows the model.
+func (t Talk) LoreUsed(context int) []string {
+	if context <= 0 {
+		context = unknownContext
+	}
+	_, used := t.lore(context)
+	return used
+}
 
 // Clean turns what the model has written so far into a message. over means it
 // began to speak for somebody else, so the rest is not wanted.

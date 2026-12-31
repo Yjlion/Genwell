@@ -64,6 +64,12 @@ Search looks at titles, ideas, prompts and model names. Press **Favourite** in a
 
 ![Two pictures selected](screenshots/select.png)
 
+### Collections
+
+A collection is a name for pictures that belong together. In an open picture, or with **Select**, choose **Add to a collection**. Then choose the collection above the pictures to see only those, also from the other apps. New versions of a picture stay in its collections. Deleting a collection keeps its pictures.
+
+![A collection above the pictures](screenshots/collections.png)
+
 **Use again**, in an open picture, puts its idea, prompt, shape and seed back in the form. With the same model and settings you get the same picture again, so you can change one thing at a time. Most paid services ignore the seed and draw a new one. To choose a seed yourself, open **More options**.
 
 ## Check pictures
@@ -92,6 +98,12 @@ If a flaw was missed, press **Paint an area to redo**, paint over it, and descri
 
 ![Painting over an area to redo](screenshots/paint.png)
 
+### Extend
+
+**Extend** draws more around a picture. Choose the sides and how much, up to half of the picture on each side, and say what should be there if you like. The picture itself stays as it is, except for a narrow band where old and new meet. Models that draw from words only cannot do this, and a paid service may match the edges less well.
+
+![Extending a picture to the top and the right](screenshots/extend.png)
+
 ### Upscale
 
 With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and keep its details. Without one, **Upscale 1.5×** lets the image model redraw it larger, so small details may change. Both make a new version. AI Horde and paid services cannot do this.
@@ -101,3 +113,13 @@ With an upscaler in koboldcpp, **Upscale 2×** and **4×** enlarge a picture and
 Every fix makes a new version, and earlier ones are always kept. **Before and after** shows the two with a line you can drag.
 
 ![Before and after, side by side](screenshots/before-after.png)
+
+## Undo and trash
+
+Deleting asks no questions, because you can take it back: press **Undo** in the message that appears. Whole chats, characters and comics do ask first.
+
+Everything deleted in Genwell goes to the trash for 30 days: pictures, characters, chats, comics and single messages, with whatever belongs to them. The bin at the top of the window opens it when there is something in it. **Restore** puts something back where it was. **Delete for good** and **Empty trash** free the space at once.
+
+![The trash, with one picture in it](screenshots/trash.png)
+
+The trash is the folder `trash` in `genwell-data`. Files you delete yourself in the file manager do not go there.

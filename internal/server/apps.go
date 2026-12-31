@@ -34,6 +34,12 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		}
 		id, err := a.SaveCharacter(v)
 		return map[string]string{"id": id}, err
+	case "characters/patterns":
+		v, err := read[struct {
+			Keys  []string
+			Regex bool
+		}](r)
+		return map[string][]string{"unusable": cards.Unusable(v.Keys, v.Regex)}, err
 	case "characters/import":
 		v, err := read[struct{ File []byte }](r)
 		if err != nil {
@@ -59,7 +65,7 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		look, err := a.LookAt(r.Context(), v.Picture)
 		return map[string]string{"look": look}, err
 	case "characters/*/delete":
-		return nil, a.DeleteCharacter(id)
+		return binned(a.DeleteCharacter(id))
 	case "characters/*/portrait":
 		v, err := read[struct{ Picture []byte }](r)
 		if err != nil {
@@ -70,8 +76,8 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 
 	case "chats/new":
 		v, err := read[struct {
-			Kind    string
-			Members []string
+			Kind, Persona string
+			Members       []string
 		}](r)
 		if err != nil {
 			return nil, err
@@ -80,7 +86,7 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			id, err := a.NewAssistantChat()
 			return map[string]string{"id": id}, err
 		}
-		id, err := a.NewChat(v.Members)
+		id, err := a.NewChat(v.Members, v.Persona)
 		return map[string]string{"id": id}, err
 	case "chats/*/change":
 		v, err := read[app.ChatChange](r)
@@ -131,20 +137,27 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		case err != nil:
 			return nil, err
 		case v.Delete:
-			return nil, a.DeleteMessage(id, v.Message)
+			return binned(a.DeleteMessage(id, v.Message))
 		case v.Rewrite:
 			return nil, a.Regenerate(id, v.Message)
 		case v.Again && v.Text != nil:
 			return nil, a.AskAgain(id, v.Message, *v.Text)
 		}
 		return nil, a.ChangeMessage(id, v.Message, v.Text, v.At)
+	case "chats/*/branch":
+		v, err := read[struct{ Message string }](r)
+		if err != nil {
+			return nil, err
+		}
+		id, err := a.Branch(id, v.Message)
+		return map[string]string{"id": id}, err
 	case "chats/*/stop":
 		a.StopReply(id)
 		return nil, nil
 	case "chats/*/draw":
 		return nil, a.DrawScene(id)
 	case "chats/*/delete":
-		return nil, a.DeleteChat(id)
+		return binned(a.DeleteChat(id))
 
 	case "comics/save":
 		v, err := read[app.Comic](r)
@@ -167,23 +180,25 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			Outline   ai.Outline
 			N, Panels int
 			Before    string
+			RTL       bool
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		panels, err := a.WritePage(r.Context(), v.Outline, v.N, v.Panels, v.Before)
+		panels, err := a.WritePage(r.Context(), v.Outline, v.N, v.Panels, v.Before, v.RTL)
 		return map[string]any{"panels": panels}, err
 	case "comics/*/delete":
-		return nil, a.DeleteComic(id)
+		return binned(a.DeleteComic(id))
 	case "comics/*/page":
 		v, err := read[struct {
-			N    int
-			Page []byte
+			N     int
+			Page  []byte
+			Strip bool
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return nil, a.ExportPage(id, v.N, v.Page)
+		return nil, a.ExportPage(id, v.N, v.Page, v.Strip)
 	case "comics/*/export":
 		v, err := read[struct {
 			Format string
@@ -200,6 +215,11 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 		return map[string]string{"path": path}, nil
 	}
 	return nil, errUnknown
+}
+
+// binned tells the window what to restore for an undo.
+func binned(id string, err error) (any, error) {
+	return map[string]string{"trash": id}, err
 }
 
 // card sends a character card for saving.

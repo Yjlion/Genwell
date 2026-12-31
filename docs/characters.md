@@ -20,7 +20,7 @@ Choose an art style, press **Draw 4 portraits**, and pick the one you like. Open
 
 **Use my own picture** takes one of yours instead. With a vision model, **Describe looks from it** then fills in **Looks**.
 
-**Delete** under a portrait deletes it with all its changed versions. If it was the one in use, another takes its place.
+**Delete** under a portrait moves it to the [trash](using-genwell.md#undo-and-trash) with all its changed versions. If it was the one in use, another takes its place.
 
 ## Give them a voice
 
@@ -38,4 +38,12 @@ That depends on the image model. Models that can edit pictures (Kontext, Qwen Im
 
 **Import a card** reads character cards from SillyTavern and similar programs, as PNG or JSON. **Export card** makes a PNG with the portrait, which those programs can open. **Export as JSON** leaves the portrait out.
 
-Genwell does not use lorebooks, alternative system prompts or other extras in a card. It keeps them, and puts them back when you export the card.
+## Lorebook
+
+![An entry of a lorebook, with its keywords and what is true](screenshots/lorebook.png)
+
+**Add an entry** at the end of the page to write down a fact about their world, with the keywords that bring it up. [Roleplay](roleplay.md#lorebooks) then tells it to the text model when it matters. **Always tell** does so in every message.
+
+Lorebooks in cards are read as SillyTavern and the card format describe them: several keywords, further conditions, `/patterns/` and entries that bring up others. Genwell cannot use patterns that look ahead or behind, and says so. It leaves out probabilities, timers and where in the prompt an entry should go, but keeps them for exporting.
+
+Genwell does not use alternative system prompts or other extras in a card. It keeps them, and puts them back when you export the card.

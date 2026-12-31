@@ -4,6 +4,7 @@ package export
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"image/color"
@@ -12,8 +13,9 @@ import (
 	"unicode/utf16"
 )
 
-// CBZ is a comic book archive: numbered JPEG pages in a zip file.
-func CBZ(pages [][]byte) ([]byte, error) {
+// CBZ is a comic book archive: numbered JPEG pages in a zip file. rtl says that
+// it is read from right to left, like manga.
+func CBZ(title string, pages [][]byte, rtl bool) ([]byte, error) {
 	var out bytes.Buffer
 	z := zip.NewWriter(&out)
 	for i, p := range pages {
@@ -26,13 +28,24 @@ func CBZ(pages [][]byte) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if rtl { // comic book readers look for this file
+		w, err := z.Create("ComicInfo.xml")
+		if err != nil {
+			return nil, err
+		}
+		var name bytes.Buffer
+		if err := xml.EscapeText(&name, []byte(title)); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(w, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<ComicInfo><Title>%s</Title><PageCount>%d</PageCount><Manga>YesAndRightToLeft</Manga></ComicInfo>\n", name.Bytes(), len(pages))
+	}
 	err := z.Close()
 	return out.Bytes(), err
 }
 
 // PDF puts one JPEG on each page. width is that of the paper in millimetres;
-// the height follows from the picture.
-func PDF(title string, pages [][]byte, width float64) ([]byte, error) {
+// the height follows from the picture. rtl is as in CBZ.
+func PDF(title string, pages [][]byte, width float64, rtl bool) ([]byte, error) {
 	if len(pages) == 0 {
 		return nil, errors.New("there are no pages")
 	}
@@ -53,7 +66,11 @@ func PDF(title string, pages [][]byte, width float64) ([]byte, error) {
 	for i := range pages {
 		kids = append(kids, fmt.Sprintf("%d 0 R", 4+3*i))
 	}
-	object("<< /Type /Catalog /Pages 2 0 R >>", nil)
+	order := ""
+	if rtl {
+		order = " /ViewerPreferences << /Direction /R2L >>"
+	}
+	object("<< /Type /Catalog /Pages 2 0 R"+order+" >>", nil)
 	object(fmt.Sprintf("<< /Type /Pages /Count %d /Kids [%s] >>", len(pages), strings.Join(kids, " ")), nil)
 	object("<< /Title "+text(title)+" /Producer (Genwell) >>", nil)
 	for i, p := range pages {

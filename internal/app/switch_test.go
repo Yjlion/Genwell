@@ -40,7 +40,7 @@ func TestSwitchModels(t *testing.T) {
 	if err := r.SwitchTo(ctx, "flux.kcpps"); err == nil {
 		t.Error("waiting pictures would get another model")
 	}
-	r.wait("picture", func() bool { return r.idle() && r.gate.idle() })
+	r.wait("picture", func() bool { return r.idle() && r.free() })
 	if err := r.SwitchTo(ctx, "flux.kcpps"); err != nil {
 		t.Fatal(err)
 	}

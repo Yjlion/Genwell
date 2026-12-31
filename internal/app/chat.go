@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -28,6 +27,22 @@ func (m Me) actor() ai.Actor {
 	return ai.Actor{Name: name, About: m.About}
 }
 
+// Persona is another way for characters to know the person, for some chats.
+type Persona struct {
+	ID string `json:"id"`
+	Me
+}
+
+// me is who the person is in a chat. It must be called with a.mu held.
+func (a *App) me(c Chat) Me {
+	for _, p := range a.prefs.Personas {
+		if p.ID == c.Persona {
+			return p.Me
+		}
+	}
+	return a.prefs.Me
+}
+
 // Message is one entry of a chat.
 type Message struct {
 	ID      string    `json:"id"`
@@ -44,6 +59,9 @@ type Message struct {
 	Query string          `json:"query,omitempty"` // what was searched for
 	Found []backend.Found `json:"found,omitempty"`
 	Note  string          `json:"note,omitempty"` // what the model did not get to see
+
+	// Only in roleplay: the entries of lorebooks that the model was shown.
+	Lore []string `json:"lore,omitempty"`
 }
 
 func (m Message) text() string {
@@ -67,6 +85,10 @@ type ChatInfo struct {
 	OwnMemory bool              `json:"ownMemory"` // edited by the person
 	Upto      string            `json:"upto"`      // the last message Memory covers
 	Orders    string            `json:"instructions,omitempty"`
+	Persona   string            `json:"persona,omitempty"` // empty = Prefs.Me
+	Length    string            `json:"length,omitempty"`  // of replies: short or long
+	Mood      string            `json:"mood,omitempty"`    // calm or creative
+	Note      string            `json:"note,omitempty"`    // how to go on
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
 }
@@ -147,14 +169,14 @@ func (a *App) emitMessage(chat string, m Message) {
 }
 
 // NewChat starts a conversation with the greeting of the first character.
-func (a *App) NewChat(members []string) (string, error) {
-	c := Chat{ChatInfo: ChatInfo{ID: library.NewID(), Created: time.Now(), TakeTurns: true}, Messages: []Message{}}
+func (a *App) NewChat(members []string, persona string) (string, error) {
+	c := Chat{ChatInfo: ChatInfo{ID: library.NewID(), Persona: persona, Created: time.Now(), TakeTurns: true}, Messages: []Message{}}
 	if err := a.setMembers(&c, members); err != nil {
 		return "", err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	me := a.prefs.Me.actor()
+	me := a.me(c).actor()
 	first, _ := a.people.Get(members[0])
 	if len(members) == 1 {
 		c.Scenario = ai.Names(first.Scenario, first.Name, me.Name)
@@ -221,6 +243,10 @@ type ChatChange struct {
 	Style     *string  `json:"style"`
 	Memory    *string  `json:"memory"`
 	Orders    *string  `json:"instructions"`
+	Persona   *string  `json:"persona"`
+	Length    *string  `json:"length"`
+	Mood      *string  `json:"mood"`
+	Note      *string  `json:"note"`
 }
 
 // ChangeChat applies it.
@@ -247,31 +273,26 @@ func (a *App) ChangeChat(id string, r ChatChange) error {
 		if r.Orders != nil {
 			c.Orders = trim(*r.Orders)
 		}
+		if r.Persona != nil {
+			c.Persona = *r.Persona
+		}
+		for _, x := range []struct {
+			to      *string
+			now     *string
+			allowed []string
+		}{{&c.Length, r.Length, []string{"", "short", "long"}}, {&c.Mood, r.Mood, []string{"", "calm", "creative"}}} {
+			if x.now != nil && slices.Contains(x.allowed, *x.now) {
+				*x.to = *x.now
+			}
+		}
+		if r.Note != nil {
+			c.Note = *r.Note
+		}
 		if r.Members != nil && c.Kind == "" {
 			return a.setMembers(c, r.Members)
 		}
 		return nil
 	})
-}
-
-// DeleteChat removes a chat and its pictures.
-func (a *App) DeleteChat(id string) error {
-	a.StopReply(id)
-	c, _ := a.chats.Get(id)
-	err := a.deleteOwned(c.app(), id, "")
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.stopRecall(id)
-	if c.ID != "" {
-		if e := os.RemoveAll(a.filesDir(id)); e != nil {
-			err = e
-		}
-	}
-	if e := a.chats.Delete(id); e != nil {
-		err = e
-	}
-	a.emit("chat-gone", id)
-	return err
 }
 
 // Say adds a message from the person. Alone with one character, or when taking
@@ -397,39 +418,6 @@ func (a *App) changeMessage(id, message string, text *string, at *int) error {
 	return err
 }
 
-// DeleteMessage removes a message, and its picture if it is one.
-func (a *App) DeleteMessage(id, message string) error {
-	a.mu.Lock()
-	if a.replies[id] != nil {
-		a.mu.Unlock()
-		return errWriting
-	}
-	var gone Message
-	app := ""
-	err := a.changeChat(id, func(c *Chat) error {
-		i := c.find(message)
-		if i < 0 {
-			return nil
-		}
-		gone, app = c.Messages[i], c.app()
-		a.forget(c, i)
-		if c.Upto == message { // OwnMemory still covers all before it
-			c.Upto = ""
-			if i > 0 {
-				c.Upto = c.Messages[i-1].ID
-			}
-		}
-		c.Messages = slices.Delete(c.Messages, i, i+1)
-		return nil
-	})
-	a.emit("message-gone", map[string]string{"chat": id, "message": message})
-	a.mu.Unlock()
-	if err == nil && gone.ID != "" {
-		err = a.discard(app, id, gone)
-	}
-	return err
-}
-
 func (c *Chat) find(message string) int {
 	return slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == message })
 }
@@ -444,9 +432,9 @@ func (a *App) forget(c *Chat, i int) {
 }
 
 // lines are the messages not yet covered by the memory, up to the one with
-// the given ID.
+// the given ID. It must be called with a.mu held.
 func (a *App) lines(c Chat, until string) (out []ai.Line, ids []string) {
-	me := a.prefs.Me.actor().Name
+	me := a.me(c).actor().Name
 	for _, m := range c.Messages[c.find(c.Upto)+1:] {
 		if m.ID == until {
 			break
@@ -472,14 +460,14 @@ func (a *App) nameOf(c Chat, id string) string {
 
 // talk must be called with a.mu held.
 func (a *App) talk(c Chat, who, until string) (ai.Talk, error) {
-	t := ai.Talk{Me: a.prefs.Me.actor(), Scenario: c.Scenario, Memory: c.Memory}
+	t := ai.Talk{Me: a.me(c).actor(), Scenario: c.Scenario, Memory: c.Memory, Length: c.Length, Mood: c.Mood, Note: c.Note}
 	found := false
 	for _, id := range append(slices.Clone(c.Members), who) {
 		p, ok := a.people.Get(id)
 		if !ok || (id == who && found) {
 			continue
 		}
-		act := ai.Actor{Name: named(p.Name), About: p.About, Personality: p.Personality, Examples: p.Examples}
+		act := ai.Actor{Name: named(p.Name), About: p.About, Personality: p.Personality, Examples: p.Examples, Lore: p.Lore()}
 		if id == who {
 			t.Speaker, found = act, true
 		} else {
@@ -538,34 +526,41 @@ func (a *App) answer(ctx context.Context, r *reply, who, message string) error {
 	if !conn.Caps.Text {
 		return conn.needs("chatting needs a text model in koboldcpp, or an online service under Connection")
 	}
-	if err := a.gate.acquire(ctx, prioPerson); err != nil {
-		return err
-	}
-	defer a.gate.release()
 	id := r.view.Chat
+	l := &lease{prio: prioPerson}
+	defer l.off()
 	a.mu.Lock()
 	c, ok := a.chats.Get(id)
-	model := a.think()
+	model, g := a.think(), a.gates()
 	a.mu.Unlock()
 	if !ok {
 		return errNoChat
 	}
 	var req backend.ChatRequest
 	var note string
+	var lore []string
 	var clean func(string) (string, bool)
 	if c.Kind == Assistant {
-		if req, note, err = a.assist(ctx, r, id, message, b, conn, model); err != nil {
+		if req, note, err = a.assist(ctx, r, id, message, b, conn, model, l, g); err != nil {
 			return err
 		}
 		clean = func(s string) (string, bool) { return ai.Answer(s), false }
 	} else {
+		if err := l.on(ctx, g.write); err != nil {
+			return err
+		}
 		a.mu.Lock()
+		if c, ok = a.chats.Get(id); !ok { // it may have waited long
+			a.mu.Unlock()
+			return errNoChat
+		}
 		talk, err := a.talk(c, who, message)
 		a.mu.Unlock()
 		if err != nil {
 			return err
 		}
 		req, _, _ = talk.Reply(conn.Caps.Context)
+		lore = talk.LoreUsed(conn.Caps.Context)
 		clean = talk.Clean
 	}
 
@@ -605,12 +600,12 @@ func (a *App) answer(ctx context.Context, r *reply, who, message string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	m := Message{ID: library.NewID(), Who: who, Texts: []string{text}, Note: note, Created: time.Now()}
+	m := Message{ID: library.NewID(), Who: who, Texts: []string{text}, Note: note, Lore: lore, Created: time.Now()}
 	saved := a.changeChat(id, func(c *Chat) error {
 		if i := c.find(message); message != "" && i >= 0 {
 			m = c.Messages[i]
 			m.Texts = append(slices.Clone(m.Texts), text)
-			m.At, m.Note = len(m.Texts)-1, note
+			m.At, m.Note, m.Lore = len(m.Texts)-1, note, lore
 			c.Messages[i] = m
 		} else {
 			c.Messages = append(c.Messages, m)
@@ -673,16 +668,16 @@ func (a *App) startRecall(id string) {
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	a.recalls[id] = cancel
-	model := a.think()
+	model, gate := a.think(), a.gates().write
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		defer cancel()
-		if a.gate.acquire(ctx, prioAutoCheck) != nil {
+		if gate.acquire(ctx, prioAutoCheck) != nil {
 			return
 		}
 		text, err := ai.Remember(ctx, model, c.Memory, lines[:n])
-		a.gate.release()
+		gate.release()
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if ctx.Err() != nil { // the chat went on, or was changed
@@ -715,7 +710,7 @@ func (a *App) DrawScene(id string) error {
 	a.mu.Lock()
 	c.Upto = "" // what was summarised can still be drawn
 	lines, _ := a.lines(c, "")
-	me := a.prefs.Me
+	me := a.me(c)
 	a.mu.Unlock()
 	if len(lines) == 0 {
 		return errors.New("nothing has happened in this chat yet")
