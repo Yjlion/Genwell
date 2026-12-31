@@ -39,7 +39,7 @@ export const test = base.extend<{ model: string; step: string; app: string; rig:
     let app = begin()
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
-    page.on('console', (m) => m.type() === 'error' && !/status of 422/.test(m.text()) && errors.push(m.text()))
+    page.on('console', (m) => m.type() === 'error' && !/status of 422/.test(m.text()) && errors.push(m.text() + ' ' + m.location().url))
     await page.goto(await firstLine(app))
     await expect(page.getByRole('button', { name: 'Connection' }).or(page.getByTitle('Connection'))).toContainText(model, { timeout: 15_000 })
     await use({
