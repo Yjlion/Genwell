@@ -326,6 +326,7 @@ function ChatLore({ s, chat }: { s: State; chat: Chat }) {
   // What is typed here stays until this closes. was tells Genwell what the person saw when they began.
   const [draft, setDraft] = useState<{ book: Book; was: Book | null } | null>(null)
   const [looking, setLooking] = useState(false)
+  const [auto, setAuto] = useState(!!chat.autoLore)
   const flush = useAutosave(draft, async (d) => { if (d) await post(`chats/${chat.id}/change`, { lore: { book: tidy(d.book), was: d.was } }) })
   const payer = payee(s, s.conn.thinker?.service ?? s.conn.service)
   const look = async () => {
@@ -341,7 +342,11 @@ function ChatLore({ s, chat }: { s: State; chat: Chat }) {
   return (
     <Lorebook title="Lorebook of this chat" help="Places, people and promises that matter later. Each is brought back when its keywords come up, however long ago it was."
       book={draft ? draft.book : chat.book ?? null} onChange={(book) => book && setDraft({ book, was: draft ? draft.was : chat.book ?? null })}>
-      <label className="switch"><input type="checkbox" checked={!!chat.autoLore} onChange={(e) => attempt(() => post(`chats/${chat.id}/change`, { autoLore: e.target.checked }))} />Write it automatically</label>
+      <label className="switch"><input type="checkbox" checked={auto} onChange={async (e) => {
+        const on = e.target.checked
+        setAuto(on)
+        if (!await attempt(async () => { await post(`chats/${chat.id}/change`, { autoLore: on }); return true })) setAuto(!on)
+      }} />Write it automatically</label>
       <small className="indent">One more request to the text model about every 10 messages.{payer && !payer.onlyFree && ` ${chargesFor(payer, 'request')}.`} What you edit or remove stays that way.</small>
       <div className="row"><button disabled={looking || s.conn.status !== 'online' || !s.conn.caps.text} onClick={look}>{looking ? <><i className="spin" />Looking through the chat…</> : 'Update from the chat'}</button></div>
     </Lorebook>
