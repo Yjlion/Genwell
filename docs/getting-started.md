@@ -102,7 +102,15 @@ Instead of a model on your own PC, Genwell can use **OpenAI**, **Google AI Studi
 - **Writing:** what writes prompts, characters, chat replies and comic scripts, and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
 - **Speech:** what reads aloud and takes dictation, see [below](#speech-from-a-service).
 
-Once connected, you can choose the **Image model** under **Drawing** and the **Text model** under **Writing**. A service that draws also writes, unless you choose another one. Type a part of the name to search a long list. Some text models cannot look at pictures. The list says which, and checking is off while you use one.
+Once connected, you can choose the **Image model** under **Drawing** and the **Text model** under **Writing**. A service that draws also writes, unless you choose another one. Type a part of the name to search a long list. Some text models cannot look at pictures, and the list says which.
+
+Under **Writing**, you can use up to three text models of the same service, each for what it does best:
+
+- **Text model:** writes prompts, characters, comic scripts, summaries and lorebooks.
+- **Chat model:** writes the replies in Chat and Roleplay.
+- **Picture model:** gets every request with a picture in it. It checks pictures, describes them, and answers in Chat while one of the latest pictures is shown to it. Only models that can look at pictures are listed. Without one, checking is off if the text model cannot see.
+
+The last two are **Same as the text model** until you choose others. If a model you chose is no longer offered, or is not free or in your subscription when you asked for only those, the text model takes over its work. koboldcpp and your own text server use one text model for everything.
 
 You need an **API key** from your account with the service. For Gemini, make one in [Google AI Studio](https://aistudio.google.com/). Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
 
@@ -139,6 +147,7 @@ On OpenRouter, **Only free voices** uses voice models that cost nothing. It has 
 **Cost.** Except for free models, the service charges your account for every picture, chat reply, check, piece of writing, message read aloud and dictation. With Plugsky they count towards your plan instead. A long chat costs more for each reply, because the conversation is sent again every time. A subscription to ChatGPT, Gemini or Grok normally does not cover this. Set a spending limit with the service if it offers one. Genwell helps to avoid surprises:
 
 - **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
+- In Roleplay, Genwell only [adds to a lorebook by itself](roleplay.md#lorebooks) if you switch that on for a chat. It then takes one more request about every 10 messages.
 - A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
 
 - **Costs**, in **Connection** under **General**, shows what was used today and this month. Only OpenRouter says what a request costs. For the others, Genwell counts the requests.

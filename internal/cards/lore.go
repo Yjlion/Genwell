@@ -77,9 +77,12 @@ type rawBook struct {
 }
 
 // Lore reads the book of a card. Entries that are switched off are left out.
-func (c Character) Lore() (out Lore) {
+func (c Character) Lore() Lore { return ReadLore(c.Extra["character_book"]) }
+
+// ReadLore reads a book as it is in a card.
+func ReadLore(raw json.RawMessage) (out Lore) {
 	var book rawBook
-	_ = json.Unmarshal(c.Extra["character_book"], &book) // a field of the wrong type is skipped, the rest is still read
+	_ = json.Unmarshal(raw, &book) // a field of the wrong type is skipped, the rest is still read
 	out = Lore{Depth: max(0, book.Depth), Budget: max(0, book.Budget), Recursive: book.Recursive}
 	for i, raw := range book.Entries {
 		if i >= maxEntries {
@@ -227,6 +230,20 @@ func (e Entry) Matches(text string) bool {
 	return n > 0
 }
 
+// CheckBook makes sure that a book can be read.
+func CheckBook(book json.RawMessage) (json.RawMessage, bool) {
+	var b map[string]json.RawMessage
+	var entries []map[string]json.RawMessage
+	if len(book) > maxBook || json.Unmarshal(book, &b) != nil || json.Unmarshal(b["entries"], &entries) != nil || len(entries) > maxEntries {
+		return nil, false
+	}
+	if b["extensions"] == nil { // required by the format
+		b["extensions"] = json.RawMessage("{}")
+		book, _ = json.Marshal(b)
+	}
+	return book, true
+}
+
 // SetLore replaces the lorebook with an edited one. null takes it away.
 func (c *Character) SetLore(book json.RawMessage) bool {
 	extra := map[string]json.RawMessage{} // copies share the old one
@@ -236,16 +253,10 @@ func (c *Character) SetLore(book json.RawMessage) bool {
 	if string(book) == "null" {
 		delete(extra, "character_book")
 	} else {
-		var b map[string]json.RawMessage
-		var entries []map[string]json.RawMessage
-		if len(book) > maxBook || json.Unmarshal(book, &b) != nil || json.Unmarshal(b["entries"], &entries) != nil || len(entries) > maxEntries {
+		var ok bool
+		if extra["character_book"], ok = CheckBook(book); !ok {
 			return false
 		}
-		if b["extensions"] == nil { // required by the format
-			b["extensions"] = json.RawMessage("{}")
-			book, _ = json.Marshal(b)
-		}
-		extra["character_book"] = book
 	}
 	c.Extra = extra
 	return true

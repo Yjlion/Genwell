@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/yjlion/genwell/internal/cards"
 	"github.com/yjlion/genwell/internal/library"
 )
 
@@ -36,6 +37,9 @@ func (a *App) Branch(id, message string) (string, error) {
 	if upto := c.find(c.Upto); c.Upto != "" && upto > end {
 		n.Memory, n.Upto, n.OwnMemory = "", "", false
 	}
+	if upto := c.find(c.LoreUpto); c.LoreUpto != "" && upto > end { // and so may what Genwell wrote
+		n.Book, n.LoreUpto = cards.Theirs(c.Book), ""
+	}
 	batches := map[string]string{} // old to new
 	n.Messages = make([]Message, len(old))
 	for i, m := range old {
@@ -44,6 +48,9 @@ func (a *App) Branch(id, message string) (string, error) {
 		batches[old[i].ID] = m.ID
 		if old[i].ID == c.Upto {
 			n.Upto = m.ID
+		}
+		if old[i].ID == n.LoreUpto {
+			n.LoreUpto = m.ID
 		}
 		n.Messages[i] = m
 	}

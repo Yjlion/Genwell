@@ -85,3 +85,12 @@ func TestReplySettings(t *testing.T) {
 		t.Error(r.User)
 	}
 }
+
+func TestChatLore(t *testing.T) {
+	book, _ := cards.AddNotes(nil, []cards.Note{{Name: "Gull", Keys: []string{"ship"}, Text: "{{char}} lost the Gull."}}, 9)
+	talk := Talk{Speaker: Actor{Name: "Mira"}, Me: Actor{Name: "Ann"}, Lines: []Line{{"Ann", "Where is the ship?"}}, Lore: cards.ReadLore(book)}
+	r, _, _ := talk.Reply(8192)
+	if !strings.Contains(r.System, "Mira lost the Gull.") || len(talk.LoreUsed(8192)) != 1 {
+		t.Error(r.System)
+	}
+}

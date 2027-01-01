@@ -5,7 +5,7 @@ import { chargedBy, payee } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
 import { toPNG } from '../Import'
 import { go } from '../nav'
-import { Lorebook, tidy } from './Lorebook'
+import { Lorebook, nameOf, tidy, type Entry } from './Lorebook'
 import { avatarOf, Chips, Empty, Face, Notes, useAutosave } from '../Shared'
 import { Viewer } from '../Viewer'
 import type { Character, State } from '../types'
@@ -130,6 +130,16 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
     if (what === 'everything') for (const k of Object.keys(got) as Key[]) if (latest.current[k].trim()) delete got[k]
     return got
   })
+  const bookOf = (x: Character) => (x.book !== undefined ? x.book : x.extra?.character_book ?? null)
+  const entriesOf = (x: Character) => { const e = bookOf(x)?.entries; return Array.isArray(e) ? e : [] }
+  async function writeLore() {
+    abort.current = new AbortController()
+    setBusy('lorebook')
+    const now = latest.current
+    const got = await attempt(() => post<{ entries: Entry[] }>('characters/lore', { idea: now.idea ?? '', have: Object.fromEntries(all.map((k) => [k, now[k]])), names: entriesOf(now).map(nameOf) }, abort.current!.signal))
+    setBusy('')
+    if (got) set({ book: { extensions: {}, ...bookOf(latest.current), entries: [...entriesOf(latest.current), ...got.entries] } })
+  }
   const missing = all.filter((k) => !c[k].trim())
   const known = !!(c.idea ?? '').trim() || missing.length < all.length
 
@@ -245,7 +255,9 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
           </div>
         ))}
         <Voice s={s} label="Voice" usual={`Match automatically${matched ? ` (${matched})` : ''}`} help="Reads their messages aloud in Roleplay. If you choose none, the text model picks one that suits them the first time they speak." value={c.voice ?? ''} onChange={(voice) => set({ voice })} />
-        <Lorebook book={c.book !== undefined ? c.book : c.extra?.character_book ?? null} onChange={(book) => set({ book })} />
+        <Lorebook book={bookOf(c)} onChange={(book) => set({ book })} action={busy === 'lorebook'
+          ? <button className="quiet" onClick={() => abort.current?.abort()}><i className="spin" />Writing… Cancel</button>
+          : <button className="quiet" title="The text model makes up about 8, from the description above" disabled={!canThink || !!busy || !known} onClick={writeLore}>Write some entries</button>} />
       </main>
       {open && <Viewer s={s} all={made} shown={made} id={open} onOpen={setOpen} use={{ label: 'Use as avatar', chosen: avatar?.id, onUse: (p) => set({ avatar: p.id }) }} />}
     </div>

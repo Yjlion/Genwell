@@ -14,7 +14,7 @@ const (
 	loreShare  = 5 // at most one part in this many of what the model can take in
 )
 
-// lore finds the entries of everybody's book that the latest messages bring
+// lore finds the entries of everybody's book, and the chat's, that the latest messages bring
 // up. text is for the prompt, and used are their names.
 func (t Talk) lore(context int) (text string, used []string) {
 	type hit struct {
@@ -24,6 +24,7 @@ func (t Talk) lore(context int) (text string, used []string) {
 	}
 	var hits []hit
 	people := append([]Actor{t.Speaker}, t.Others...)
+	people = append(people, Actor{Name: t.Speaker.Name, Lore: t.Lore}) // the chat's own
 	for n, p := range people {
 		rest := p.Lore.Entries
 		said := func(depth int) string {

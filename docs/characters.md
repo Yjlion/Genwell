@@ -44,6 +44,8 @@ That depends on the image model. Models that can edit pictures (Kontext, Qwen Im
 
 **Add an entry** at the end of the page to write down a fact about their world, with the keywords that bring it up. [Roleplay](roleplay.md#lorebooks) then tells it to the text model when it matters. **Always tell** does so in every message.
 
+**Write some entries** has the text model make up about eight, from the description above. Change or remove what you do not like. Nothing is written unless you press it.
+
 Lorebooks in cards are read as SillyTavern and the card format describe them: several keywords, further conditions, `/patterns/` and entries that bring up others. Genwell cannot use patterns that look ahead or behind, and says so. It leaves out probabilities, timers and where in the prompt an entry should go, but keeps them for exporting.
 
 Genwell does not use alternative system prompts or other extras in a card. It keeps them, and puts them back when you export the card.

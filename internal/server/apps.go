@@ -57,6 +57,17 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			return nil, err
 		}
 		return a.FillCharacter(r.Context(), v.Idea, v.Have, v.Want)
+	case "characters/lore":
+		v, err := read[struct {
+			Idea  string
+			Have  map[string]string
+			Names []string
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		list, err := a.WriteLore(r.Context(), v.Idea, v.Have, v.Names)
+		return map[string]any{"entries": list}, err
 	case "characters/look":
 		v, err := read[struct{ Picture string }](r)
 		if err != nil {
@@ -154,6 +165,9 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 	case "chats/*/stop":
 		a.StopReply(id)
 		return nil, nil
+	case "chats/*/lore":
+		n, err := a.UpdateLore(r.Context(), id)
+		return map[string]int{"changed": n}, err
 	case "chats/*/draw":
 		return nil, a.DrawScene(id)
 	case "chats/*/delete":

@@ -142,12 +142,12 @@ export function Connect({ s, start, onClose }: { s: State; start: Tab; onClose: 
           <small>Writes prompts, plans sets, chats and looks for mistakes.{!think && conn.service === own.id && ' Your own server does this now. Its model is under Drawing.'}</small>
         </label>
         {think === own.id && <Own service={own} path="think" uses={conn.thinker?.service === own.id && !conn.thinker.error ? conn.thinker : null} />}
-        {service(think) && think !== own.id && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} subscribed={conn.thinker?.subscribed} picks={[
-          { label: 'Text model', name: 'chatModel', value: conn.thinker?.model ?? '', list: conn.thinker?.models, blind: conn.thinker?.blind, adult: conn.thinker?.adult, all: prefs.showAdult },
-        ]} />}
-        {!think && !conn.thinker && conn.service && conn.service !== own.id && conn.status !== 'password' && <Paid key={'write' + conn.service} service={service(conn.service)!} path="cloud" active checks part="writing" subscribed={c.subscribed} picks={[
-          { label: 'Text model', name: 'chatModel', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult },
-        ]} />}
+        {service(think) && think !== own.id && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} subscribed={conn.thinker?.subscribed} picks={
+          writers({ text: conn.thinker?.model ?? '', talk: conn.thinker?.talk, eye: conn.thinker?.eye, list: conn.thinker?.models, blind: conn.thinker?.blind, adult: conn.thinker?.adult, all: prefs.showAdult })
+        } />}
+        {!think && !conn.thinker && conn.service && conn.service !== own.id && conn.status !== 'password' && <Paid key={'write' + conn.service} service={service(conn.service)!} path="cloud" active checks part="writing" subscribed={c.subscribed} picks={
+          writers({ text: c.textModel, talk: c.talkModel, eye: c.eyeModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult })
+        } />}
         {online && horde && !think && !conn.thinker && c.textModels && <>
           <Choice pick={{ label: 'Text model on AI Horde', name: 'hordeText', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult }} busy={busy} onPick={(m) => go({ hordeText: m }, conn.url)} />
           {error && <p className="error" role="alert">{error}</p>}
@@ -155,7 +155,7 @@ export function Connect({ s, start, onClose }: { s: State; start: Tab; onClose: 
         {online && (
           <ul className="checks">
             <Row ok={c.text} name="Text model" value={c.textModel} help={conn.thinker?.error ? 'Needs your API key again.' : horde ? 'No volunteer offers one right now.' : 'Needed to improve prompts and plan sets. Choose a GGUF text model on koboldcpp’s first page.'} />
-            <Row ok={c.vision} name="Vision" value={c.vision ? 'Can look at pictures' : ''} help={conn.thinker?.error ? 'Needs your API key again.' : conn.thinker || conn.service ? 'Needed to check pictures. Choose another text model above.' : horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
+            <Row ok={c.vision} name="Vision" value={c.vision ? (c.eyeModel ? `${c.eyeModel} looks at pictures` : 'Can look at pictures') : ''} help={conn.thinker?.error ? 'Needs your API key again.' : (conn.thinker?.service ?? conn.service) === own.id ? 'Needed to check pictures. Choose another text model.' : conn.thinker || conn.service ? 'Needed to check pictures. Choose a picture model above.' : horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
           </ul>
         )}
       </section>
@@ -211,7 +211,18 @@ export function Connect({ s, start, onClose }: { s: State; start: Tab; onClose: 
 }
 
 /** One thing to choose for a service: the name of its setting, what is in use, and what there is. Those in adult are hidden unless all is set. */
-type Pick = { label: string; name: string; value: string; list?: string[]; blind?: string[]; none?: string; help?: string; adult?: string[]; all?: boolean }
+type Pick = { label: string; name: string; value: string; list?: string[]; blind?: string[]; none?: string; help?: string; adult?: string[]; all?: boolean; brief?: boolean }
+
+/** The models that write, by purpose. Only the first has to be chosen. */
+function writers({ text, talk, eye, list, blind = [], adult, all }: { text: string; talk?: string; eye?: string; list?: string[]; blind?: string[]; adult?: string[]; all: boolean }): Pick[] {
+  const cannot = blind.includes(text) && !eye
+  const rest = { none: 'Same as the text model', adult, all, brief: true }
+  return [
+    { label: 'Text model', name: 'chatModel', value: text, list, blind, adult, all, help: `Writes prompts, characters, comics and lorebooks.${cannot ? ' This one cannot look at pictures. Choose a picture model below to have them checked.' : ''}` },
+    { ...rest, label: 'Chat model', name: 'talkModel', value: talk ?? '', list, blind, help: 'Writes the replies in Chat and Roleplay.' },
+    { ...rest, label: 'Picture model', name: 'eyeModel', value: eye ?? '', list: list?.filter((m) => !blind.includes(m)), help: 'Looks at pictures: checks them, describes them, and answers in Chat when there are any.' },
+  ]
+}
 
 const uses = {
   cloud: { now: 'draws your pictures now', every: 'picture' },
@@ -308,7 +319,7 @@ const LONG = 25 // more than this is easier to search than to scroll through
 
 /** Chooses a model. A long list can be searched by typing. */
 function Choice({ pick, busy, onPick }: { pick: Pick; busy: boolean; onPick: (v: string) => void }) {
-  const { label, name, value, blind, none, help, adult = [], all } = pick
+  const { label, name, value, blind, none, help, adult = [], all, brief } = pick
   const hidden = (m: string) => !all && m !== value && adult.includes(m)
   const list = (pick.list ?? []).filter((m) => !hidden(m))
   const kept = (pick.list ?? []).length - list.length
@@ -340,7 +351,7 @@ function Choice({ pick, busy, onPick }: { pick: Pick; busy: boolean; onPick: (v:
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); choose(typed ?? '') } }} />
         <datalist id={'list-' + name}>{none && <option value={none} />}{list.map((m) => <option key={m} value={m}>{note(m)}</option>)}</datalist>
       </>}
-      <small>{list.length > LONG && `${list.length} to choose from. Type a part of the name, then choose one or press Enter. `}{note(value) && 'This one cannot look at pictures, so it cannot check them. '}{help}{kept > 0 && ` ${kept === 1 ? '1 uncensored model is' : `${kept} uncensored models are`} hidden.`}</small>
+      <small>{list.length > LONG && `${list.length} to choose from. Type a part of the name, then choose one or press Enter. `}{name === 'hordeText' && note(value) && 'This one cannot look at pictures, so it cannot check them. '}{help}{kept > 0 && !brief && ` ${kept === 1 ? '1 uncensored model is' : `${kept} uncensored models are`} hidden.`}</small>
     </label>
   )
 }

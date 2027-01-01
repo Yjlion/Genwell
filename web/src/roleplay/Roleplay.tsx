@@ -1,16 +1,17 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { attempt, openChat, post, toTrash, useChat } from '../api'
+import { attempt, openChat, post, say, toTrash, useChat } from '../api'
 import { Dialog } from '../Connect'
 import { Branch, Drawn, Edit, useFollow, Versions } from '../chat/Conversation'
 import { Aloud, canSpeak, joined, Mic, readsReplies, usualVoice, Voice } from '../chat/Sound'
-import { chargesFor } from '../costs'
+import { chargesFor, payee } from '../costs'
 import { stacks } from '../Gallery'
 import { go } from '../nav'
-import { Chips, Empty, Face, Notes, unsent, useAutosave, waitsForPicture } from '../Shared'
+import { avatarOf, Chips, Empty, Face, Notes, unsent, useAutosave, waitsForPicture } from '../Shared'
 import { Search, useFound } from '../chat/Search'
 import { styles } from '../characters/Characters'
+import { Lorebook, tidy, type Book } from '../characters/Lorebook'
 import { Viewer } from '../Viewer'
-import type { Chat, Me as Who, Message, State } from '../types'
+import type { Character, Chat, Me as Who, Message, State } from '../types'
 
 type Props = { s: State; id: string; message: string; onConnect: () => void }
 
@@ -55,23 +56,45 @@ export function Roleplay({ s, id, message, onConnect }: Props) {
 function Picker({ s, onClose, onPick }: { s: State; onClose: () => void; onPick: (ids: string[], persona: string) => void }) {
   const [ids, setIds] = useState<string[]>([])
   const [persona, setPersona] = useState('')
+  const shown = s.characters.find((c) => c.id === ids.at(-1))
+  const me = (s.prefs.personas.find((p) => p.id === persona) ?? s.prefs.me).name
   return (
     <Dialog title="New chat" onClose={onClose}>
       {s.characters.length ? <p className="hint">Choose one character, or several for a group.</p> : <p>There are no characters yet. <a href="#characters">Build one</a> first.</p>}
-      <Members s={s} ids={ids} onChange={setIds} />
+      {s.characters.length > 0 && <div className="pick">
+        <Members s={s} ids={ids} onChange={setIds} bios={me} />
+        {shown ? <Bio key={shown.id} s={s} c={shown} me={me} /> : <p className="hint bio">Choose somebody to read about them.</p>}
+      </div>}
       <Persona s={s} value={persona} onChange={setPersona} />
       <button className="primary wide" disabled={!ids.length} onClick={() => onPick(ids, persona)}>Start{ids.length > 1 ? ` with ${ids.length} characters` : ''}</button>
     </Dialog>
   )
 }
 
-function Members({ s, ids, onChange }: { s: State; ids: string[]; onChange: (ids: string[]) => void }) {
+/** Cards call the two of you {{char}} and {{user}}. */
+const named = (c: Character, me: string, text: string) => text.replace(/\{\{char\}\}|<bot>/gi, () => c.name || 'Unnamed').replace(/\{\{user\}\}|<user>/gi, () => me || 'You').trim()
+
+/** Who somebody is, to decide whether to talk to them. */
+function Bio({ s, c, me }: { s: State; c: Character; me: string }) {
+  const pic = avatarOf(s, c)
+  const parts = [['About', c.about || c.idea || ''], ['Personality', c.personality], ['Situation', c.scenario], ['First message', c.greeting]]
+    .map(([title, text]) => [title, named(c, me, text)]).filter(([, text]) => text)
+  return (
+    <section className="bio" aria-label={`About ${c.name || 'Unnamed'}`} tabIndex={0}>
+      <header>{pic && <img src={`/api/images/${pic.id}/thumb`} alt="" />}<h3>{c.name || 'Unnamed'}</h3></header>
+      {parts.length ? parts.map(([title, text]) => <div key={title}><b>{title}</b><Text text={text} /></div>) : <p className="hint">Not described yet.</p>}
+    </section>
+  )
+}
+
+/** bios is who the person is, to say a little about each character too. */
+function Members({ s, ids, onChange, bios }: { s: State; ids: string[]; onChange: (ids: string[]) => void; bios?: string }) {
   return (
     <div className="members">
       {s.characters.map((c) => (
         <label key={c.id} className="switch">
-          <input type="checkbox" checked={ids.includes(c.id)} disabled={!ids.includes(c.id) && ids.length >= 8} onChange={(e) => onChange(e.target.checked ? [...ids, c.id] : ids.filter((x) => x !== c.id))} />
-          <Face s={s} c={c} /><span>{c.name || 'Unnamed'}</span>
+          <input type="checkbox" aria-label={c.name || 'Unnamed'} aria-describedby={bios !== undefined ? 'bio-' + c.id : undefined} checked={ids.includes(c.id)} disabled={!ids.includes(c.id) && ids.length >= 8} onChange={(e) => onChange(e.target.checked ? [...ids, c.id] : ids.filter((x) => x !== c.id))} />
+          <Face s={s} c={c} /><span>{c.name || 'Unnamed'}{bios !== undefined && <small id={'bio-' + c.id}>{named(c, bios, c.about || c.idea || c.personality) || 'Not described yet'}</small>}</span>
         </label>
       ))}
     </div>
@@ -291,8 +314,41 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
           <small>Once a chat gets long, older messages are summarised here, so that they are not forgotten. You can correct it or add to it.</small>
           {memory !== null && memory !== chat.memory && <button onClick={() => attempt(async () => { await post(`chats/${chat.id}/change`, { memory }); setMemory(null) })}>Save memory</button>}
         </div>
+        <ChatLore s={s} chat={chat} />
         <button onClick={() => confirm('Delete this chat and its pictures? It goes to the trash.') && attempt(async () => { await toTrash(`chats/${chat.id}/delete`, {}, 'The chat is in the trash'); onClose(); go('roleplay') })}>Delete chat</button>
       </div>
     </Dialog>
+  )
+}
+
+/** What a chat has established, written by the person or by Genwell. */
+function ChatLore({ s, chat }: { s: State; chat: Chat }) {
+  // What is typed here stays until this closes. was tells Genwell what the person saw when they began.
+  const [draft, setDraft] = useState<{ book: Book; was: Book | null } | null>(null)
+  const [looking, setLooking] = useState(false)
+  const [auto, setAuto] = useState(!!chat.autoLore)
+  const flush = useAutosave(draft, async (d) => { if (d) await post(`chats/${chat.id}/change`, { lore: { book: tidy(d.book), was: d.was } }) })
+  const payer = payee(s, s.conn.thinker?.service ?? s.conn.service)
+  const look = async () => {
+    setLooking(true)
+    await attempt(async () => {
+      await flush()
+      const { changed } = await post<{ changed: number }>(`chats/${chat.id}/lore`)
+      setDraft(null)
+      say(changed ? `${changed} ${changed === 1 ? 'entry' : 'entries'} added or changed` : 'Nothing new worth keeping')
+    })
+    setLooking(false)
+  }
+  return (
+    <Lorebook title="Lorebook of this chat" help="Places, people and promises that matter later. Each is brought back when its keywords come up, however long ago it was."
+      book={draft ? draft.book : chat.book ?? null} onChange={(book) => book && setDraft({ book, was: draft ? draft.was : chat.book ?? null })}>
+      <label className="switch"><input type="checkbox" checked={auto} onChange={async (e) => {
+        const on = e.target.checked
+        setAuto(on)
+        if (!await attempt(async () => { await post(`chats/${chat.id}/change`, { autoLore: on }); return true })) setAuto(!on)
+      }} />Write it automatically</label>
+      <small className="indent">One more request to the text model about every 10 messages.{payer && !payer.onlyFree && ` ${chargesFor(payer, 'request')}.`} What you edit or remove stays that way.</small>
+      <div className="row"><button disabled={looking || s.conn.status !== 'online' || !s.conn.caps.text} onClick={look}>{looking ? <><i className="spin" />Looking through the chat…</> : 'Update from the chat'}</button></div>
+    </Lorebook>
   )
 }

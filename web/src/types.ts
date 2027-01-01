@@ -4,6 +4,7 @@ export type Override = { steps?: number; cfg?: number; guidance?: number; sample
 export type Profile = { id: string; name: string; examples: string; style: string; side: number; steps: number; cfg: number; guidance: number; edits: boolean; wordsOnly: boolean; fast: boolean; oneStep: boolean; maxSide: number }
 export type Caps = {
   kind: string; version: string; image: boolean; text: boolean; vision: boolean; context: number; hear: boolean; transcribe: boolean; speak: boolean; search: boolean; admin: number; upscaler: boolean; imageModel: string; textModel: string
+  talkModel?: string; eyeModel?: string // for chat replies and for pictures, if not textModel
   models?: string[]; textModels?: string[]; blind?: string[]; adult?: string[]; subscribed?: boolean; unsure?: boolean; samplers: { name: string; aliases: string[] | null }[] | null; schedulers: string[] | null; loras?: string[]
 }
 export type Conn = {
@@ -11,7 +12,7 @@ export type Conn = {
   detection: { family: string; fast: boolean; source: string }; profile: Profile; auto: Settings; active: Settings; override: Override
   why: string; negative: string; usesNegative: boolean; askKind: boolean
   service?: string // the paid service that draws, instead of url
-  thinker?: { service: string; name: string; model: string; models?: string[]; blind?: string[]; adult?: string[]; subscribed?: boolean; unsure?: boolean; error?: string } // writes and checks, if that is not left to whatever draws
+  thinker?: { service: string; name: string; model: string; talk?: string; eye?: string; models?: string[]; blind?: string[]; adult?: string[]; subscribed?: boolean; unsure?: boolean; error?: string } // writes and checks, if that is not left to whatever draws
   speaker?: { service: string; name: string; voice: string; voices?: string[]; ear: string; ears?: string[]; error?: string } // reads aloud and takes dictation, if that is not left to koboldcpp
 }
 /** A service that needs a key, and what was chosen for it. plan: requests count towards a plan. passes: it hands them to other companies. free: it has free models too. offer: it has a subscription that includes some text models. */
@@ -64,6 +65,7 @@ export type ChatInfo = {
   id: string; kind?: 'assistant'; title: string; instructions?: string; members: string[]; names: Record<string, string>; scenario: string; takeTurns: boolean; style: string
   memory: string; ownMemory: boolean; upto: string; created: string; updated: string
   persona?: string; length?: '' | 'short' | 'long'; mood?: '' | 'calm' | 'creative'; note?: string
+  book?: Book | null; autoLore?: boolean // the lorebook of this chat, and whether Genwell adds to it
 }
 /** Something added to a message. said is what a sound says, once it was written down. */
 export type Attachment = { id: string; name: string; kind: 'picture' | 'sound' | 'file'; size: number; said?: string; heard?: boolean }

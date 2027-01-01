@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"time"
@@ -134,6 +135,18 @@ func (a *App) FillCharacter(ctx context.Context, idea string, have map[string]st
 	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) (err error) {
 		out, err = ai.Fill(ctx, t, idea, have, want)
 		return
+	})
+	return
+}
+
+// WriteLore writes entries about the world of a character, for their lorebook.
+func (a *App) WriteLore(ctx context.Context, idea string, have map[string]string, names []string) (out []json.RawMessage, err error) {
+	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) error {
+		notes, err := ai.Lorebook(ctx, t, idea, have, names)
+		for i, n := range notes {
+			out = append(out, n.Entry(len(names)+i+1))
+		}
+		return err
 	})
 	return
 }

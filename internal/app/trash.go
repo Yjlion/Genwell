@@ -276,6 +276,9 @@ func (a *App) DeleteMessage(id, message string) (string, error) {
 		if c.Upto == message { // OwnMemory still covers all before it
 			c.Upto = after
 		}
+		if c.LoreUpto == message {
+			c.LoreUpto = after
+		}
 		c.Messages = slices.Delete(c.Messages, i, i+1)
 		return nil
 	})

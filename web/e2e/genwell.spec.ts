@@ -682,6 +682,32 @@ test.describe('unknown model', () => {
   })
 })
 
+test('another model for chats, and one for pictures', async ({ rig }) => {
+  const { page, shot } = rig
+  await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
+  await page.getByLabel('Improve and check with').selectOption('OpenRouter')
+  await page.getByLabel('OpenRouter API key').fill('test-key')
+  await page.getByLabel('Only free text models').uncheck()
+  await page.getByRole('button', { name: 'Use OpenRouter' }).click()
+  await page.getByRole('button', { name: 'Agree and use OpenRouter' }).click()
+  const pick = (name: string) => page.getByRole('combobox', { name: new RegExp('^' + name) })
+  await expect(pick('Chat model')).toHaveValue('Same as the text model')
+  await pick('Text model').selectOption('z-ai/glm-5.3:free')
+  await expect(page.getByText('This one cannot look at pictures')).toBeVisible()
+  await expect(pick('Picture model').locator('option', { hasText: 'z-ai/glm-5.3:free' })).toHaveCount(0) // it is blind
+  await pick('Picture model').selectOption('google/gemini-3.8-flash')
+  await expect(page.locator('.checks').last()).toContainText('google/gemini-3.8-flash looks at pictures')
+  await expect(page.getByText('This one cannot look at pictures')).toHaveCount(0)
+  await pick('Chat model').selectOption('qwen/qwen3-vl-8b-instruct')
+  await expect(pick('Chat model')).toHaveValue('qwen/qwen3-vl-8b-instruct')
+  await pick('Chat model').scrollIntoViewIfNeeded()
+  await shot('extra/models')
+  await pick('Picture model').selectOption('Same as the text model')
+  await expect(page.getByText('This one cannot look at pictures')).toBeVisible()
+  await expect(pick('Chat model')).toHaveValue('qwen/qwen3-vl-8b-instruct')
+})
+
 test('the tabs of Connection keep what was typed', async ({ rig }) => {
   const { page, shot } = rig
   const tab = (name: string) => page.getByRole('tab', { name })

@@ -6,7 +6,7 @@ The pictures in these screenshots are test patterns, not the output of an image 
 
 ## Talk with someone
 
-Press **New chat** and choose a character. Enter sends your message, and Shift+Enter starts a new line.
+Press **New chat** and choose a character. You can read about whoever you chose last before you start. Enter sends your message, and Shift+Enter starts a new line.
 
 ![A chat with a character, with a drawn scene in it](screenshots/roleplay.png)
 
@@ -36,6 +36,10 @@ Under **Chat settings**:
 A lorebook holds facts about a character's world. Write one at the end of the character's page in **Characters**, or import a card that has one. When the last messages mention one of the keywords, the text model is told that entry. **Lore used** under a reply shows which ones it saw. In a group, everyone's book counts.
 
 Together, the entries can take up a fifth of what the model can take in. If there are more, those that are always told come first, then the ones with the highest priority in the card. An entry is never cut in half.
+
+A chat can have a lorebook of its own, under **Chat settings**, for what happens in it. Add entries yourself, or press **Update from the chat** to have the text model note down places, people and promises that came up.
+
+**Write it automatically** does that about every 10 messages, with one more request to the text model each time. It is off until you switch it on, for each chat. Genwell only changes entries it wrote itself: what you edit stays as it is, and what you remove does not come back.
 
 ## Groups
 

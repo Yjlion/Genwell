@@ -29,9 +29,10 @@ type Talk struct {
 	Scenario string
 	Memory   string // what happened before Lines
 	Lines    []Line
-	Length   string // short, long, or empty for normal
-	Mood     string // calm, creative, or empty for normal
-	Note     string // how to go on, in the person's words
+	Lore     cards.Lore // what this chat has established
+	Length   string     // short, long, or empty for normal
+	Mood     string     // calm, creative, or empty for normal
+	Note     string     // how to go on, in the person's words
 }
 
 // lengths are what to write, and the tokens it may take.

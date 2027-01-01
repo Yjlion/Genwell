@@ -348,6 +348,10 @@ func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
 			query = "unicorns"
 		}
 		out = map[string]any{"query": query}
+	case strings.Contains(format, `"entries"`):
+		out = map[string]any{"entries": []any{
+			map[string]any{"name": "The Grey Gull", "keys": []string{"Gull", "ship"}, "text": "The ship of Mira's father. The harbour master holds it until a debt is paid."},
+			map[string]any{"name": "Harbour master", "keys": []string{"harbour master", "debt"}, "text": "A patient man who never forgets what he is owed."}}}
 	case strings.Contains(format, `"summary"`):
 		out = map[string]any{"summary": "They met at the harbour and agreed to sail at dawn."}
 	case strings.Contains(format, `"panels"`):

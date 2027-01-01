@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { attempt, post } from '../api'
 
 /** As it is in a character card. Whatever is not listed here is kept. */
@@ -11,17 +11,21 @@ export type Entry = {
 /** Without keywords that are only half typed. */
 export const tidy = (b: Book): Book => ({ ...b, entries: b.entries.map((e) => ({ ...e, keys: (e.keys ?? []).map((k) => k.trim()).filter(Boolean) })) })
 
-const nameOf = (e: Entry) => e.name?.trim() || e.comment?.trim() || e.keys?.find((k) => k.trim()) || 'New entry'
+export const nameOf = (e: Entry) => e.name?.trim() || e.comment?.trim() || e.keys?.find((k) => k.trim()) || 'New entry'
 
-export function Lorebook({ book, onChange }: { book: Book | null; onChange: (b: Book | null) => void }) {
+/** action is a button beside the title, and children come above the entries. */
+export function Lorebook({ book, onChange, title = 'Lorebook', help = 'Facts about their world. In Roleplay, the text model is only told those whose keywords come up, so there can be many.', action, children }: {
+  book: Book | null; onChange: (b: Book | null) => void; title?: string; help?: string; action?: ReactNode; children?: ReactNode
+}) {
   const entries = Array.isArray(book?.entries) ? book.entries : []
   const [fresh, setFresh] = useState(-1) // the one added just now is open
   const put = (list: Entry[]) => onChange(list.length || book ? { extensions: {}, ...book, entries: list } : null)
   return (
-    <section className="lore" aria-label="Lorebook">
-      <div className="row"><h3 className="grow">Lorebook{entries.length > 0 && ` (${entries.length})`}</h3>
+    <section className="lore" aria-label={title}>
+      <div className="row"><h3 className="grow">{title}{entries.length > 0 && ` (${entries.length})`}</h3>{action}
         <button onClick={() => { put([...entries, { name: '', keys: [], content: '', enabled: true, insertion_order: entries.length + 1, extensions: {} }]); setFresh(entries.length) }}>Add an entry</button></div>
-      <small>Facts about their world. In Roleplay, the text model is only told those whose keywords come up, so there can be many.</small>
+      <small>{help}</small>
+      {children}
       {entries.map((e, i) => (
         <One key={i} e={e} open={i === fresh} onChange={(change) => put(entries.map((x, k) => (k === i ? { ...x, ...change } : x)))}
           onRemove={() => { setFresh(-1); put(entries.filter((_, k) => k !== i)) }} />

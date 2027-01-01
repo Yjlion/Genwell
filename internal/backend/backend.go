@@ -43,6 +43,8 @@ type Caps struct {
 	ImageModel string    `json:"imageModel"`
 	ModelPath  string    `json:"-"`
 	TextModel  string    `json:"textModel"`
+	TalkModel  string    `json:"talkModel,omitempty"`  // writes chat replies, empty = TextModel (paid services)
+	EyeModel   string    `json:"eyeModel,omitempty"`   // looks at pictures, empty = TextModel (paid services)
 	Models     []string  `json:"models,omitempty"`     // image models to choose from (AI Horde, paid services)
 	TextModels []string  `json:"textModels,omitempty"` // the same for text (paid services)
 	Blind      []string  `json:"blind,omitempty"`      // those of TextModels that cannot look at pictures
@@ -135,6 +137,12 @@ type ChatRequest struct {
 	Schema      json.RawMessage
 	MaxTokens   int
 	Temperature float64
+	Talk        bool // a reply in a chat, for which there may be another model
+}
+
+// Pictures reports whether the model has to look at any.
+func (r ChatRequest) Pictures() bool {
+	return len(r.Images) > 0 || slices.ContainsFunc(r.Turns, func(t Turn) bool { return len(t.Images) > 0 })
 }
 
 // Backend is an image server.

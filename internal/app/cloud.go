@@ -18,6 +18,8 @@ type Saved struct {
 	Region     string `json:"region,omitempty"`
 	ImageModel string `json:"imageModel,omitempty"`
 	ChatModel  string `json:"chatModel,omitempty"`
+	TalkModel  string `json:"talkModel,omitempty"` // for chat replies, empty = ChatModel
+	EyeModel   string `json:"eyeModel,omitempty"`  // for pictures, empty = ChatModel
 	VoiceModel string `json:"voiceModel,omitempty"`
 	EarModel   string `json:"earModel,omitempty"`
 	Free       bool   `json:"free,omitempty"` // only text models that cost nothing
@@ -33,6 +35,8 @@ type Thinker struct {
 	Service string   `json:"service"`
 	Name    string   `json:"name"`
 	Model   string   `json:"model"`
+	Talk    string   `json:"talk,omitempty"` // writes chat replies, empty = Model
+	Eye     string   `json:"eye,omitempty"`  // looks at pictures, empty = Model
 	Models  []string `json:"models,omitempty"`
 	Blind   []string `json:"blind,omitempty"` // those that cannot look at pictures
 	Adult   []string `json:"adult,omitempty"` // those that are uncensored
@@ -58,6 +62,8 @@ type CloudRequest struct {
 	Region     string `json:"region"`
 	ImageModel string `json:"imageModel"`
 	ChatModel  string `json:"chatModel"`
+	TalkModel  string `json:"talkModel"` // or sameModel
+	EyeModel   string `json:"eyeModel"`  // or sameModel
 	VoiceModel string `json:"voiceModel"`
 	EarModel   string `json:"earModel"`
 	Free       *bool  `json:"free"`
@@ -68,6 +74,9 @@ type CloudRequest struct {
 	Remember   bool   `json:"remember"`
 	Consent    bool   `json:"consent"`
 }
+
+// sameModel leaves chat replies or pictures to the text model again.
+const sameModel = "none"
 
 // probe is what try does to draw or write.
 func probe(ctx context.Context, caps *backend.Caps) func(*cloud.Client) error {
@@ -112,9 +121,15 @@ func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client)
 		to   *string
 		from string
 	}{{&key, trim(r.Key)}, {&saved.Region, r.Region}, {&saved.ImageModel, r.ImageModel}, {&saved.ChatModel, r.ChatModel},
+		{&saved.TalkModel, r.TalkModel}, {&saved.EyeModel, r.EyeModel},
 		{&saved.VoiceModel, r.VoiceModel}, {&saved.EarModel, r.EarModel}} {
 		if v.from != "" {
 			*v.to = v.from
+		}
+	}
+	for _, m := range []*string{&saved.TalkModel, &saved.EyeModel} {
+		if *m == sameModel {
+			*m = ""
 		}
 	}
 	if r.Free != nil {
@@ -154,7 +169,7 @@ func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client)
 }
 
 func (s Saved) config(key string) cloud.Config {
-	return cloud.Config{Key: key, Region: s.Region, ImageModel: s.ImageModel, ChatModel: s.ChatModel,
+	return cloud.Config{Key: key, Region: s.Region, ImageModel: s.ImageModel, ChatModel: s.ChatModel, TalkModel: s.TalkModel, EyeModel: s.EyeModel,
 		VoiceModel: s.VoiceModel, EarModel: s.EarModel, Free: s.Free, FreeSpeech: s.FreeSpeech, Included: s.Included,
 		Address: s.Address, Sees: s.Sees}
 }
@@ -272,7 +287,7 @@ func (a *App) useThinker(c *cloud.Client, caps backend.Caps) {
 		if c == nil || (a.keys[s.ID] == "" && !s.Own) {
 			t.Error = "enter your API key for " + s.Name + " again, under Connection"
 		} else {
-			t.Model = c.ChatModel()
+			t.Model, t.Talk, t.Eye = c.ChatModel(), c.TalkModel(), c.EyeModel()
 			a.thinker = thinker{c, s.Name}
 		}
 	}
@@ -292,7 +307,7 @@ func (a *App) lookAtThinker(t thinker) {
 	now := *a.conn.Thinker
 	switch {
 	case err == nil:
-		now.Model = caps.TextModel
+		now.Model, now.Talk, now.Eye = caps.TextModel, caps.TalkModel, caps.EyeModel
 		now.know(caps)
 	case errors.Is(err, backend.ErrPassword):
 		now.Error = err.Error() + ". Change it under Connection"
@@ -315,7 +330,8 @@ func (a *App) lookAtThinker(t thinker) {
 func (a *App) overlay(c backend.Caps) backend.Caps {
 	if t := a.conn.Thinker; t != nil {
 		ok := t.Error == ""
-		c.Text, c.Vision, c.TextModel, c.Context = ok, ok && !slices.Contains(t.Blind, t.Model), t.Model, t.context
+		c.Text, c.Vision, c.TextModel, c.Context = ok, ok && (t.Eye != "" || !slices.Contains(t.Blind, t.Model)), t.Model, t.context
+		c.TalkModel, c.EyeModel = t.Talk, t.Eye
 		if c.Context == 0 { // not asked yet
 			c.Context = 32768
 			if t.Service == cloud.OwnID {
@@ -373,7 +389,7 @@ func (c Conn) needs(what string) error {
 		return errors.New(c.Thinker.Error)
 	}
 	if c.Caps.Text && !c.Caps.Vision && (c.Thinker != nil || c.Service != "") {
-		return errors.New(c.Caps.TextModel + " cannot look at pictures. Choose another text model under Connection")
+		return errors.New(c.Caps.TextModel + " cannot look at pictures. Choose a picture model under Connection")
 	}
 	return errors.New(what)
 }
