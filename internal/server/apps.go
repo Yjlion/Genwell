@@ -181,11 +181,12 @@ func (s *Server) postApps(r *http.Request, p []string) (any, error) {
 			N, Panels int
 			Before    string
 			RTL       bool
+			Captions  bool
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		panels, err := a.WritePage(r.Context(), v.Outline, v.N, v.Panels, v.Before, v.RTL)
+		panels, err := a.WritePage(r.Context(), v.Outline, v.N, v.Panels, v.Before, v.RTL, v.Captions)
 		return map[string]any{"panels": panels}, err
 	case "comics/*/delete":
 		return binned(a.DeleteComic(id))

@@ -9,7 +9,7 @@ Get one file from [Releases](https://github.com/yjlion/genwell/releases):
 
 There is nothing to install. It runs from any folder or a USB disk, and keeps pictures, characters, chats, comics and settings in `genwell-data` beside it. If that folder is read-only, it uses your user folder instead.
 
-The window uses Edge, Chrome, Chromium or Brave, whichever you have. Without one, Genwell opens in a tab of your default browser. To always use a tab, click the model name at the top right and change **Open Genwell in**.
+The window uses Edge, Chrome, Chromium or Brave, whichever you have. Without one, Genwell opens in a tab of your default browser. To always use a tab, click the model name at the top right and change **Open Genwell in** under **General**.
 
 Its address is `http://127.0.0.1:28417`, or the next free port if another program uses that one. A bookmark works while Genwell is running, in any browser that Genwell has opened before.
 
@@ -49,7 +49,7 @@ If you have no speech models, an [online service](#speech-from-a-service) can re
 
 ## Light or dark
 
-Genwell follows your system. The half-filled circle in the top bar switches between light and dark. To follow the system again, click the model name at the top right and choose it under **Colours**.
+Genwell follows your system. The half-filled circle in the top bar switches between light and dark. To follow the system again, click the model name at the top right and choose **General**, then **Like the system** under **Colours**.
 
 ## The five apps
 
@@ -67,7 +67,7 @@ If you tick **Remember the password**, it and any admin password are stored unen
 
 ## AI Horde
 
-To draw without a graphics card of your own, click the model name at the top right and choose **lite.koboldai.net (AI Horde)** under **Draw with**. You can then choose the image model and the text model from what volunteers offer at that moment. An AI Horde key is optional, and shortens the wait.
+To draw without a graphics card of your own, click the model name at the top right and choose **lite.koboldai.net (AI Horde)** under **Draw with**. You can then choose the image model, and under **Writing** the text model, from what volunteers offer at that moment. An AI Horde key is optional, and shortens the wait.
 
 lite.koboldai.net has no server of its own: it runs on AI Horde, a network of volunteers' PCs. Prompts, chats, attached files and pictures sent there are **not private**, so Genwell asks first.
 
@@ -75,8 +75,8 @@ lite.koboldai.net has no server of its own: it runs on AI Horde, a network of vo
 
 Ollama, LM Studio, llama.cpp and other programs with an OpenAI-compatible interface can write and check. Click the model name at the top right, then choose **Your own server**:
 
-- under **Improve and check with**, if koboldcpp or a service draws
-- under **Draw with**, as **Nothing, only write with my own server**, if you want Chat, Characters and Roleplay without pictures
+- under **Writing**, if koboldcpp or a service draws
+- under **Drawing**, as **Nothing, only write with my own server**, if you want Chat, Characters and Roleplay without pictures
 
 ![Your own server under Connection](screenshots/own-server.png)
 
@@ -96,13 +96,13 @@ A server on another computer gets your prompts, chats and pictures, so Genwell a
 
 ## Paid services
 
-Instead of a model on your own PC, Genwell can use **OpenAI**, **Google AI Studio (Gemini)**, **Grok**, **Qwen**, **OpenRouter**, **NanoGPT** or **Plugsky**. Click the model name at the top right and choose:
+Instead of a model on your own PC, Genwell can use **OpenAI**, **Google AI Studio (Gemini)**, **Grok**, **Qwen**, **OpenRouter**, **NanoGPT** or **Plugsky**. Click the model name at the top right. There is a tab for each kind of work:
 
-- **Draw with:** what makes and edits the pictures.
-- **Improve and check with:** what writes prompts, characters, chat replies and comic scripts, and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
-- **Speech with:** what reads aloud and takes dictation, see [below](#speech-from-a-service).
+- **Drawing:** what makes and edits the pictures.
+- **Writing:** what writes prompts, characters, chat replies and comic scripts, and looks for mistakes. With a small graphics card, you can draw with koboldcpp and leave this to a service.
+- **Speech:** what reads aloud and takes dictation, see [below](#speech-from-a-service).
 
-Once connected, you can choose the **Image model** and the **Text model**. Type a part of the name to search a long list. Some text models cannot look at pictures. The list says which, and checking is off while you use one.
+Once connected, you can choose the **Image model** under **Drawing** and the **Text model** under **Writing**. A service that draws also writes, unless you choose another one. Type a part of the name to search a long list. Some text models cannot look at pictures. The list says which, and checking is off while you use one.
 
 You need an **API key** from your account with the service. For Gemini, make one in [Google AI Studio](https://aistudio.google.com/). Qwen keys only work in the region they were made in, so choose that too. OpenAI may ask you to verify your organization before you can use its image models.
 
@@ -112,7 +112,7 @@ You need an **API key** from your account with the service. For Gemini, make one
 
 ### Free text models
 
-OpenRouter has text models that cost nothing, and which ones changes from day to day. Tick **Only free text models** under its key to see only those. Genwell reads the list again every few hours. **openrouter/free** picks one for you each time. If the model you chose stops being free, Genwell goes back to **openrouter/free**, never to one that costs money.
+OpenRouter has text models that cost nothing, and which ones changes from day to day. Tick **Only free text models** under **Writing** to see only those. Genwell reads the list again every few hours. **openrouter/free** picks one for you each time. If the model you chose stops being free, Genwell goes back to **openrouter/free**, never to one that costs money.
 
 - You still need an API key. OpenRouter allows about 20 free requests a minute and 50 a day, or 1,000 a day once you have bought 10 credits. It can change these limits.
 - Companies that offer free models may keep what you send, and train on it.
@@ -124,13 +124,13 @@ NanoGPT has no free models, but its subscription includes many text models. If y
 
 ### Uncensored and NSFW models
 
-These are hidden from the lists of models at first, and the list says how many. Tick **Show uncensored and NSFW models** under **Connection** to see them. They may write or draw things for adults, even unasked.
+These are hidden from the lists of models at first, and the list says how many. Tick **Show uncensored and NSFW models** in **Connection**, under **General**, to see them. They may write or draw things for adults, even unasked.
 
 Genwell goes by what the service says and by the name of the model, so it may miss some. NanoGPT also marks some well-known image models because they allow such pictures. The switch only changes the lists: it does not make a model stricter or less strict. A model you already use stays in the list.
 
 ### Speech from a service
 
-Under **Speech with**, choose OpenRouter or NanoGPT to have messages read aloud and to dictate, whatever draws and writes. Then choose a voice model and a dictation model. With **No dictation**, the microphone is not shown.
+In **Connection**, under **Speech**, choose OpenRouter or NanoGPT to have messages read aloud and to dictate, whatever draws and writes. Then choose a voice model and a dictation model. With **No dictation**, the microphone is not shown.
 
 On OpenRouter, **Only free voices** uses voice models that cost nothing. It has no free dictation models, so dictation is off until you choose one.
 
@@ -141,7 +141,7 @@ On OpenRouter, **Only free voices** uses voice models that cost nothing. It has 
 - **Check pictures** and **Auto-fix** are switched off when you choose a service for checking. You can switch them back on.
 - A request that may already have been charged is never repeated by itself, except that an improved prompt, plan or check with an unreadable answer is asked for once more. Stopping a picture may not stop the charge.
 
-- **Costs**, under **Connection**, shows what was used today and this month. Only OpenRouter says what a request costs. For the others, Genwell counts the requests.
+- **Costs**, in **Connection** under **General**, shows what was used today and this month. Only OpenRouter says what a request costs. For the others, Genwell counts the requests.
 - With a **Daily limit in dollars**, waiting pictures and checks that cost money stay where they are until midnight, or until you raise the limit. Chats are not stopped, and a picture that has begun can go slightly over. It counts only costs that Genwell is told, so set a limit with the service too.
 
 **Privacy.** Your prompts, chats, characters and comic scripts, and the pictures you edit, fix or check, are sent to the service. So are the pictures and the text of the files you attach in Chat, the words of attached sound, and what a web search found. A service that writes also gets the description of a character when it chooses their voice. A service for speech gets the messages it reads aloud, what you dictate and the sounds you attach. OpenRouter and NanoGPT pass them on to the company behind the model you choose. Portraits are sent too when it draws those characters. Sequences also send their first picture, so that the others match it. Genwell asks before you use each service for the first time.
@@ -156,7 +156,7 @@ Genwell also tells OpenRouter its own name and website with each request, so Ope
 
 On Windows, Genwell keeps running in the system tray when you close its window, and finishes pictures that are waiting. Click its icon to open it again. Right-click the icon for the pictures folder or to **Quit**. Windows may hide the icon behind the **^** arrow on the taskbar.
 
-To quit whenever the window closes, open **Connection** (the model name in the top bar) and switch off **Keep running in the tray when the window is closed**.
+To quit whenever the window closes, open **Connection** (the model name in the top bar), choose **General** and switch off **Keep running in the tray when the window is closed**.
 
 On Linux, closing the window always quits.
 
@@ -164,7 +164,7 @@ Pictures that were still waiting when Genwell quit are kept. The next time, choo
 
 ## Back up and move
 
-Under **Connection**, **Save a backup** puts all pictures, characters, chats and comics into one file, with the descriptions of yourself. Passwords, API keys, the trash and waiting pictures are left out. Anyone who has the file can read your chats.
+In **Connection**, under **General**, **Save a backup** puts all pictures, characters, chats and comics into one file, with the descriptions of yourself. Passwords, API keys, the trash and waiting pictures are left out. Anyone who has the file can read your chats.
 
 **Restore a backup** adds what is in such a file, on this PC or another. Nothing that is already there is replaced, so you can safely do it twice.
 

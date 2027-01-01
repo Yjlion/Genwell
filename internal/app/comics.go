@@ -91,9 +91,9 @@ func (a *App) Outline(ctx context.Context, idea string, pages int, cast []ai.Per
 }
 
 // WritePage writes the panels of one page.
-func (a *App) WritePage(ctx context.Context, o ai.Outline, n, panels int, before string, rtl bool) (out []ai.Panel, err error) {
+func (a *App) WritePage(ctx context.Context, o ai.Outline, n, panels int, before string, rtl, captions bool) (out []ai.Panel, err error) {
 	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) (err error) {
-		out, err = ai.WritePage(ctx, t, o, n, max(1, min(panels, 6)), before, rtl)
+		out, err = ai.WritePage(ctx, t, o, n, max(1, min(panels, 6)), before, rtl, captions)
 		return
 	})
 	return

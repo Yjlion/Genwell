@@ -5,7 +5,7 @@ import { Advanced } from './Advanced'
 import { Characters } from './characters/Characters'
 import { Chat } from './chat/Chat'
 import { Comics } from './comics/Comics'
-import { Connect, modelName } from './Connect'
+import { Connect, modelName, type Tab } from './Connect'
 import { Home } from './Home'
 import { Images } from './Images'
 import { Jobs } from './Jobs'
@@ -19,7 +19,7 @@ export function App() {
   const live = useLive()
   const toast = useToast()
   const [route, id, part] = useRoute()
-  const [connecting, setConnecting] = useState(false)
+  const [connecting, setConnecting] = useState<Tab | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [jobs, setJobs] = useState(false)
   const [trash, setTrash] = useState(false)
@@ -37,7 +37,7 @@ export function App() {
   const { conn } = s
   const online = conn.status === 'online'
   const waiting = s.jobs.filter((j) => j.status !== 'failed' && j.status !== 'paused').length
-  const connect = () => setConnecting(true)
+  const connect = (tab: Tab = 'drawing') => setConnecting(tab)
 
   return (
     <div className="app">
@@ -63,7 +63,7 @@ export function App() {
         <button className="quiet icon" aria-label="Switch between light and dark" title="Switch between light and dark" onClick={() => otherTheme(s.prefs.theme)}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" className="full" /></svg>
         </button>
-        <button className="pill" onClick={connect} title="Connection">
+        <button className="pill" onClick={() => connect()} title="Connection">
           <i className={'dot ' + conn.status} />
           {online ? (conn.caps.image ? modelName(conn) : conn.caps.textModel || modelName(conn)) : statusText(conn.status)}
         </button>
@@ -81,7 +81,7 @@ export function App() {
       {jobs && <Jobs s={s} onClose={() => setJobs(false)} />}
       {trash && <Trash s={s} onClose={() => setTrash(false)} />}
       {advanced && <Advanced s={s} onClose={() => setAdvanced(false)} />}
-      {connecting && <Connect s={s} onClose={() => setConnecting(false)} />}
+      {connecting && <Connect s={s} start={connecting} onClose={() => setConnecting(null)} />}
       {toast && <Toast key={toast.n} {...toast} />}
     </div>
   )

@@ -358,6 +358,9 @@ func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
 				{map[string]any{"kind": "speech", "who": "Mira", "text": "The tide won't wait for us, old friend."}},
 				{map[string]any{"kind": "thought", "who": "Mira", "text": "He doesn't know yet."}, map[string]any{"kind": "speech", "who": "Tom", "text": "Then why are you whispering?"}},
 				{map[string]any{"kind": "shout", "who": "Tom", "text": "Look out!"}}, {}}[i%5]
+			if !strings.Contains(format, `"speech"`) { // a magazine
+				words = []any{map[string]any{"kind": "caption", "who": "", "text": fmt.Sprintf("Hour %d. The tide has turned, and neither of them has slept.", i+1)}}
+			}
 			panels = append(panels, map[string]any{"shot": []string{"wide shot", "medium shot", "close-up"}[i%3],
 				"scene": fmt.Sprintf("Mira and Tom on the pier, moment %d, morning mist", i+1), "cast": []string{"Mira", "Tom"}[:1+i%2], "words": words})
 		}

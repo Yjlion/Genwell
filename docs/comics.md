@@ -35,13 +35,13 @@ For manga, tick **Read from right to left** under **Story**. The panels of every
 
 ## Photo and magazine
 
-With the art style **Photo**, the panels look like stills from a film. **Magazine** asks for glossy, well-lit photos and also changes the pages: no black borders, plain lettering, and a cover that fills the page with a large title.
+With the art style **Photo**, the panels look like stills from a film. **Magazine** asks for glossy, well-lit photos and also changes the pages: no black borders, plain lettering, captions instead of speech bubbles, and a cover that fills the page with a large title. The script then tells the story in captions, without dialogue.
 
-**Page look** changes only the pages, so you can put a drawn comic in a magazine, or photos in a comic book. Nothing is drawn again. How real the photos look depends on the image model.
+**Page look** changes only the pages, so you can put a drawn comic in a magazine, or photos in a comic book. Nothing is drawn again. Bubbles you already have show as captions in a magazine, and are bubbles again when you change back. Only a new script leaves out what they say. How real the photos look depends on the image model.
 
 ## Speech bubbles
 
-Genwell adds the lettering itself, because image models garble text. There is speech, thought, shout, caption and title. Drag a bubble to move it, and drag the dot at the end of its tail to whoever is speaking. The arrow keys work too.
+Genwell adds the lettering itself, because image models garble text. There is speech, thought, shout, caption and title. Drag a bubble to move it, and drag the dot at the end of its tail to whoever is speaking. The arrow keys work too. A [magazine](#photo-and-magazine) has only captions and titles.
 
 ## Export
 

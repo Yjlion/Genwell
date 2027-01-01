@@ -1,7 +1,7 @@
 import { attempt, post } from '../api'
 import { Badge, Failed, Progress, type Stack } from '../Gallery'
 import type { Picture, State } from '../types'
-import { newID, type Bubble, type Doc, type Kind, type Panel } from './page'
+import { newID, shownAs, type Bubble, type Doc, type Kind, type Panel } from './page'
 
 const kinds: [Kind, string][] = [['speech', 'Speech'], ['thought', 'Thought'], ['shout', 'Shout'], ['caption', 'Caption'], ['title', 'Title']]
 const shots = ['Wide shot', 'Medium shot', 'Close-up', 'From above', 'From below']
@@ -12,6 +12,8 @@ type Props = {
 }
 
 export function PanelForm({ s, doc, panel: p, stack, picture, number, canDraw, onChange, onOpen, onDraw }: Props) {
+  const magazine = doc.look === 'magazine'
+  const offered = kinds.filter(([k]) => shownAs(k, doc.look) === k)
   const job = stack?.making ?? stack?.fixing
   const setBubble = (id: string, c: Partial<Bubble>) => onChange({ bubbles: p.bubbles.map((b) => (b.id === id ? { ...b, ...c } : b)) })
   const add = (kind: Kind) => onChange({ bubbles: [...p.bubbles, { id: newID(), kind, who: kind === 'caption' || kind === 'title' ? '' : p.cast[0] ?? '', text: kind === 'title' ? 'Title' : 'Write here', x: 0.5, y: 0.2, w: kind === 'title' ? 0.86 : 0.42, tx: 0.5, ty: 0.55, size: 1 }] })
@@ -33,7 +35,7 @@ export function PanelForm({ s, doc, panel: p, stack, picture, number, canDraw, o
       {p.bubbles.map((b) => (
         <div key={b.id} className="bubble">
           <div className="row">
-            <select aria-label="Kind" value={b.kind} onChange={(e) => setBubble(b.id, { kind: e.target.value as Kind })}>{kinds.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+            <select aria-label="Kind" value={shownAs(b.kind, doc.look)} onChange={(e) => setBubble(b.id, { kind: e.target.value as Kind })}>{offered.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
             <button className="quiet small" onClick={() => onChange({ bubbles: p.bubbles.filter((x) => x.id !== b.id) })}>Remove</button>
           </div>
           <textarea aria-label="Text" rows={2} value={b.text} onChange={(e) => setBubble(b.id, { text: e.target.value })} />
@@ -41,8 +43,8 @@ export function PanelForm({ s, doc, panel: p, stack, picture, number, canDraw, o
           <label className="row"><small>Size</small><input type="range" min={0.6} max={2} step={0.05} value={b.size} onChange={(e) => setBubble(b.id, { size: +e.target.value })} /></label>
         </div>
       ))}
-      <div className="chips">{kinds.map(([k, n]) => <button key={k} onClick={() => add(k)}>+ {n}</button>)}</div>
-      {p.bubbles.length > 0 && <small>Drag the bubbles on the page, and their tips to whoever is speaking.</small>}
+      <div className="chips">{offered.map(([k, n]) => <button key={k} onClick={() => add(k)}>+ {n}</button>)}</div>
+      {p.bubbles.length > 0 && <small>{magazine ? 'Drag the captions on the page to move them.' : 'Drag the bubbles on the page, and their tips to whoever is speaking.'}</small>}
     </div>
     <details open={!!p.prompt || undefined}>
       <summary>Write the prompt myself</summary>

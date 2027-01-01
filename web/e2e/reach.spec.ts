@@ -16,6 +16,7 @@ async function ask({ page }: Rig, text: string) {
 test('a server of your own writes, alone or beside koboldcpp', async ({ rig }) => {
   const { page, shot } = rig
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('Your own server (Ollama, LM Studio)')
   await page.getByLabel('Address of your server').fill('http://192.0.2.1:9/v1')
   await button(page, 'Use your own server').click()
@@ -33,7 +34,9 @@ test('a server of your own writes, alone or beside koboldcpp', async ({ rig }) =
   await ask(rig, 'Hello there')
   expect((await rig.requests()).cloud!.map((c) => c.path)).toEqual(['own/v1/chat/completions'])
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('The same as drawing')
+  await page.getByRole('tab', { name: 'Drawing' }).click()
   await page.getByLabel('Draw with').selectOption('Nothing, only write with my own server')
   await button(page, 'Use your own server').click()
   await expect(page.getByRole('combobox', { name: 'Text model', exact: true })).toHaveValue('gemma-own:12b')
@@ -73,6 +76,7 @@ test('a backup brings back what was lost, and changes nothing else', async ({ ri
   await nav(page, 'Chat').click()
   await ask(rig, 'Keep this')
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'General' }).click()
   const saved = page.waitForEvent('download')
   await page.getByRole('link', { name: 'Save a backup' }).click()
   const file = await saved
@@ -88,6 +92,7 @@ test('a backup brings back what was lost, and changes nothing else', async ({ ri
   await button(page, 'Delete chat').click()
   await expect(page.getByRole('navigation', { name: 'Chats' }).getByRole('link')).toHaveCount(0)
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'General' }).click()
   await restore()
   await expect(page.getByText('Added 1 chat.')).toBeVisible()
   await shot('extra/restored')
@@ -106,6 +111,8 @@ test('costs are counted, and a limit holds pictures back', async ({ rig }) => {
   await page.getByLabel('OpenRouter API key').fill('test-key')
   await button(page, 'Use OpenRouter').click()
   await button(page, 'Agree and use OpenRouter').click()
+  await expect(page.getByLabel('Image model')).toBeVisible()
+  await page.getByRole('tab', { name: 'General' }).click()
   await page.getByLabel('Daily limit in dollars').fill('0,5')
   await page.getByLabel('Daily limit in dollars').press('Enter')
   await expect(page.getByLabel('Daily limit in dollars')).toHaveValue('0.5')
