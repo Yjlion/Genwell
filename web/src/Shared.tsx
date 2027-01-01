@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post } from './api'
-import { checker } from './Connect'
+import { checker, type Tab } from './Connect'
 import { chargesFor, checksCost, payee } from './costs'
 import { OverLimit } from './Data'
 import type { Character, Picture, State } from './types'
@@ -8,14 +8,14 @@ import type { Character, Picture, State } from './types'
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 
 /** What stands in the way of working, if anything. Every app shows it. */
-export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: () => void; pictures?: boolean }) {
+export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: (tab?: Tab) => void; pictures?: boolean }) {
   const { conn } = s
   const online = conn.status === 'online'
   const paid = payee(s, conn.service)
   const own = !!conn.service && !paid
   return <>
     <LastTime s={s} />
-    <OverLimit s={s} onChange={onConnect} />
+    <OverLimit s={s} onChange={() => onConnect('general')} />
     {conn.status === 'loading' && <p className="note">koboldcpp is loading the other models. This can take a few minutes.</p>}
     {!online && conn.status !== 'connecting' && conn.status !== 'loading' && (
       <div className="note">
@@ -27,20 +27,20 @@ export function Notes({ s, onConnect, pictures = true }: { s: State; onConnect: 
             : conn.status === 'error' ? cap(conn.error ?? '') + '.'
             : <>No answer from <b>{conn.url}</b>. Start koboldcpp with {pictures ? 'an image model' : 'a text model'}, and Genwell connects by itself.</>}
         </span>
-        <button onClick={onConnect}>{conn.status === 'password' ? (conn.service ? 'Enter key' : 'Enter password') : paid ? 'Change connection' : 'Change address'}</button>
+        <button onClick={() => onConnect('drawing')}>{conn.status === 'password' ? (conn.service ? 'Enter key' : 'Enter password') : paid ? 'Change connection' : 'Change address'}</button>
       </div>
     )}
     {conn.thinker?.error && (
-      <div className="note"><span>{conn.thinker.name} cannot improve or check: {conn.thinker.error}.</span><button onClick={onConnect}>Enter key</button></div>
+      <div className="note"><span>{conn.thinker.name} cannot improve or check: {conn.thinker.error}.</span><button onClick={() => onConnect('writing')}>Enter key</button></div>
     )}
     {online && pictures && !conn.caps.image && (
-      <div className="note"><span>{own ? 'Your own server only writes. Pictures need koboldcpp or an online service.' : 'koboldcpp is running without an image model.'}</span><button onClick={onConnect}>{own ? 'Choose one' : 'What to load'}</button></div>
+      <div className="note"><span>{own ? 'Your own server only writes. Pictures need koboldcpp or an online service.' : 'koboldcpp is running without an image model.'}</span><button onClick={() => onConnect('drawing')}>{own ? 'Choose one' : 'What to load'}</button></div>
     )}
     {conn.speaker?.error && !pictures && (
-      <div className="note"><span>{conn.speaker.name} cannot read aloud or take dictation: {conn.speaker.error}.</span><button onClick={onConnect}>Enter key</button></div>
+      <div className="note"><span>{conn.speaker.name} cannot read aloud or take dictation: {conn.speaker.error}.</span><button onClick={() => onConnect('speech')}>Enter key</button></div>
     )}
     {online && !pictures && !conn.caps.text && !conn.thinker && (
-      <div className="note"><span>Chatting needs a text model in koboldcpp, a server of your own, or an online service.</span><button onClick={onConnect}>What to load</button></div>
+      <div className="note"><span>Chatting needs a text model in koboldcpp, a server of your own, or an online service.</span><button onClick={() => onConnect('writing')}>What to load</button></div>
     )}
     {online && pictures && conn.askKind && <AskKind s={s} />}
   </>

@@ -154,6 +154,9 @@ figcaption { margin-top: 6px; font-size: 13px; color: var(--soft); overflow: hid
 dialog { border: 0; padding: 0; margin: auto; background: var(--panel); color: var(--text); border-radius: 12px; max-width: min(96vw, 1500px); max-height: 94vh; }
 dialog::backdrop { background: #0b0c0dc4; }
 dialog.side { margin: 0 0 0 auto; height: 100vh; max-height: 100vh; border-radius: 0; }
+.part { display: grid; gap: 16px; min-width: 0; }
+.part[hidden] { display: none; }
+dialog:has(.part) { margin-top: 3vh; } /* so that the tabs stay where they are */
 .dialog { padding: 18px 22px 22px; display: grid; gap: 16px; width: 460px; max-width: 100%; }
 dialog.side .dialog { width: 380px; }
 .dialog:has(.viewer) { width: min(96vw, 1500px); height: 94vh; grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding: 14px 18px 18px; }

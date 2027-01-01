@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Failed, Progress, type Stack } from '../Gallery'
 import type { Picture } from '../types'
-import { drawPage, fontReady, lay, papers, rects, type Bubble, type Page, type Panel, type Rect, type Sheet } from './page'
+import { drawPage, fontReady, lay, papers, rects, shownAs, type Bubble, type Page, type Panel, type Rect, type Sheet } from './page'
 
 const kept = new Map<string, HTMLImageElement>() // pictures never change
 const W = 1400 // the page is drawn this wide and shown smaller
@@ -101,7 +101,7 @@ export function PageView({ page, sheet, pictureOf, stackOf, selected, onSelect, 
             onFocus={() => p.id !== selected && onSelect(p.id)}
             onPointerDown={(e) => drag(e, r, (dx, dy) => setBubble(p, b.id, { x: clamp(b.x + dx), y: clamp(b.y + dy), tx: clamp(b.tx + dx), ty: clamp(b.ty + dy) }))}
             onKeyDown={(e) => arrows(e, (dx, dy) => setBubble(p, b.id, { x: clamp(b.x + dx), y: clamp(b.y + dy), tx: clamp(b.tx + dx), ty: clamp(b.ty + dy) }))} />,
-          p.id === selected && b.kind !== 'caption' && b.kind !== 'title' && (
+          p.id === selected && !['caption', 'title'].includes(shownAs(b.kind, sheet.look)) && (
             <button key={b.id + 't'} className="tip" aria-label={`Point “${name}”`} title="Drag to whoever is speaking" style={{ left: `${((r[0] + b.tx * r[2]) / W) * 100}%`, top: `${((r[1] + b.ty * r[3]) / H) * 100}%` }}
               onPointerDown={(e) => drag(e, r, (dx, dy) => setBubble(p, b.id, { tx: clamp(b.tx + dx), ty: clamp(b.ty + dy) }))}
               onKeyDown={(e) => arrows(e, (dx, dy) => setBubble(p, b.id, { tx: clamp(b.tx + dx), ty: clamp(b.ty + dy) }))} />

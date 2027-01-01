@@ -111,6 +111,7 @@ test.describe('slow pictures', () => {
   test('an online reply does not wait for a picture', async ({ rig }) => {
     const { page } = rig
     await page.getByTitle('Connection').click()
+    await page.getByRole('tab', { name: 'Writing' }).click()
     await page.getByLabel('Improve and check with').selectOption('Qwen')
     await page.getByLabel('Qwen API key').fill('test-key')
     await button(page, 'Use Qwen').click()

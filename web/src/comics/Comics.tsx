@@ -12,7 +12,7 @@ import { PageView } from './PageView'
 import { binPictures, useHistory } from './history'
 import { drawPiece, near, piece, pieceHeight, strip, stripWidth } from './webtoon'
 import { PanelForm } from './PanelForm'
-import { blankDoc, blankPanel, drawPage, fontReady, layoutOf, layouts, letter, looks, newID, papers, rects, type Doc, type Look, type Page, type Panel, type Paper } from './page'
+import { blankDoc, blankPanel, drawPage, fontReady, layoutOf, layouts, letter, looks, newID, papers, rects, shownAs, type Bubble, type Doc, type Kind, type Look, type Page, type Panel, type Paper } from './page'
 
 type Props = { s: State; id: string; onConnect: () => void }
 type Saved = ComicInfo & { doc: Doc }
@@ -156,7 +156,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
       for (let n = 0; n < outline.pages.length; n++) {
         setBusy(`Writing page ${n + 1} of ${outline.pages.length}`)
         const count = doc.perPage || varied[n % varied.length]
-        const { panels } = await post<ScriptPage>('comics/page', { outline: { ...outline, title: name }, n, panels: count, before, rtl: doc.rtl }, signal)
+        const { panels } = await post<ScriptPage>('comics/page', { outline: { ...outline, title: name }, n, panels: count, before, rtl: doc.rtl, captions: doc.look === 'magazine' }, signal)
         before = panels.map((p) => p.scene).join('\n')
         const fit = layouts.filter((l) => l.rects.length === panels.length)
         const names = people.map((c) => c.name)
@@ -239,7 +239,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Saved; onConnect: ()
           <div className="field inline"><label htmlFor="look">Page look</label>
             <select id="look" className="short" value={doc.look} onChange={(e) => set({ look: e.target.value as Look })}>{Object.entries(looks).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></div>
           <div className="field"><label className="switch"><input type="checkbox" checked={!!doc.rtl} onChange={(e) => set({ rtl: e.target.checked || undefined })} />Read from right to left</label>
-            {doc.rtl && doc.pages.some((p) => p.panels.some((x) => x.bubbles.length)) && <small>The panels change places. Bubbles stay where they are in their panel, so check their order.</small>}</div>
+            {doc.rtl && doc.pages.some((p) => p.panels.some((x) => x.bubbles.length)) && <small>The panels change places. {doc.look === 'magazine' ? 'Captions' : 'Bubbles'} stay where they are in their panel, so check their order.</small>}</div>
           <label className="switch"><input type="checkbox" checked={doc.cover} onChange={(e) => set({ cover: e.target.checked })} />Add a cover</label>
           <div className="actions">
             {busy ? <button className="wide" onClick={() => abort.current?.abort()}><i className="spin" />{busy}… Cancel</button>
@@ -353,9 +353,10 @@ function Cast({ s, doc, set }: { s: State; doc: Doc; set: (c: Partial<Doc>) => v
 }
 
 function Script({ doc, visible, setPanel }: { doc: Doc; visible: (p: Page) => Panel[]; setPanel: (id: string, c: Partial<Panel>) => void }) {
+  const name = (b: Bubble) => ({ caption: 'Caption', title: 'Title' } as Partial<Record<Kind, string>>)[shownAs(b.kind, doc.look)]
   return (
     <div className="script">
-      <p className="hint">Change anything you like before drawing. The pictures never contain writing: speech and captions are added on top.</p>
+      <p className="hint">Change anything you like before drawing. The pictures never contain writing: {doc.look === 'magazine' ? 'captions' : 'speech and captions'} are added on top.</p>
       {doc.pages.map((p, n) => (
         <section key={p.id} className="plan">
           <h3>Page {n + 1}</h3>
@@ -365,7 +366,7 @@ function Script({ doc, visible, setPanel }: { doc: Doc; visible: (p: Page) => Pa
                 <div className="row"><span className="num">{i + 1}</span><input aria-label={`View, page ${n + 1} panel ${i + 1}`} value={q.shot} placeholder="View, such as close-up" onChange={(e) => setPanel(q.id, { shot: e.target.value })} /></div>
                 <textarea aria-label={`Scene, page ${n + 1} panel ${i + 1}`} rows={4} value={q.scene} placeholder="What the picture shows" onChange={(e) => setPanel(q.id, { scene: e.target.value })} />
                 {q.bubbles.map((b) => (
-                  <label key={b.id} className="line"><small>{b.kind === 'caption' || b.kind === 'title' ? b.kind[0].toUpperCase() + b.kind.slice(1) : `${b.who || 'Someone'}${b.kind === 'speech' ? '' : `, ${b.kind}`}`}</small>
+                  <label key={b.id} className="line"><small>{name(b) ?? `${b.who || 'Someone'}${b.kind === 'speech' ? '' : `, ${b.kind}`}`}</small>
                     <textarea rows={2} value={b.text} onChange={(e) => setPanel(q.id, { bubbles: q.bubbles.map((x) => (x.id === b.id ? { ...x, text: e.target.value } : x)) })} /></label>
                 ))}
               </li>

@@ -85,8 +85,9 @@ type Panel struct {
 }
 
 // WritePage turns page n (from 0) of an outline into panels. before are the
-// scenes of the page that came just before.
-func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before string, rtl bool) ([]Panel, error) {
+// scenes of the page that came just before. With captions, nobody speaks: the
+// story is told beside the pictures, as in a magazine.
+func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before string, rtl, captions bool) ([]Panel, error) {
 	if n < 0 || n >= len(o.Pages) {
 		return nil, errors.New("there is no such page")
 	}
@@ -99,8 +100,16 @@ func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before 
 		user.WriteString("\nThe page before showed:\n" + before + "\n")
 	}
 	fmt.Fprintf(&user, "\nWrite page %d.", n+1)
-	if rtl {
+	if rtl && captions {
+		user.WriteString(" It is read from right to left.")
+	} else if rtl {
 		user.WriteString(" The comic is read from right to left, so in each scene, place whoever speaks first on the right.")
+	}
+	words := `at most 3. "kind" is speech, thought, shout or caption. "who" is the speaker, or empty for a caption. "text" is at most 18 words, in the language of the story. Many panels need no words at all.`
+	most, kinds := 3, `"speech","thought","shout","caption"`
+	if captions {
+		words = `at most 2 captions, as in a magazine. "kind" is always caption and "who" is always empty. "text" is at most 25 words, in the language of the story. It is narration that tells what the picture cannot show: time, place, what led here, what someone feels. Never write dialogue or quotes, and do not describe the picture. Some panels need no words at all.`
+		most, kinds = 2, `"caption"`
 	}
 	var out struct {
 		Panels []Panel `json:"panels"`
@@ -110,10 +119,10 @@ func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before 
 "shot": the view, such as "wide shot", "medium shot", "close-up", "from above". Vary it.
 "scene": what the picture shows, in English: who does what, expressions, place, light and weather, 15 to 40 words. Each panel is drawn on its own, so always name the place. Use the characters' names, but do not describe their looks. No writing in the picture.
 "cast": the names of the characters who can be seen.
-"words": what is written in the panel, at most 3. "kind" is speech, thought, shout or caption. "who" is the speaker, or empty for a caption. "text" is at most 18 words, in the language of the story. Many panels need no words at all.`, panels),
+"words": what is written in the panel, %s`, panels, words),
 		User: user.String(),
 		Schema: schema(fmt.Sprintf(`{"type":"object","properties":{"panels":{"type":"array","minItems":%d,"maxItems":%d,"items":{"type":"object","properties":{"shot":{"type":"string"},"scene":{"type":"string"},"cast":{"type":"array","items":{"type":"string"}},`+
-			`"words":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"kind":{"type":"string","enum":["speech","thought","shout","caption"]},"who":{"type":"string"},"text":{"type":"string"}},"required":["kind","who","text"]}}},"required":["shot","scene","cast","words"]}}},"required":["panels"]}`, panels, panels)),
+			`"words":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{"kind":{"type":"string","enum":[%s]},"who":{"type":"string"},"text":{"type":"string"}},"required":["kind","who","text"]}}},"required":["shot","scene","cast","words"]}}},"required":["panels"]}`, panels, panels, most, kinds)),
 		MaxTokens: 500 + 260*panels, Temperature: 0.8,
 	}, &out, func() error {
 		out.Panels = slices.DeleteFunc(out.Panels, func(p Panel) bool { return strings.TrimSpace(p.Scene) == "" })
@@ -126,6 +135,11 @@ func WritePage(ctx context.Context, c Chatter, o Outline, n, panels int, before 
 		for i := range out.Panels {
 			p := &out.Panels[i]
 			p.Words = slices.DeleteFunc(p.Words, func(w Words) bool { return strings.TrimSpace(w.Text) == "" })
+			if captions { // whatever the model made of it
+				for j := range p.Words {
+					p.Words[j].Kind, p.Words[j].Who = "caption", ""
+				}
+			}
 			if p.Words == nil {
 				p.Words = []Words{}
 			}
