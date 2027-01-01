@@ -136,6 +136,11 @@ func New(dataDir, version string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, c := range people.List() { // imported before lorebooks were used
+		if c.TakeLore() {
+			_ = people.Put(c.ID, c)
+		}
+	}
 	comics, err := store.Open[Comic](filepath.Join(dataDir, "comics"))
 	if err != nil {
 		return nil, err

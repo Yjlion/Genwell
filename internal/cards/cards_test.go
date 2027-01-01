@@ -35,7 +35,7 @@ const v2 = `{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Zoë","
 
 func TestRoundTrip(t *testing.T) {
 	c, pic, err := Read([]byte("\xef\xbb\xbf" + v2))
-	if err != nil || pic != nil || c.Name != "Zoë" || c.About != "A pilot\nwith a past" || c.Greetings[0] != "Yo" || !c.HasLore() {
+	if err != nil || pic != nil || c.Name != "Zoë" || c.About != "A pilot\nwith a past" || c.Greetings[0] != "Yo" || len(c.Lore) != 1 {
 		t.Fatalf("%+v %v", c, err)
 	}
 	c.Look, c.Style = "red hair", "ink"
@@ -47,7 +47,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal("not a picture any more:", err)
 	}
 	back, pic, err := Read(file)
-	if err != nil || pic == nil || back.Look != "red hair" || back.Style != "ink" || back.About != c.About || !back.HasLore() {
+	if err != nil || pic == nil || back.Look != "red hair" || back.Style != "ink" || back.About != c.About || len(back.Lore) != 1 {
 		t.Fatalf("%+v %v", back, err)
 	}
 	for _, s := range []string{`"space"`, `"someone"`, `"depth_prompt"`} {
@@ -91,5 +91,44 @@ func TestBadFiles(t *testing.T) {
 	}
 	if !json.Valid((Character{Name: "X"}).JSON()) {
 		t.Error("invalid JSON")
+	}
+}
+
+func TestLorebook(t *testing.T) {
+	c, _, err := Read([]byte(`{"data":{"name":"Zoë","description":"d","character_book":{"name":"World","scan_depth":4,"entries":[
+		{"keys":["ship"],"content":"A wreck","comment":"The Gull","enabled":true,"selective":false,"secondary_keys":["x"],"insertion_order":7,"extensions":{"depth":2}},
+		{"keys":["gate"],"content":"Shut","name":"Gate","enabled":false,"constant":true,"selective":true,"secondary_keys":["city"]}]}}}`))
+	if err != nil || len(c.Lore) != 2 {
+		t.Fatalf("%+v %v", c.Lore, err)
+	}
+	a, b := c.Lore[0], c.Lore[1]
+	if a.Name != "The Gull" || a.Keys[0] != "ship" || a.Text != "A wreck" || a.Off || a.Always || a.Also != nil || !b.Off || !b.Always || b.Also[0] != "city" {
+		t.Errorf("%+v", c.Lore)
+	}
+	c.Lore[0].Name = "The Grey Gull"
+	c.Lore = append(c.Lore, Lore{Name: "New", Keys: []string{"n"}, Text: "t"})
+	var card struct {
+		Data struct {
+			Book struct {
+				Name    string
+				Depth   int `json:"scan_depth"`
+				Entries []map[string]any
+			} `json:"character_book"`
+		}
+	}
+	if err := json.Unmarshal(c.JSON(), &card); err != nil {
+		t.Fatal(err)
+	}
+	book := card.Data.Book
+	if book.Name != "World" || book.Depth != 4 || len(book.Entries) != 3 {
+		t.Fatalf("%+v", book)
+	}
+	e := book.Entries[0]
+	if e["comment"] != "The Grey Gull" || e["insertion_order"] != 7.0 || e["extensions"].(map[string]any)["depth"] != 2.0 || e["enabled"] != true || e["secondary_keys"] == nil || book.Entries[1]["enabled"] != false || book.Entries[2]["enabled"] != true {
+		t.Errorf("%+v", book.Entries)
+	}
+	c.Lore = nil
+	if strings.Contains(string(c.JSON()), "character_book") {
+		t.Error("an empty lorebook was written")
 	}
 }

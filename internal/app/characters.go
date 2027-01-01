@@ -92,8 +92,8 @@ func (a *App) ImportCharacter(file []byte) (id, note string, err error) {
 			note = "The character was added, but not the picture: " + err.Error() + "."
 		}
 	}
-	if c.HasLore() {
-		note = trim(note + " This card has a lorebook. Genwell keeps it for exporting, but does not use it in chats.")
+	if len(c.Lore) > 0 {
+		note = trim(note + " This card came with a lorebook, which is used in chats. You find it below the description.")
 	}
 	return id, note, nil
 }
@@ -140,6 +140,15 @@ func (a *App) ExportCharacter(id string, png bool) (file []byte, name string, er
 func (a *App) FillCharacter(ctx context.Context, idea string, have map[string]string, want []string) (out map[string]string, err error) {
 	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) (err error) {
 		out, err = ai.Fill(ctx, t, idea, have, want)
+		return
+	})
+	return
+}
+
+// WriteLore writes entries about the world of a character.
+func (a *App) WriteLore(ctx context.Context, idea string, have map[string]string, names []string) (out []cards.Lore, err error) {
+	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) (err error) {
+		out, err = ai.Lorebook(ctx, t, idea, have, names)
 		return
 	})
 	return

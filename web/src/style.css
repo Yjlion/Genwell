@@ -279,6 +279,7 @@ a { color: var(--mark); }
 .sheet > * { max-width: 760px; margin-inline: auto; margin-bottom: 18px; }
 .sheet .proposal { background: var(--panel); border: 1px solid var(--line); }
 .sheet label { font-weight: 600; }
+.sheet .entry label { font-weight: 400; }
 
 .chats { display: grid; gap: 2px; margin-inline: -8px; }
 .chats a { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: var(--r); color: inherit; text-decoration: none; min-width: 0; }
@@ -359,6 +360,21 @@ a { color: var(--mark); }
 .mic { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .room footer .row:not(.wrap) > .mic { flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; }
 .members { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.pick { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 18px; }
+.dialog:has(.pick) { width: 820px; }
+.pick .members { align-content: start; max-height: 56vh; gap: 10px; }
+.pick .switch { display: flex; white-space: normal; }
+.pick .switch > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.pick .switch small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bio { display: grid; gap: 12px; align-content: start; max-height: 56vh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; border-left: 1px solid var(--line); padding-left: 18px; }
+.bio header { display: flex; gap: 12px; align-items: center; }
+.bio img { width: 96px; height: 120px; object-fit: cover; border-radius: var(--r); }
+.lore { display: grid; gap: 10px; justify-items: start; }
+.lore ul { list-style: none; padding: 0; width: 100%; display: grid; gap: 8px; }
+.lore li, .lore .new { border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; width: 100%; overflow-wrap: anywhere; }
+.lore li.off > :not(.entry) { opacity: .6; }
+.lore p { white-space: pre-wrap; }
+.entry { display: grid; gap: 10px; }
 .settings { display: grid; gap: 18px; overflow-y: auto; align-content: start; }
 
 .composer .title { font-size: 18px; font-weight: 600; background: none; border-color: transparent; padding: 4px 6px; margin: -8px -6px; }
@@ -405,6 +421,9 @@ a { color: var(--mark); }
   .layouts { grid-template-columns: repeat(auto-fill, 40px); }
 }
 @media (max-width: 760px) {
+  .pick { grid-template-columns: 1fr; }
+  .pick .members { max-height: 30vh; }
+  .bio { border-left: 0; padding-left: 0; max-height: 34vh; }
   .app { height: auto; min-height: 100%; }
   .split { display: block; }
   .app:has(.chatting) { display: flex; flex-direction: column; height: 100dvh; }

@@ -1,15 +1,16 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { attempt, openChat, post, useChat } from '../api'
+import { attempt, openChat, post, say, useChat } from '../api'
 import { Dialog } from '../Connect'
 import { Drawn, Edit, useFollow, Versions } from '../chat/Conversation'
 import { Aloud, canSpeak, joined, Mic, readsReplies, usualVoice, Voice } from '../chat/Sound'
 import { chargesFor } from '../costs'
 import { stacks } from '../Gallery'
+import { LoreList } from '../Lore'
 import { go } from '../nav'
-import { Chips, Empty, Face, Notes, useAutosave } from '../Shared'
+import { avatarOf, Chips, Empty, Face, Notes, useAutosave } from '../Shared'
 import { styles } from '../characters/Characters'
 import { Viewer } from '../Viewer'
-import type { Chat, Message, State } from '../types'
+import type { Character, Chat, Message, State } from '../types'
 
 type Props = { s: State; id: string; onConnect: () => void }
 
@@ -53,22 +54,42 @@ export function Roleplay({ s, id, onConnect }: Props) {
 
 function Picker({ s, onClose, onPick }: { s: State; onClose: () => void; onPick: (ids: string[]) => void }) {
   const [ids, setIds] = useState<string[]>([])
+  const shown = s.characters.find((c) => c.id === ids.at(-1))
   return (
     <Dialog title="New chat" onClose={onClose}>
       {s.characters.length ? <p className="hint">Choose one character, or several for a group.</p> : <p>There are no characters yet. <a href="#characters">Build one</a> first.</p>}
-      <Members s={s} ids={ids} onChange={setIds} />
+      {s.characters.length > 0 && <div className="pick">
+        <Members s={s} ids={ids} onChange={setIds} bios />
+        {shown ? <Bio key={shown.id} s={s} c={shown} /> : <p className="hint bio">Choose somebody to read about them.</p>}
+      </div>}
       <button className="primary wide" disabled={!ids.length} onClick={() => onPick(ids)}>Start{ids.length > 1 ? ` with ${ids.length} characters` : ''}</button>
     </Dialog>
   )
 }
 
-function Members({ s, ids, onChange }: { s: State; ids: string[]; onChange: (ids: string[]) => void }) {
+/** Cards call the two of you {{char}} and {{user}}. */
+const named = (s: State, c: Character, text: string) => text.replace(/\{\{char\}\}|<bot>/gi, () => c.name || 'Unnamed').replace(/\{\{user\}\}|<user>/gi, () => s.prefs.me.name || 'You').trim()
+
+/** Who somebody is, to decide whether to talk to them. */
+function Bio({ s, c }: { s: State; c: Character }) {
+  const pic = avatarOf(s, c)
+  const parts = [['About', c.about || c.idea || ''], ['Personality', c.personality], ['Situation', c.scenario], ['First message', c.greeting]]
+    .map(([title, text]) => [title, named(s, c, text)]).filter(([, text]) => text)
+  return (
+    <section className="bio" aria-label={`About ${c.name || 'Unnamed'}`} tabIndex={0}>
+      <header>{pic && <img src={`/api/images/${pic.id}/thumb`} alt="" />}<h3>{c.name || 'Unnamed'}</h3></header>
+      {parts.length ? parts.map(([title, text]) => <div key={title}><b>{title}</b><Text text={text} /></div>) : <p className="hint">Not described yet.</p>}
+    </section>
+  )
+}
+
+function Members({ s, ids, onChange, bios }: { s: State; ids: string[]; onChange: (ids: string[]) => void; bios?: boolean }) {
   return (
     <div className="members">
       {s.characters.map((c) => (
         <label key={c.id} className="switch">
-          <input type="checkbox" checked={ids.includes(c.id)} disabled={!ids.includes(c.id) && ids.length >= 8} onChange={(e) => onChange(e.target.checked ? [...ids, c.id] : ids.filter((x) => x !== c.id))} />
-          <Face s={s} c={c} /><span>{c.name || 'Unnamed'}</span>
+          <input type="checkbox" aria-label={c.name || 'Unnamed'} aria-describedby={bios ? 'bio-' + c.id : undefined} checked={ids.includes(c.id)} disabled={!ids.includes(c.id) && ids.length >= 8} onChange={(e) => onChange(e.target.checked ? [...ids, c.id] : ids.filter((x) => x !== c.id))} />
+          <Face s={s} c={c} /><span>{c.name || 'Unnamed'}{bios && <small id={'bio-' + c.id}>{named(s, c, c.about || c.idea || c.personality) || 'Not described yet'}</small>}</span>
         </label>
       ))}
     </div>
@@ -210,10 +231,18 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
   const [v, setV] = useState({ title: chat.title, scenario: chat.scenario, takeTurns: chat.takeTurns, style: chat.style, members: chat.members })
   const [memory, setMemory] = useState<string | null>(null) // as edited here
   const [voice, setVoice] = useState(usualVoice.get())
+  const [looking, setLooking] = useState(false)
   const [aloud, setAloud] = useState(!!readsReplies.get())
   const speaker = s.prefs.services.find((x) => x.id === s.conn.speaker?.service)
   useAutosave(v, (x) => post(`chats/${chat.id}/change`, x.members.length ? x : { ...x, members: undefined }))
   const group = v.members.length > 1
+  const payer = s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service))
+  const look = async () => {
+    setLooking(true)
+    const got = await attempt(() => post<{ changed: number }>(`chats/${chat.id}/lore`))
+    setLooking(false)
+    if (got) say(got.changed ? `${got.changed} ${got.changed === 1 ? 'entry' : 'entries'} added or changed` : 'Nothing new was worth an entry')
+  }
   return (
     <Dialog title="Chat settings" onClose={onClose} side>
       <div className="settings">
@@ -240,6 +269,14 @@ function Options({ s, chat, onClose }: { s: State; chat: Chat; onClose: () => vo
           <small>Once a chat gets long, older messages are summarised here, so that they are not forgotten. You can correct it or add to it.</small>
           {memory !== null && memory !== chat.memory && <button onClick={() => attempt(async () => { await post(`chats/${chat.id}/change`, { memory }); setMemory(null) })}>Save memory</button>}
         </div>
+        <section className="field" aria-labelledby="chat-lore">
+          <h3 id="chat-lore">Lorebook of this chat</h3>
+          <small>Places, people and promises that came up. Each is brought back when it is mentioned again, however long ago it was. The lorebooks of the characters are used too.</small>
+          <label className="switch"><input type="checkbox" checked={!chat.noLore} onChange={(e) => attempt(() => post(`chats/${chat.id}/change`, { autoLore: e.target.checked }))} />Write it automatically</label>
+          <small>After about every 10 messages.{payer && !payer.onlyFree && ` ${chargesFor(payer, 'update')}.`} Entries you edit or delete stay that way.</small>
+          <LoreList list={chat.lore ?? []} onChange={(at, was, entry) => attempt(async () => { await post(`chats/${chat.id}/change`, { lore: { at, was, entry } }); return true })} />
+          <button disabled={looking || s.conn.status !== 'online' || !s.conn.caps.text} onClick={look}>{looking ? <><i className="spin" />Looking through the chat…</> : 'Update now'}</button>
+        </section>
         <button onClick={() => confirm('Delete this chat and its pictures? This cannot be undone.') && attempt(async () => { await post(`chats/${chat.id}/delete`); onClose(); go('roleplay') })}>Delete chat</button>
       </div>
     </Dialog>

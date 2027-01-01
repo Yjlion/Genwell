@@ -113,6 +113,8 @@ type Config struct {
 	Region     string
 	ImageModel string
 	ChatModel  string
+	TalkModel  string // for chat replies, empty = ChatModel
+	EyeModel   string // for anything with a picture, empty = ChatModel
 	VoiceModel string
 	EarModel   string // or NoEars
 	Free       bool   // only text models that cost nothing
@@ -130,6 +132,8 @@ type Client struct {
 	key    string
 	image  atomic.Pointer[string]
 	chat   atomic.Pointer[string]
+	talk   atomic.Pointer[string]  // empty = chat
+	eye    atomic.Pointer[string]  // empty = chat
 	list   atomic.Pointer[catalog] // only for services that describe their models
 	speech atomic.Pointer[sounds]
 	chosen Config
@@ -159,8 +163,13 @@ func New(s Service, c Config) *Client {
 	if c.Free && !strings.HasSuffix(ch, freeMark) { // until the list is read
 		ch = s.freeModel
 	}
-	cl.image.Store(&im)
-	cl.chat.Store(&ch)
+	talk, eye := c.TalkModel, c.EyeModel
+	for _, m := range []*string{&talk, &eye} {
+		if c.Free && !costsNothing(*m) {
+			*m = ""
+		}
+	}
+	cl.use(im, ch, talk, eye)
 	return cl
 }
 
@@ -171,8 +180,33 @@ func first(a, b string) string {
 	return b
 }
 
-// ChatModel is the model that answers questions.
+func (c *Client) use(image, chat, talk, eye string) {
+	c.image.Store(&image)
+	c.chat.Store(&chat)
+	c.talk.Store(&talk)
+	c.eye.Store(&eye)
+}
+
+// ChatModel is the model that answers questions, unless there is another for
+// their kind.
 func (c *Client) ChatModel() string { return *c.chat.Load() }
+
+// TalkModel is the one for chat replies, if that is another.
+func (c *Client) TalkModel() string { return *c.talk.Load() }
+
+// EyeModel is the one for anything with a picture, if that is another.
+func (c *Client) EyeModel() string { return *c.eye.Load() }
+
+// modelFor decides who answers. Whoever looks at a picture must be able to.
+func (c *Client) modelFor(r backend.ChatRequest) string {
+	switch {
+	case r.Pictures():
+		return first(c.EyeModel(), c.ChatModel())
+	case r.Talk:
+		return first(c.TalkModel(), c.ChatModel())
+	}
+	return c.ChatModel()
+}
 
 // SupportsMask: some would take one, but none promises to leave the rest alone,
 // so Genwell blends areas itself.
@@ -289,6 +323,10 @@ const freeMark = ":free"
 func free(in any) bool {
 	body, _ := in.(map[string]any)
 	model, _ := body["model"].(string)
+	return costsNothing(model)
+}
+
+func costsNothing(model string) bool {
 	return strings.HasSuffix(model, freeMark) || model == "openrouter/free"
 }
 
@@ -440,10 +478,20 @@ func (c *Client) choose(caps *backend.Caps) {
 	if c.chosen.Included && !slices.Contains(caps.TextModels, chosen) {
 		chosen = ""
 	}
+	// One that is gone, or no longer allowed, leaves its work to the text model.
+	known := func(m string) string {
+		if len(caps.TextModels) > 0 && !slices.Contains(caps.TextModels, m) {
+			return ""
+		}
+		return m
+	}
+	talk, eye := known(c.chosen.TalkModel), known(c.chosen.EyeModel)
+	if slices.Contains(caps.Blind, eye) {
+		eye = ""
+	}
 	ch, caps.TextModels = pick(caps.TextModels, chosen, usual, caps.Adult...)
-	c.image.Store(&im)
-	c.chat.Store(&ch)
-	caps.ImageModel, caps.TextModel = im, ch
+	c.use(im, ch, talk, eye)
+	caps.ImageModel, caps.TextModel, caps.TalkModel, caps.EyeModel = im, ch, talk, eye
 }
 
 // pick decides on a model. A usual one that has been retired makes way for the
@@ -528,7 +576,8 @@ func (c *Client) responds() bool { return c.Service.ID == "openai" || c.Service.
 func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
 	r.Stop = nil // not every model accepts it
 	body := kobold.ChatBody(r)
-	body["model"] = c.ChatModel()
+	model := c.modelFor(r)
+	body["model"] = model
 	switch c.Service.ID {
 	case "gemini":
 		body["reasoning_effort"] = "low"
@@ -536,7 +585,7 @@ func (c *Client) chatBody(r backend.ChatRequest) map[string]any {
 	case "qwen":
 		body["enable_thinking"] = false
 	default:
-		w := c.writer()
+		w := c.writer(model)
 		if w.low {
 			body["reasoning"] = map[string]any{"effort": "low"}
 		}
@@ -572,7 +621,7 @@ func (c *Client) respondBody(r backend.ChatRequest) map[string]any {
 		}
 		input = append(input, map[string]any{"role": kobold.Role(t), "content": said})
 	}
-	body := map[string]any{"model": c.ChatModel(), "instructions": r.System, "store": false,
+	body := map[string]any{"model": c.modelFor(r), "instructions": r.System, "store": false,
 		"input":     append(input, map[string]any{"role": "user", "content": see(r.User, r.Images)}),
 		"reasoning": map[string]any{"effort": "low"}, "max_output_tokens": r.MaxTokens}
 	if len(r.Schema) > 0 {

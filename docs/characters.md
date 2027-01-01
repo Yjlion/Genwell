@@ -38,4 +38,10 @@ That depends on the image model. Models that can edit pictures (Kontext, Qwen Im
 
 **Import a card** reads character cards from SillyTavern and similar programs, as PNG or JSON. **Export card** makes a PNG with the portrait, which those programs can open. **Export as JSON** leaves the portrait out.
 
-Genwell does not use lorebooks, alternative system prompts or other extras in a card. It keeps them, and puts them back when you export the card.
+A [lorebook](roleplay.md#lorebooks) in the card is used in chats, and exported again with your changes. Genwell looks for the words of an entry, and ignores regular expressions, probabilities, depth and entries that bring up others.
+
+Genwell does not use alternative system prompts or other extras in a card. It keeps them, and puts them back when you export the card.
+
+## Lorebook
+
+Below the description, **Write lorebook** makes about eight entries about the places, people and things in a character's world. Change or delete what you do not like, or add your own.

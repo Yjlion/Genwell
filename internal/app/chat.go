@@ -11,6 +11,7 @@ import (
 
 	"github.com/yjlion/genwell/internal/ai"
 	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/cards"
 	"github.com/yjlion/genwell/internal/library"
 )
 
@@ -67,6 +68,10 @@ type ChatInfo struct {
 	OwnMemory bool              `json:"ownMemory"` // edited by the person
 	Upto      string            `json:"upto"`      // the last message Memory covers
 	Orders    string            `json:"instructions,omitempty"`
+	Lore      []cards.Lore      `json:"lore"`               // what this chat has established
+	NoLore    bool              `json:"noLore"`             // only the person adds to Lore
+	LoreUpto  string            `json:"loreUpto,omitempty"` // the last message that was looked through for it
+	LoreGone  []string          `json:"loreGone,omitempty"` // entries the person deleted, by name
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
 }
@@ -214,13 +219,15 @@ func named(s string) string {
 
 // ChatChange is what a person can set for a chat. Nil means unchanged.
 type ChatChange struct {
-	Title     *string  `json:"title"`
-	Members   []string `json:"members"`
-	Scenario  *string  `json:"scenario"`
-	TakeTurns *bool    `json:"takeTurns"`
-	Style     *string  `json:"style"`
-	Memory    *string  `json:"memory"`
-	Orders    *string  `json:"instructions"`
+	Title     *string     `json:"title"`
+	Members   []string    `json:"members"`
+	Scenario  *string     `json:"scenario"`
+	TakeTurns *bool       `json:"takeTurns"`
+	Style     *string     `json:"style"`
+	Memory    *string     `json:"memory"`
+	Orders    *string     `json:"instructions"`
+	AutoLore  *bool       `json:"autoLore"`
+	Lore      *LoreChange `json:"lore"`
 }
 
 // ChangeChat applies it.
@@ -246,6 +253,16 @@ func (a *App) ChangeChat(id string, r ChatChange) error {
 		}
 		if r.Orders != nil {
 			c.Orders = trim(*r.Orders)
+		}
+		if r.AutoLore != nil {
+			if c.NoLore = !*r.AutoLore; c.NoLore {
+				a.stopRecall(id)
+			}
+		}
+		if r.Lore != nil {
+			if err := r.Lore.apply(c); err != nil {
+				return err
+			}
 		}
 		if r.Members != nil && c.Kind == "" {
 			return a.setMembers(c, r.Members)
@@ -419,6 +436,12 @@ func (a *App) DeleteMessage(id, message string) error {
 				c.Upto = c.Messages[i-1].ID
 			}
 		}
+		if c.LoreUpto == message {
+			c.LoreUpto = ""
+			if i > 0 {
+				c.LoreUpto = c.Messages[i-1].ID
+			}
+		}
 		c.Messages = slices.Delete(c.Messages, i, i+1)
 		return nil
 	})
@@ -490,6 +513,7 @@ func (a *App) talk(c Chat, who, until string) (ai.Talk, error) {
 		return t, errors.New("this character was deleted, so they cannot answer any more")
 	}
 	t.Lines, _ = a.lines(c, until)
+	t.Lore = a.lore(c)
 	return t, nil
 }
 
@@ -568,6 +592,7 @@ func (a *App) answer(ctx context.Context, r *reply, who, message string) error {
 		req, _, _ = talk.Reply(conn.Caps.Context)
 		clean = talk.Clean
 	}
+	req.Talk = true
 
 	// Once it speaks for somebody else, there is no point in reading on.
 	inner, stop := context.WithCancel(ctx)
@@ -640,20 +665,54 @@ func (a *App) stopRecall(id string) {
 // are summarised.
 const fullEnough = 0.7
 
-// startRecall summarises older messages if they are about to be forgotten. It
-// must be called with a.mu held.
+// startRecall looks after what a chat remembers, once it is quiet. It must be
+// called with a.mu held.
 func (a *App) startRecall(id string) {
 	c, ok := a.chats.Get(id)
 	if !ok || c.Kind != "" || len(c.Members) == 0 || a.conn.Status != "online" {
 		return
 	}
+	var work []func(context.Context, ai.Chatter)
+	for _, f := range []func(context.Context, ai.Chatter){a.summing(c), a.learning(c)} {
+		if f != nil {
+			work = append(work, f)
+		}
+	}
+	if len(work) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	a.recalls[id] = cancel
+	model := a.think()
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		defer cancel()
+		for _, f := range work {
+			if a.gate.acquire(ctx, prioAutoCheck) != nil {
+				break
+			}
+			f(ctx, model)
+			a.gate.release()
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if ctx.Err() == nil { // otherwise there may be another one already
+			delete(a.recalls, id)
+		}
+	}()
+}
+
+// summing summarises older messages if they are about to be forgotten, and is
+// nil if they are not. It must be called with a.mu held.
+func (a *App) summing(c Chat) func(context.Context, ai.Chatter) {
 	talk, err := a.talk(c, c.Members[0], "")
 	if err != nil {
-		return
+		return nil
 	}
 	size := a.conn.Caps.Context
 	if _, dropped, full := talk.Reply(size); dropped == 0 && full < fullEnough {
-		return
+		return nil
 	}
 	lines, ids := a.lines(c, "")
 	// The older half, but never more than the model can read at once.
@@ -669,34 +728,22 @@ func (a *App) startRecall(id string) {
 		used, n = used+t, n+1
 	}
 	if n == 0 {
-		return
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
-	a.recalls[id] = cancel
-	model := a.think()
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
-		defer cancel()
-		if a.gate.acquire(ctx, prioAutoCheck) != nil {
-			return
-		}
+	return func(ctx context.Context, model ai.Chatter) {
 		text, err := ai.Remember(ctx, model, c.Memory, lines[:n])
-		a.gate.release()
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if ctx.Err() != nil { // the chat went on, or was changed
+		// The chat went on or was changed, or the oldest messages are left out
+		// until it works.
+		if ctx.Err() != nil || err != nil {
 			return
 		}
-		delete(a.recalls, id)
-		if err != nil { // the oldest messages are left out until it works
-			return
-		}
-		_ = a.changeChat(id, func(c *Chat) error {
+		_ = a.changeChat(c.ID, func(c *Chat) error {
 			c.Memory, c.Upto = text, ids[n-1]
 			return nil
 		})
-	}()
+	}
 }
 
 // DrawScene puts a picture of what is happening into a chat.

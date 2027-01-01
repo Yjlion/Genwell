@@ -31,6 +31,7 @@ type Character struct {
 	Style       string    `json:"style,omitempty"`  // of the avatar
 	Avatar      string    `json:"avatar,omitempty"` // picture ID
 	Voice       string    `json:"voice,omitempty"`  // for reading aloud, as the speech model calls it
+	Lore        []Lore    `json:"lore,omitempty"`   // used in chats when it comes up
 	// Matched are the voices Genwell chose itself, by speech model. Voice comes
 	// first. They are not part of a card.
 	Matched map[string]string `json:"matched,omitempty"`
@@ -100,16 +101,8 @@ func Read(file []byte) (c Character, picture []byte, err error) {
 		fields["extensions"], _ = json.Marshal(ext)
 	}
 	c.Extra = fields
+	c.TakeLore()
 	return c, picture, nil
-}
-
-// HasLore reports whether the card came with a lorebook, which Genwell keeps
-// but does not use.
-func (c Character) HasLore() bool {
-	var book struct {
-		Entries []json.RawMessage `json:"entries"`
-	}
-	return json.Unmarshal(c.Extra["character_book"], &book) == nil && len(book.Entries) > 0
 }
 
 // JSON writes a version 2 card, which nearly every program reads.
@@ -119,6 +112,10 @@ func (c Character) JSON() []byte {
 		if string(v) != "null" {
 			data[k] = v
 		}
+	}
+	delete(data, bookKey)
+	if book := c.book(); book != nil {
+		data[bookKey] = book
 	}
 	ext := map[string]any{}
 	_ = json.Unmarshal(c.Extra["extensions"], &ext)

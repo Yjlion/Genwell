@@ -61,9 +61,9 @@ func (c *Client) drawer(model string) drawer {
 	return drawer{}
 }
 
-func (c *Client) writer() writer {
+func (c *Client) writer(model string) writer {
 	if l := c.list.Load(); l != nil {
-		return l.writers[c.ChatModel()]
+		return l.writers[model]
 	}
 	return writer{}
 }
@@ -364,7 +364,7 @@ func (c *Client) settle(l *catalog) backend.Caps {
 	}
 	slices.Sort(caps.Blind)
 	c.choose(&caps)
-	caps.Vision = !slices.Contains(caps.Blind, caps.TextModel)
+	caps.Vision = caps.EyeModel != "" || !slices.Contains(caps.Blind, caps.TextModel)
 	l.at = time.Now()
 	d, known := l.drawers[caps.ImageModel]
 	caps.Refs, caps.WordsOnly = d.refs, known && d.refs == 0

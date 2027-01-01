@@ -6,7 +6,7 @@ The pictures in these screenshots are test patterns, not the output of an image 
 
 ## Talk with someone
 
-Press **New chat** and choose a character. Enter sends your message, and Shift+Enter starts a new line.
+Press **New chat** and choose a character. You can read about whoever you chose last before you start. Enter sends your message, and Shift+Enter starts a new line.
 
 ![A chat with a character, with a drawn scene in it](screenshots/roleplay.png)
 
@@ -21,6 +21,17 @@ An answer keeps being written if you switch to another app or close the window w
 ## Groups
 
 Choose several characters for a group. With **Take turns**, each of them answers your message once and then waits for you. Without it, you choose who speaks next. A group never keeps talking by itself. You can add or remove characters later, under **Chat settings**.
+
+## Lorebooks
+
+A lorebook is a list of things that are true: a ship, a promise, somebody's brother. Each entry has words that bring it up. When one of the last few messages contains such a word, the model is told the entry, even if it was first mentioned long ago. Entries set to **Always use it** are told every time.
+
+There are two kinds, and both are used together:
+
+- **Of a character:** under [Characters](characters.md#lorebook), or from an imported card. It counts in every chat with them.
+- **Of a chat:** under **Chat settings**. Genwell writes it by itself, from what has happened, about every 10 messages. **Update now** does it at once.
+
+Genwell only changes entries it wrote itself. What you edit stays as it is, and what you delete does not come back. Switch off **Write it automatically** to do it all by hand.
 
 ## Draw the scene
 

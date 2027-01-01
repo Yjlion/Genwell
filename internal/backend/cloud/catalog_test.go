@@ -395,8 +395,46 @@ func TestRealLists(t *testing.T) {
 			}
 			t.Logf("%s: free %v; blind %v; voices %v", id, free.TextModels, free.Blind, sp.VoiceList)
 		}
-		t.Logf("%s: %d for pictures %v; %d for text; refs %d; %+v", id, len(caps.Models), caps.Models, len(caps.TextModels), caps.Refs, c.writer())
+		t.Logf("%s: %d for pictures %v; %d for text; refs %d; %+v", id, len(caps.Models), caps.Models, len(caps.TextModels), caps.Refs, c.writer(c.ChatModel()))
 	}
 }
 
 var real = flag.Bool("real", false, "also read the public model lists of real services")
+
+func TestOtherModelsFallBack(t *testing.T) {
+	for _, x := range []struct {
+		service   string
+		c         Config
+		talk, eye string
+	}{
+		{"nanogpt", Config{TalkModel: "maker/honest-7b", EyeModel: "zai-org/glm-5.3"}, "maker/honest-7b", ""}, // blind
+		{"nanogpt", Config{TalkModel: "maker/gone", EyeModel: "maker/paused"}, "", ""},
+		{"nanogpt", Config{Included: true, TalkModel: "maker/only-paid", EyeModel: "google/gemma-only-members"}, "", "google/gemma-only-members"},
+		{"openrouter", Config{Free: true, ChatModel: "z-ai/glm-5.3:free", TalkModel: "google/gemini-3.8-flash", EyeModel: "openrouter/free"}, "", "openrouter/free"},
+	} {
+		old, fake := client(t, x.service, fakekobold.CloudKey)
+		x.c.Key = fakekobold.CloudKey
+		c := New(old.Service, x.c)
+		c.Base = old.Base
+		if x.c.Free && c.TalkModel() != "" {
+			t.Error("would cost money before the list is read")
+		}
+		caps, err := c.Probe(bg)
+		if err != nil || caps.TalkModel != x.talk || caps.EyeModel != x.eye || c.TalkModel() != x.talk || c.EyeModel() != x.eye {
+			t.Errorf("%+v: %q %q %v", x.c, caps.TalkModel, caps.EyeModel, err)
+		}
+		_, _ = c.Stream(bg, backend.ChatRequest{User: "u", Talk: true}, func(string) {})
+		if m := fake.Requests("chat")[0].Body["model"]; m != first(x.talk, caps.TextModel) {
+			t.Error(m, "was asked")
+		}
+	}
+	// The newer interface works the same.
+	old, fake := client(t, "openai", fakekobold.CloudKey)
+	c := New(old.Service, Config{Key: fakekobold.CloudKey, TalkModel: "gpt-talk", EyeModel: "gpt-eye"})
+	c.Base = old.Base
+	_, _ = c.Chat(bg, backend.ChatRequest{User: "u", Talk: true})
+	_, _ = c.Chat(bg, backend.ChatRequest{User: "u", Talk: true, Turns: []backend.Turn{{Images: [][]byte{{1}}}}})
+	if r := fake.Requests(""); len(r) != 2 || r[0].Body["model"] != "gpt-talk" || r[1].Body["model"] != "gpt-eye" {
+		t.Errorf("%+v", r)
+	}
+}

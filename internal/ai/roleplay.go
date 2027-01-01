@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yjlion/genwell/internal/backend"
+	"github.com/yjlion/genwell/internal/cards"
 )
 
 // Actor is a character as the text model needs to know them.
@@ -27,6 +28,7 @@ type Talk struct {
 	Scenario string
 	Memory   string // what happened before Lines
 	Lines    []Line
+	Lore     []cards.Lore // told when it comes up
 }
 
 const (
@@ -85,7 +87,8 @@ func (t Talk) Reply(context int) (r backend.ChatRequest, dropped int, full float
 		context = unknownContext
 	}
 	r.MaxTokens = min(replyTokens, context/4)
-	room := max(context-r.MaxTokens-Tokens(r.System)-context/20, 200)
+	known := t.known(context)
+	room := max(context-r.MaxTokens-Tokens(r.System)-Tokens(known)-context/20, 200)
 	used, from := 0, len(t.Lines)
 	for i := len(t.Lines) - 1; i >= 0; i-- {
 		n := Tokens(t.Lines[i].Text) + 6
@@ -117,6 +120,9 @@ func (t Talk) Reply(context int) (r backend.ChatRequest, dropped int, full float
 		turns = append(turns, backend.Turn{Text: "(" + name + " goes on.)"})
 	} else if len(t.Others) > 0 {
 		turns[len(turns)-1].Text += "\n\n(Now write " + name + "'s message.)"
+	}
+	if known != "" {
+		turns[len(turns)-1].Text = known + "\n\n" + turns[len(turns)-1].Text
 	}
 	r.Turns, r.User = turns[:len(turns)-1], turns[len(turns)-1].Text
 	r.Stop = []string{"\n" + me + ":"}
