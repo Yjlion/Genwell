@@ -6,13 +6,13 @@ A simple desktop app for making pictures, characters, chats and comics with loca
 
 *The picture shown is a test pattern, not the output of an image model.*
 
-Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together. It is one program with five apps:
+Genwell connects to [koboldcpp](https://github.com/LostRuins/koboldcpp) and makes its image, text and vision models work together. Ollama, LM Studio or an online service can do the writing instead. It is one program with five apps:
 
 - **Images** turns an idea into pictures, looks for mistakes and fixes them.
 - **Chat** answers questions, reads your pictures, documents and sound, and can draw, search the web and read aloud.
 - **Characters** builds someone from a sentence, with a story, a voice and a portrait. It reads and writes SillyTavern character cards.
 - **Roleplay** lets you talk with your characters, one at a time or in a group, draws the scene when you ask, and can read replies aloud.
-- **Comics** goes from an idea to a script, drawn panels and speech bubbles, and exports PDF, CBZ or PNG.
+- **Comics** goes from an idea to a script, drawn panels and speech bubbles, and exports PDF, CBZ, PNG or a webtoon strip.
 
 A character you build once can be in your roleplay and your comics.
 
@@ -42,3 +42,7 @@ This is an early version. It works with real image models, but not every support
 - [Comics](docs/comics.md): script, pages, lettering and export
 - [Models and settings](docs/models.md): what is supported, and trying a new model
 - [Building](docs/building.md): build it yourself, run the tests
+
+## Licence
+
+[MIT](LICENSE). The lettering font in Comics, Comic Neue, has [its own](web/public/comic-neue-license.txt).

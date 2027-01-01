@@ -150,6 +150,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"windows": s.windows.Load(), "dataDir": s.App.DataDir, "tray": s.App.InTray()})
 		case parts[0] == "images" && len(parts) == 3:
 			s.picture(w, r, parts[1], parts[2])
+		case parts[0] == "trash" && len(parts) == 2:
+			b, err := s.App.TrashThumb(parts[1])
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(b)
 		case parts[0] == "chats" && len(parts) == 2:
 			c, err := s.App.Chat(parts[1])
 			answer(w, c, err)
@@ -171,6 +179,15 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			default:
 				download(w, b, name, "application/octet-stream")
 			}
+		case parts[0] == "search":
+			answer(w, map[string]any{"hits": s.App.Search(r.URL.Query().Get("q"))}, nil)
+		case parts[0] == "backup":
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Disposition", `attachment; filename="genwell-backup-`+time.Now().Format("2006-01-02")+`.zip"`)
+			w.Header().Set("Cache-Control", "no-store")
+			if err := s.App.Backup(w); err != nil {
+				panic(http.ErrAbortHandler) // so that the browser does not take a part for the whole
+			}
 		case parts[0] == "voices":
 			list, err := s.App.Voices(r.Context())
 			answer(w, map[string]any{"voices": list}, err)
@@ -186,6 +203,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != "POST" {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Neither can this one. A backup is too large to be read into memory.
+	if parts[0] == "restore" && r.Header.Get("Content-Type") == "application/zip" {
+		out, err := s.App.RestoreBackup(r.Body)
+		answer(w, out, err)
 		return
 	}
 	// A JSON content type cannot be sent cross-site without permission.
@@ -296,6 +319,12 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		}
 		a.Cancel(v.Job, v.Batch)
 		return nil, nil
+	case "continue":
+		a.Continue()
+		return nil, nil
+	case "discard":
+		a.Discard()
+		return nil, nil
 	case "retry":
 		v, err := read[struct{ Job string }](r)
 		if err != nil {
@@ -322,7 +351,42 @@ func (s *Server) post(r *http.Request, p []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, a.Delete(v.IDs)
+		return binned(a.Delete(v.IDs))
+	case "restore-trash", "delete-trash":
+		v, err := read[struct{ ID string }](r)
+		if err != nil {
+			return nil, err
+		}
+		if p[0] == "restore-trash" {
+			return nil, a.Restore(v.ID)
+		}
+		return nil, a.ThrowAway(v.ID)
+	case "empty-trash":
+		return nil, a.EmptyTrash()
+	case "collection":
+		v, err := read[struct {
+			ID, Name string
+			IDs      []string
+			On       bool
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		if v.Name != "" {
+			if v.ID, err = a.NameCollection(v.ID, v.Name); err != nil {
+				return nil, err
+			}
+		}
+		if len(v.IDs) > 0 {
+			err = a.Collect(v.ID, v.IDs, v.On)
+		}
+		return map[string]string{"id": v.ID}, err
+	case "delete-collection":
+		v, err := read[struct{ ID string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.DeleteCollection(v.ID)
 	case "favourite":
 		v, err := read[struct {
 			IDs []string
@@ -396,6 +460,12 @@ func (s *Server) postImage(r *http.Request, id, action string) error {
 			return err
 		}
 		return a.Upscale(id, v.Times)
+	case "extend":
+		v, err := read[app.ExtendRequest](r)
+		if err != nil {
+			return err
+		}
+		return a.Extend(id, v)
 	case "reveal":
 		p, ok := a.Lib.Path(id)
 		if !ok {

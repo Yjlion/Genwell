@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +21,7 @@ import (
 	"github.com/yjlion/genwell/internal/library"
 	"github.com/yjlion/genwell/internal/models"
 	"github.com/yjlion/genwell/internal/store"
+	"github.com/yjlion/genwell/internal/trash"
 )
 
 const DefaultURL = "http://127.0.0.1:5001"
@@ -50,6 +51,8 @@ type Prefs struct {
 	ShowAdult     bool              `json:"showAdult,omitempty"` // list uncensored models too
 	App           string            `json:"app,omitempty"`       // the one used last
 	Me            Me                `json:"me"`
+	Personas      []Persona         `json:"personas,omitempty"` // besides Me
+	Limit         float64           `json:"limit,omitempty"`    // dollars a day, 0 = none
 }
 
 // Choice is what a person decided about one image model.
@@ -87,6 +90,7 @@ type App struct {
 	people   *store.Store[cards.Character]
 	chats    *store.Store[Chat]
 	comics   *store.Store[Comic]
+	trash    *trash.Trash
 
 	mu            sync.Mutex
 	prefs         Prefs
@@ -96,16 +100,22 @@ type App struct {
 	draft         json.RawMessage // the unfinished form, in the window's own format
 	tray          bool            // there is a tray icon
 	b             backend.Backend
-	thinker       ai.Streamer       // nil = b
-	speaker       *speaker          // nil = b
-	keys          map[string]string // of paid services
-	caps          backend.Caps      // what b itself can do
+	thinker       ai.Streamer                 // nil = b
+	speaker       *speaker                    // nil = b
+	costs         map[string]map[string]Spent // by day and service
+	collections   []Collection                // sorted by name
+	costMu        sync.Mutex                  // one write of costs.json at a time
+	keys          map[string]string           // of paid services
+	caps          backend.Caps                // what b itself can do
 	conn          Conn
 	jobs          []*job
 	done          []doneView // the latest jobs that are over, oldest first
 	seq           int64
-	wake          chan struct{}
-	gate          gate
+	wake          [lanes]chan struct{}
+	working       [lanes]bool
+	queueTimer    *time.Timer // set while the queue has changes to save
+	queueShut     bool
+	allGates      map[string]*gate              // by computer or service
 	replies       map[string]*reply             // being written, by chat
 	recalls       map[string]context.CancelFunc // chats being summarised
 	matching      sync.Mutex                    // held while a voice is chosen for a character
@@ -124,6 +134,10 @@ type App struct {
 }
 
 func New(dataDir, version string) (*App, error) {
+	bin, err := trash.Open(dataDir) // first, because it may have files to move
+	if err != nil {
+		return nil, err
+	}
 	lib, err := library.Open(filepath.Join(dataDir, "images"))
 	if err != nil {
 		return nil, err
@@ -136,19 +150,17 @@ func New(dataDir, version string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range people.List() { // imported before lorebooks were used
-		if c.TakeLore() {
-			_ = people.Put(c.ID, c)
-		}
-	}
 	comics, err := store.Open[Comic](filepath.Join(dataDir, "comics"))
 	if err != nil {
 		return nil, err
 	}
-	a := &App{Version: version, DataDir: dataDir, Lib: lib, people: people, chats: chats, comics: comics,
-		replies: map[string]*reply{}, recalls: map[string]context.CancelFunc{}, pages: map[string][][]byte{}, wake: make(chan struct{}, 1), subs: map[chan []byte]bool{},
+	a := &App{Version: version, DataDir: dataDir, Lib: lib, people: people, chats: chats, comics: comics, trash: bin,
+		replies: map[string]*reply{}, recalls: map[string]context.CancelFunc{}, pages: map[string][][]byte{}, allGates: map[string]*gate{}, subs: map[chan []byte]bool{},
 		NewHorde: horde.New, NewCloud: cloud.New, ProbeEvery: 4 * time.Second, keys: map[string]string{},
 		prefs: Prefs{URL: DefaultURL, AutoCheck: true, Models: map[string]Choice{}}}
+	for i := range a.wake {
+		a.wake[i] = make(chan struct{}, 1)
+	}
 	if b, err := os.ReadFile(a.prefsFile()); err == nil {
 		_ = json.Unmarshal(b, &a.prefs)
 		_ = os.Chmod(a.prefsFile(), 0o600) // older versions let others read it
@@ -166,6 +178,13 @@ func New(dataDir, version string) (*App, error) {
 		a.keys[id] = s.Key
 	}
 	a.password, a.adminPassword = a.prefs.Password, a.prefs.AdminPassword
+	left, _ := filepath.Glob(filepath.Join(dataDir, "restore-*.tmp")) // if Genwell was stopped while restoring
+	for _, f := range left {
+		_ = os.Remove(f)
+	}
+	a.loadCosts()
+	a.loadCollections()
+	a.loadQueue()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a, nil
 }
@@ -212,9 +231,11 @@ func (a *App) Start() {
 	a.useSpeaker(nil, nil)
 	a.mu.Unlock()
 	a.look()
-	a.wg.Add(2)
+	a.wg.Add(1 + lanes)
 	go a.monitor()
-	go a.work()
+	for i := range lanes {
+		go a.work(i)
+	}
 }
 
 // Close stops everything, telling the server to stop drawing too.
@@ -225,6 +246,12 @@ func (a *App) Close() {
 	select {
 	case <-done:
 	case <-time.After(8 * time.Second):
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.queueShut {
+		a.saveQueue()
+		a.queueShut = true
 	}
 }
 
@@ -239,17 +266,32 @@ func (a *App) makeBackend(t backend.Target, i int) backend.Backend {
 
 func (a *App) monitor() {
 	defer a.wg.Done()
-	misses, looked := 0, time.Now()
+	misses, looked, swept, asked, day := 0, time.Now(), time.Time{}, time.Now(), today()
 	for {
+		if time.Since(swept) > 24*time.Hour {
+			swept = time.Now()
+			a.sweep()
+		}
 		if time.Since(looked) > a.lookNext() {
 			looked = time.Now()
 			a.look()
 		}
+		if day != today() { // the daily limit begins anew
+			day = today()
+			a.mu.Lock()
+			a.emit("costs", a.costsView())
+			a.mu.Unlock()
+			a.poke()
+		}
+		if time.Since(asked) > 30*time.Second {
+			asked = time.Now()
+			a.lookAtOwn()
+		}
 		a.mu.Lock()
-		b, status, kind := a.b, a.conn.Status, a.conn.Caps.Kind
+		b, status, kind, idle := a.b, a.conn.Status, a.conn.Caps.Kind, a.gates().draw.idle()
 		a.mu.Unlock()
 		// koboldcpp answers while busy, but there is no need to bother it.
-		if b != nil && status != "password" && (status != "online" || a.gate.idle()) {
+		if b != nil && status != "password" && (status != "online" || idle) {
 			caps, err := b.Probe(a.ctx)
 			if errors.Is(err, backend.ErrOffline) && status == "online" && misses < 1 {
 				misses++ // forgive one hiccup
@@ -430,7 +472,7 @@ func (a *App) adopt(b backend.Backend, t backend.Target, i int, r ConnectRequest
 	defer a.mu.Unlock()
 	if url != a.conn.URL {
 		a.adminPassword, a.prefs.AdminPassword = "", "" // it belongs to the other server
-		a.cancelLocked(func(*job) bool { return true })
+		a.cancelLocked(func(j *job) bool { return j.Status != "paused" })
 	}
 	before := a.checker()
 	a.b = b
@@ -480,13 +522,15 @@ func (a *App) SetAuto(check, fix bool) {
 // Options are switches that only change how Genwell itself behaves. Nil means
 // unchanged.
 type Options struct {
-	OpenTab     *bool   `json:"openTab"`
-	RightAway   *bool   `json:"rightAway"`
-	QuitOnClose *bool   `json:"quitOnClose"`
-	App         *string `json:"app"`
-	Me          *Me     `json:"me"`
-	Theme       *string `json:"theme"`
-	ShowAdult   *bool   `json:"showAdult"`
+	OpenTab     *bool      `json:"openTab"`
+	RightAway   *bool      `json:"rightAway"`
+	QuitOnClose *bool      `json:"quitOnClose"`
+	App         *string    `json:"app"`
+	Me          *Me        `json:"me"`
+	Personas    *[]Persona `json:"personas"`
+	Theme       *string    `json:"theme"`
+	ShowAdult   *bool      `json:"showAdult"`
+	Limit       *float64   `json:"limit"`
 }
 
 // SetOptions stores them.
@@ -508,11 +552,24 @@ func (a *App) SetOptions(o Options) {
 	if o.Me != nil {
 		a.prefs.Me = *o.Me
 	}
+	if o.Personas != nil {
+		a.prefs.Personas = slices.Clone(*o.Personas)
+		for i := range a.prefs.Personas {
+			if p := &a.prefs.Personas[i]; p.ID == "" {
+				p.ID = library.NewID()
+			}
+		}
+	}
 	if o.Theme != nil && (*o.Theme == "" || *o.Theme == "light" || *o.Theme == "dark") {
 		a.prefs.Theme = *o.Theme
 	}
 	if o.ShowAdult != nil {
 		a.prefs.ShowAdult = *o.ShowAdult
+	}
+	if o.Limit != nil {
+		a.prefs.Limit = max(0, *o.Limit)
+		a.emit("costs", a.costsView())
+		a.poke()
 	}
 	a.savePrefs()
 	a.emit("prefs", a.publicPrefs())
@@ -561,12 +618,13 @@ type publicPrefs struct {
 	Services    []publicService `json:"services"`
 	App         string          `json:"app"`
 	Me          Me              `json:"me"`
+	Personas    []Persona       `json:"personas"`
 	Theme       string          `json:"theme"`
 	ShowAdult   bool            `json:"showAdult"`
 }
 
 func (a *App) publicPrefs() publicPrefs {
-	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me, a.prefs.Theme, a.prefs.ShowAdult}
+	return publicPrefs{a.prefs.URL, append([]string{}, a.prefs.Recent...), a.prefs.Remember, a.password != "", a.prefs.HordeOK, a.prefs.AutoCheck, a.prefs.AutoFix, a.prefs.OpenTab, a.prefs.RightAway, a.prefs.QuitOnClose, a.publicServices(), a.prefs.App, a.prefs.Me, append([]Persona{}, a.prefs.Personas...), a.prefs.Theme, a.prefs.ShowAdult}
 }
 
 // Subscribe returns a stream of events, starting with the full state.
@@ -574,15 +632,7 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 	ch := make(chan []byte, 256)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	views := make([]jobView, 0, len(a.jobs))
-	for _, j := range a.jobs {
-		views = append(views, j.jobView)
-	}
-	ch <- event("state", map[string]any{
-		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
-		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "done": append([]doneView{}, a.done...), "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
-		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(),
-	})
+	ch <- event("state", a.state())
 	a.subs[ch] = true
 	return ch, func() {
 		a.mu.Lock()
@@ -591,6 +641,19 @@ func (a *App) Subscribe() (<-chan []byte, func()) {
 			delete(a.subs, ch)
 			close(ch)
 		}
+	}
+}
+
+// state is everything the window shows. It must be called with a.mu held.
+func (a *App) state() map[string]any {
+	views := make([]jobView, 0, len(a.jobs))
+	for _, j := range a.jobs {
+		views = append(views, j.jobView)
+	}
+	return map[string]any{
+		"version": a.Version, "dataDir": a.DataDir, "dataNote": a.DataNote, "families": models.All(),
+		"conn": a.conn, "prefs": a.publicPrefs(), "jobs": views, "done": append([]doneView{}, a.done...), "images": a.Lib.List(), "draft": a.draft, "tray": a.tray,
+		"characters": a.characters(), "chats": a.chatList(), "comics": a.comicList(), "replies": a.replyViews(), "trash": a.trashList(), "costs": a.costsView(), "collections": slices.Clone(a.collections),
 	}
 }
 
@@ -610,26 +673,6 @@ func (a *App) emit(kind string, data any) {
 			close(ch)
 		}
 	}
-}
-
-// Delete removes pictures for good. The window hears of all of them at once,
-// because it would be dropped if it fell too many events behind.
-func (a *App) Delete(ids []string) error {
-	gone, failed := map[string]bool{}, 0
-	for _, id := range ids {
-		if a.Lib.Delete(id) != nil {
-			failed++
-		}
-		gone[id] = true
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.cancelLocked(func(j *job) bool { return gone[j.ImageID] })
-	a.emit("images-deleted", ids)
-	if failed > 0 {
-		return fmt.Errorf("%d of the picture files could not be deleted. Another program may be using them", failed)
-	}
-	return nil
 }
 
 // Favourite marks pictures, or removes the mark.

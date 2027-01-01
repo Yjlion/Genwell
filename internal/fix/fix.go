@@ -37,6 +37,18 @@ type Proposal struct {
 	Negative    string  `json:"negative,omitempty"`
 	Change      string  `json:"change,omitempty"` // what the rewrite changed
 	NewSeed     bool    `json:"newSeed,omitempty"`
+	Sides       *Sides  `json:"sides,omitempty"` // extend
+}
+
+// Extend adds room around a picture. It is never proposed by a check.
+const Extend = "extend"
+
+// Sides is how much is added, in pixels.
+type Sides struct {
+	Left   int `json:"left"`
+	Top    int `json:"top"`
+	Right  int `json:"right"`
+	Bottom int `json:"bottom"`
 }
 
 // Upscale only makes a picture larger. It is never proposed by a check.
@@ -204,9 +216,66 @@ func DecodeMask(b []byte, w, h int) (*image.Gray, error) {
 	return m, nil
 }
 
+// Widen puts a picture on a larger canvas, and marks what is new. The new part
+// is a blur of what is nearest, so that colours and light go on.
+func Widen(picture []byte, s Sides) ([]byte, *image.Gray, error) {
+	old, err := Decode(picture)
+	if err != nil {
+		return nil, nil, err
+	}
+	const coarse = 16
+	w, h := old.Rect.Dx(), old.Rect.Dy()
+	W, H := s.Left+w+s.Right, s.Top+h+s.Bottom
+	tiny := resize(old, old.Rect, max(1, w/coarse), max(1, h/coarse))
+	spread := image.NewNRGBA(image.Rect(0, 0, max(1, W/coarse), max(1, H/coarse)))
+	for y := range spread.Rect.Dy() {
+		for x := range spread.Rect.Dx() {
+			fx := min(max((x*coarse-s.Left)*tiny.Rect.Dx()/w, 0), tiny.Rect.Dx()-1)
+			fy := min(max((y*coarse-s.Top)*tiny.Rect.Dy()/h, 0), tiny.Rect.Dy()-1)
+			spread.SetNRGBA(x, y, tiny.NRGBAAt(fx, fy))
+		}
+	}
+	out := resize(spread, spread.Rect, W, H)
+	at := image.Rect(s.Left, s.Top, s.Left+w, s.Top+h)
+	draw.Draw(out, at, old, image.Point{}, draw.Src)
+
+	// A little of the picture is redrawn too, so that no seam shows. Not at
+	// sides that stay as they are.
+	mask := image.NewGray(out.Rect)
+	draw.Draw(mask, mask.Rect, image.White, image.Point{}, draw.Src)
+	seam := max(4, min(w, h)/64)
+	keep := at
+	if s.Left > 0 {
+		keep.Min.X += seam
+	}
+	if s.Top > 0 {
+		keep.Min.Y += seam
+	}
+	if s.Right > 0 {
+		keep.Max.X -= seam
+	}
+	if s.Bottom > 0 {
+		keep.Max.Y -= seam
+	}
+	draw.Draw(mask, keep, image.Black, image.Point{}, draw.Src)
+	b, err := PNG(out)
+	return b, mask, err
+}
+
 // Prepare crops around the masked area and enlarges it to the size the model
 // draws best, which is what makes small hands and faces fixable.
 func Prepare(picture []byte, mask *image.Gray, model models.Profile, side int) (*Patch, error) {
+	return prepare(picture, mask, model, side, 16)
+}
+
+// PrepareSides is Prepare for what Widen returns. The new part is large, so a
+// seam in proportion to it would take away too much of the picture.
+func PrepareSides(picture []byte, mask *image.Gray, model models.Profile, side int) (*Patch, error) {
+	return prepare(picture, mask, model, side, 64)
+}
+
+// prepare blends over the longest side of the area divided by soft.
+func prepare(picture []byte, mask *image.Gray, model models.Profile, side, soft int) (*Patch, error) {
 	base, err := Decode(picture)
 	if err != nil {
 		return nil, err
@@ -233,7 +302,7 @@ func Prepare(picture []byte, mask *image.Gray, model models.Profile, side int) (
 	crop = grow(crop, full)
 
 	w, h := model.FitArea(float64(crop.Dx())/float64(crop.Dy()), side)
-	feather := max(4, long/16)
+	feather := max(4, long/soft)
 
 	alpha := image.NewGray(image.Rect(0, 0, crop.Dx(), crop.Dy()))
 	draw.Draw(alpha, alpha.Rect, mask, crop.Min, draw.Src)

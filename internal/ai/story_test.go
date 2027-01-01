@@ -110,11 +110,28 @@ func TestScript(t *testing.T) {
 	if err != nil || len(o.Pages) != 2 || len(o.Cast) != 2 || o.Cast[0].Look != "red coat" {
 		t.Fatalf("%+v %v", o, err)
 	}
-	p, err := WritePage(bg, c, o, 1, 2, "")
+	p, err := WritePage(bg, c, o, 1, 2, "", false, false)
 	if err != nil || len(p) != 1 || p[0].Words == nil || len(p[0].Words) != 0 {
 		t.Errorf("%+v %v", p, err)
 	}
-	if _, err := WritePage(bg, c, o, 2, 2, ""); err == nil {
+	if _, err := WritePage(bg, c, o, 2, 2, "", false, false); err == nil {
 		t.Error("a page that does not exist")
+	}
+	if last := c.seen[len(c.seen)-1]; !strings.Contains(string(last.Schema), `"speech"`) {
+		t.Error(string(last.Schema))
+	}
+}
+
+func TestMagazineHasOnlyCaptions(t *testing.T) {
+	c := &script{replies: []string{`{"panels":[{"shot":"wide","scene":"pier","cast":[],"words":[{"kind":"speech","who":"Mira","text":"She waits."}]}]}`}}
+	p, err := WritePage(bg, c, Outline{Pages: []string{"a"}}, 0, 1, "", false, true)
+	if err != nil || len(p) != 1 || len(p[0].Words) != 1 || p[0].Words[0] != (Words{"caption", "", "She waits."}) {
+		t.Errorf("%+v %v", p, err)
+	}
+	if s := string(c.seen[0].Schema); strings.Contains(s, "speech") || !strings.Contains(s, `"caption"`) {
+		t.Error(s)
+	}
+	if s := c.seen[0].System; strings.Contains(s, "speech") || !strings.Contains(s, "Never write dialogue") {
+		t.Error(s)
 	}
 }

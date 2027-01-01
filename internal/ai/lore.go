@@ -1,207 +1,98 @@
 package ai
 
 import (
-	"context"
-	"errors"
 	"slices"
+	"sort"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
-	"github.com/yjlion/genwell/internal/backend"
 	"github.com/yjlion/genwell/internal/cards"
 )
 
 const (
-	loreLines  = 6    // how many of the latest messages can bring up an entry
-	loreTokens = 2000 // the most that entries may take up
+	loreDepth  = 4 // messages, if the book does not say
+	loreRounds = 5 // of entries that bring up other entries
+	loreShare  = 5 // at most one part in this many of what the model can take in
 )
 
-// unspaced are the scripts that do not put spaces between words.
-var unspaced = []*unicode.RangeTable{unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar}
-
-func partOfWord(r rune) bool {
-	return (unicode.IsLetter(r) || unicode.IsDigit(r)) && !unicode.In(r, unspaced...)
-}
-
-// mentions reports whether text, in lower case, has one of the words.
-func mentions(text string, words []string) bool {
-	for _, w := range words {
-		if w = strings.ToLower(strings.TrimSpace(w)); w == "" {
-			continue
-		}
-		first, _ := utf8.DecodeRuneInString(w)
-		last, _ := utf8.DecodeLastRuneInString(w)
-		for from := 0; ; {
-			i := strings.Index(text[from:], w)
-			if i < 0 {
-				break
+// lore finds the entries of everybody's book, and the chat's, that the latest messages bring
+// up. text is for the prompt, and used are their names.
+func (t Talk) lore(context int) (text string, used []string) {
+	type hit struct {
+		cards.Entry
+		book int
+		who  string
+	}
+	var hits []hit
+	people := append([]Actor{t.Speaker}, t.Others...)
+	people = append(people, Actor{Name: t.Speaker.Name, Lore: t.Lore}) // the chat's own
+	for n, p := range people {
+		rest := p.Lore.Entries
+		said := func(depth int) string {
+			var b strings.Builder
+			for _, l := range t.Lines[max(0, len(t.Lines)-depth):] {
+				b.WriteString(l.Text + "\n")
 			}
-			i += from
-			before, _ := utf8.DecodeLastRuneInString(text[:i])
-			after, _ := utf8.DecodeRuneInString(text[i+len(w):])
-			if !(partOfWord(first) && partOfWord(before)) && !(partOfWord(last) && partOfWord(after)) {
-				return true
-			}
-			_, n := utf8.DecodeRuneInString(text[i:])
-			from = i + n
+			return b.String()
 		}
-	}
-	return false
-}
-
-// relevant picks the entries that matter now, as many as fit: first those that
-// always do, then those brought up last.
-func relevant(all []cards.Lore, lines []Line, room int) []cards.Lore {
-	recent := lines[max(0, len(lines)-loreLines):]
-	whole := ""
-	for _, l := range recent {
-		whole += strings.ToLower(l.Text) + "\n"
-	}
-	rank := map[int]int{} // by place in all, lower is better
-	for i, e := range all {
-		if e.Off || strings.TrimSpace(e.Text) == "" {
-			continue
+		depth, found := p.Lore.Depth, ""
+		if depth == 0 {
+			depth = loreDepth
 		}
-		if e.Always {
-			rank[i] = 0
-			continue
-		}
-		if len(e.Also) > 0 && !mentions(whole, e.Also) {
-			continue
-		}
-		for n := len(recent) - 1; n >= 0; n-- {
-			if mentions(strings.ToLower(recent[n].Text), e.Keys) {
-				rank[i] = len(recent) - n
-				break
-			}
-		}
-	}
-	var order []int
-	for i := range all {
-		if _, ok := rank[i]; ok {
-			order = append(order, i)
-		}
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return rank[a] - rank[b] })
-	var fits []int
-	for _, i := range order {
-		if n := Tokens(all[i].Name + all[i].Text); n <= room {
-			room -= n
-			fits = append(fits, i)
-		}
-	}
-	slices.Sort(fits)
-	var out []cards.Lore
-	for _, i := range fits {
-		out = append(out, all[i])
-	}
-	return out
-}
-
-// known is what the entries tell the model. It goes beside the last message,
-// because services charge less for a request that begins like the one before.
-func (t Talk) known(context int) string {
-	var out strings.Builder
-	for _, e := range relevant(t.Lore, t.Lines, min(loreTokens, context/5)) {
-		text := strings.TrimSpace(e.Text)
-		if name := strings.TrimSpace(e.Name); name != "" {
-			text = name + ": " + text
-		}
-		out.WriteString("\n- " + text)
-	}
-	if out.Len() == 0 {
-		return ""
-	}
-	return "(Background that matters now. Use it, but do not recite it:" + out.String() + ")"
-}
-
-const loreRules = `An entry has a "name", a "text" of at most 60 words in the third person, and "keys": 2 to 5 single words or short names that somebody would use when talking about it, singular and plural. ` +
-	`Good keys are specific: never use everyday words, and never the names of those who are in every chat. `
-
-const loreSchema = `{"type":"object","properties":{"entries":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"keys":{"type":"array","items":{"type":"string"}},"text":{"type":"string"}},"required":["name","keys","text"]}}},"required":["entries"]}`
-
-// entries asks for some, at most most of them.
-func entries(ctx context.Context, c Chatter, system, user string, most int, some bool) ([]cards.Lore, error) {
-	var out struct {
-		Entries *[]cards.Lore `json:"entries"`
-	}
-	var good []cards.Lore
-	err := ask(ctx, c, backend.ChatRequest{System: system, User: user, Schema: schema(loreSchema), MaxTokens: 200 + 160*most, Temperature: 0.5}, &out, func() error {
-		if out.Entries == nil {
-			return errors.New("no entries")
-		}
-		good = nil
-		for _, e := range *out.Entries {
-			l := cards.Lore{Name: strings.TrimSpace(e.Name)}
-			l.Text, _ = clip(strings.TrimSpace(e.Text), 400)
-			for _, k := range e.Keys {
-				if k = strings.TrimSpace(k); k != "" && len(l.Keys) < 8 {
-					l.Keys = append(l.Keys, k)
+		for round := 0; round <= loreRounds; round++ {
+			var left []cards.Entry
+			next := ""
+			for _, e := range rest {
+				d := depth
+				if e.Depth > 0 {
+					d = e.Depth
+				}
+				hay := said(d)
+				if round > 0 {
+					hay = found
+				}
+				if (round == 0 && e.Always) || e.Matches(hay) {
+					e.Text = strings.TrimSpace(Names(e.Text, p.Name, t.Me.Name))
+					hits, next = append(hits, hit{e, n, p.Name}), next+e.Text+"\n"
+				} else {
+					left = append(left, e)
 				}
 			}
-			if l.Name != "" && l.Text != "" && len(l.Keys) > 0 && len(good) < most {
-				good = append(good, l)
+			if rest = left; !p.Lore.Recursive || next == "" {
+				break
 			}
+			found = next
 		}
-		if some && len(good) == 0 {
-			return errors.New("no usable entries")
+	}
+	// What always counts comes first, then what matters most.
+	sort.SliceStable(hits, func(i, j int) bool {
+		x, y := hits[i], hits[j]
+		if x.Always != y.Always {
+			return x.Always
 		}
-		return nil
+		if x.Priority != y.Priority {
+			return x.Priority > y.Priority
+		}
+		return x.Order < y.Order
 	})
-	if errors.Is(err, ErrUnreadable) {
-		err = errors.New("the text model's answer made no sense. Try again, or use a larger model")
-	}
-	return good, err
-}
-
-// Learn finds what a chat has established that is new, or different from the
-// entries in have. Those in fixed, by name, are not to be touched.
-func Learn(ctx context.Context, c Chatter, have []cards.Lore, fixed []string, lines []Line) ([]cards.Lore, error) {
-	var user strings.Builder
-	if len(have) > 0 {
-		user.WriteString("Entries so far:\n")
-		room := 2500
-		for i := len(have) - 1; i >= 0; i-- {
-			line := have[i].Name + ": " + have[i].Text
-			if room -= Tokens(line); room < 0 {
-				line = have[i].Name
-			}
-			user.WriteString("- " + line + "\n")
+	room, spent := context/loreShare, make([]int, len(people))
+	seen := map[string]bool{}
+	var kept []hit
+	for _, h := range hits {
+		n, budget := Tokens(h.Text), people[h.book].Lore.Budget
+		if seen[h.Text] || n > room || (budget > 0 && spent[h.book]+n > budget) {
+			continue // whole entries only: half a note can say the opposite
 		}
-		user.WriteString("\n")
+		seen[h.Text] = true
+		room, spent[h.book] = room-n, spent[h.book]+n
+		kept = append(kept, h)
 	}
-	if len(fixed) > 0 {
-		user.WriteString("Do not write about these again:\n- " + strings.Join(fixed, "\n- ") + "\n\n")
-	}
-	user.WriteString("What happened in the chat:\n")
-	for _, l := range lines {
-		user.WriteString(l.Who + ": " + l.Text + "\n")
-	}
-	return entries(ctx, c, `You keep the lorebook of a role-play chat: short entries about things that may matter again much later, such as places, people who are not in the room, objects, groups, customs, promises and secrets. `+
-		loreRules+`Write only what the chat has established, and only what is new or has changed, at most 5 entries. To change one, use exactly its name and write its whole text anew. `+
-		`Leave out small talk, moods and passing actions. If nothing is worth keeping, answer with an empty list. Write in the language of the chat.`, user.String(), 5, false)
-}
-
-// Lorebook writes entries for the world of a character. have is their
-// description, and names are the entries there are already.
-func Lorebook(ctx context.Context, c Chatter, idea string, have map[string]string, names []string) ([]cards.Lore, error) {
-	var user strings.Builder
-	for _, f := range Fields {
-		if text := strings.TrimSpace(have[f.ID]); text != "" && f.ID != "examples" {
-			user.WriteString(f.ID + ":\n" + text + "\n\n")
+	sort.SliceStable(kept, func(i, j int) bool { return kept[i].Order < kept[j].Order })
+	var out []string
+	for _, h := range kept {
+		out = append(out, h.Text)
+		if !slices.Contains(used, h.Name) {
+			used = append(used, h.Name)
 		}
 	}
-	if idea = strings.TrimSpace(idea); idea != "" {
-		user.WriteString("The idea:\n" + idea + "\n\n")
-	}
-	if user.Len() == 0 {
-		return nil, errors.New("describe the character in a few words first")
-	}
-	if len(names) > 0 {
-		user.WriteString("There are entries about these already. Write about other things:\n- " + strings.Join(names, "\n- "))
-	}
-	return entries(ctx, c, `You write the lorebook of a character for role-play: short entries about their world, which are only looked up when they come up. `+loreRules+
-		`Write 8 entries about places, people, objects, groups, customs and events that are part of this character's life. Make them specific, agree with the description, add to it instead of repeating it, and leave something to find out. `+
-		`Write in the language of the description.`, user.String(), 10, true)
+	return strings.Join(out, "\n\n"), used
 }

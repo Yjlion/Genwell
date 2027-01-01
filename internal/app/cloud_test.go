@@ -57,6 +57,9 @@ func (r *rig) now() (Conn, publicPrefs) {
 func TestCloudDraws(t *testing.T) {
 	t.Parallel()
 	for _, s := range cloud.All() {
+		if s.Own {
+			continue // see own_test.go
+		}
 		t.Run(s.ID, func(t *testing.T) {
 			t.Parallel()
 			r, fake := startCloud(t, fakekobold.Options{}, nil)

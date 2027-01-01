@@ -63,7 +63,7 @@ func (a *App) attach(chat, message string, ups []Upload) (list []Attachment, err
 	}
 	defer func() {
 		if err != nil {
-			_ = a.discard(inAssistant, chat, Message{ID: message, Files: list})
+			a.undo(inAssistant, chat, Message{ID: message, Files: list})
 			list = nil
 		}
 	}()
@@ -114,30 +114,6 @@ func (a *App) writeFile(chat, name string, data []byte) error {
 		return fmt.Errorf("the file could not be saved: %w", err)
 	}
 	return nil
-}
-
-// discard removes everything that belongs to messages which are gone.
-func (a *App) discard(app, chat string, gone ...Message) (err error) {
-	for _, m := range gone {
-		pictures := m.Picture
-		for _, f := range m.Files {
-			if f.Kind == "picture" {
-				pictures = true
-				continue
-			}
-			for _, name := range []string{f.ID, f.ID + ".txt"} {
-				if e := os.Remove(filepath.Join(a.filesDir(chat), name)); e != nil && !errors.Is(e, os.ErrNotExist) {
-					err = e
-				}
-			}
-		}
-		if pictures {
-			if e := a.deleteOwned(app, chat, m.ID); e != nil {
-				err = e
-			}
-		}
-	}
-	return
 }
 
 // File returns an attachment that is not a picture.

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { attempt, post, say } from './api'
+import { Backup, Spending } from './Data'
+import { Own } from './Own'
 import { setTheme } from './theme'
 import type { Conn, Service, State, Theme } from './types'
 
 /** The service that looks at pictures, if any. */
-export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service))
+export const checker = (s: State) => s.prefs.services.find((x) => x.id === (s.conn.thinker?.service ?? s.conn.service) && !x.own)
 
 export const modelName = (c: Conn) => c.caps.imageModel || (c.caps.image ? 'Image model' : 'No image model')
 
@@ -27,8 +29,13 @@ export function Dialog({ title, onClose, children, side }: { title: string; onCl
   )
 }
 
-export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
+export type Tab = 'drawing' | 'writing' | 'speech' | 'general'
+const tabs: [Tab, string][] = [['drawing', 'Drawing'], ['writing', 'Writing'], ['speech', 'Speech'], ['general', 'General']]
+
+export function Connect({ s, start, onClose }: { s: State; start: Tab; onClose: () => void }) {
   const { conn, prefs } = s
+  const [tab, setTab] = useState(start)
+  const panel = (id: Tab) => ({ id: 'for-' + id, className: 'part', role: 'tabpanel', 'aria-labelledby': 'tab-' + id, hidden: tab !== id })
   const horde = conn.caps.kind === 'horde'
   const home = conn.url || prefs.url // the last server that needed no API key
   const [draw, setDraw] = useState(conn.service ?? (home === hordeURL ? 'horde' : ''))
@@ -60,119 +67,145 @@ export function Connect({ s, onClose }: { s: State; onClose: () => void }) {
   const c = conn.caps
   const online = conn.status === 'online'
   const service = (id: string) => prefs.services.find((x) => x.id === id)
-  const choices = prefs.services.map((x) => <option key={x.id} value={x.id}>{x.known ? `${x.name} (${x.known})` : x.name}</option>)
+  const own = prefs.services.find((x) => x.own)!
+  const choices = prefs.services.filter((x) => !x.own).map((x) => <option key={x.id} value={x.id}>{x.known ? `${x.name} (${x.known})` : x.name}</option>)
   return (
     <Dialog title="Connection" onClose={onClose}>
-      <label className="field">
-        <span>Draw with</span>
-        <select value={draw} onChange={(e) => { setDraw(e.target.value); setPassword(''); setConsent(false); setError('') }}>
-          <option value="">koboldcpp</option>
-          <option value="horde">lite.koboldai.net (AI Horde)</option>
-          <optgroup label="Services that need a key">{choices}</optgroup>
-        </select>
-      </label>
-      {service(draw) && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} checks={!conn.thinker} subscribed={!conn.thinker && c.subscribed} picks={[
-        { label: 'Image model', name: 'imageModel', value: c.imageModel, list: c.models, adult: c.adult, all: prefs.showAdult },
-        ...(conn.thinker ? [] : writers({ text: c.textModel, talk: c.talkModel, eye: c.eyeModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult })),
-      ]} />}
-      {(!draw || draw === 'horde') && <form onSubmit={(e) => { e.preventDefault(); go() }}>
-        {!draw && <label className="field">
-          <span>Address</span>
-          <input value={url} list="recent" autoFocus spellCheck={false} onChange={(e) => { setUrl(e.target.value); setConsent(false) }} placeholder="http://127.0.0.1:5001" />
-          <datalist id="recent">{['http://127.0.0.1:5001', ...prefs.recent].filter((u, i, l) => u !== hordeURL && l.indexOf(u) === i).map((u) => <option key={u} value={u} />)}</datalist>
-          <small>Your own koboldcpp, one elsewhere on your network, or a tunnel address.</small>
-        </label>}
-        <label className="field">
-          <span>{draw ? 'AI Horde API key' : 'Password'}</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off"
-            placeholder={prefs.hasPassword && (draw ? hordeURL : url) === home ? 'Leave empty to keep the current one' : draw ? 'Optional. Without one you wait longer' : 'Only if the server has one'} />
-        </label>
-        <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />{draw ? 'Remember the key' : 'Remember the password'}</label>
-        {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it.</small>}
-        {error && <p className="error" role="alert">{error}</p>}
-        {consent ? (
-          <div className="consent">
-            <h3>This uses other people's computers</h3>
-            <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, chats, characters and comic scripts, and any pictures you check, fix or change, including your own photos, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
-            <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>Use AI Horde</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
-          </div>
-        ) : <div className="row"><button className="primary" disabled={busy || (!draw && !url.trim())}>{busy ? 'Connecting…' : 'Connect'}</button></div>}
-      </form>}
-
-      <label className="field">
-        <span>Improve and check with</span>
-        <select value={think} onChange={(e) => {
-          setThink(e.target.value)
-          if (!e.target.value && conn.thinker) attempt(() => post('think', {}))
-        }}>
-          <option value="">The same as drawing</option>
-          <optgroup label="Services that need a key">{choices}</optgroup>
-        </select>
-        <small>Writes prompts, plans sets and looks for mistakes.</small>
-      </label>
-      {service(think) && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} subscribed={conn.thinker?.subscribed} picks={
-        writers({ text: conn.thinker?.model ?? '', talk: conn.thinker?.talk, eye: conn.thinker?.eye, list: conn.thinker?.models, blind: conn.thinker?.blind, adult: conn.thinker?.adult, all: prefs.showAdult })
-      } />}
-
-      <label className="field">
-        <span>Speech with</span>
-        <select value={speak} onChange={(e) => {
-          setSpeak(e.target.value)
-          if (!e.target.value && conn.speaker) attempt(() => post('speech', {}))
-        }}>
-          <option value="">koboldcpp</option>
-          <optgroup label="Services that need a key">{prefs.services.filter((x) => x.speech).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
-        </select>
-        <small>Reads replies aloud, and writes down what you say.{!speak && ' In koboldcpp, this needs a text-to-speech model and a speech-to-text model.'}</small>
-      </label>
-      {service(speak) && <Paid key={'speak' + speak} service={service(speak)!} path="speech" active={conn.speaker?.service === speak && !conn.speaker.error} picks={[
-        { label: 'Voice model', name: 'voiceModel', value: conn.speaker?.voice ?? '', list: conn.speaker?.voices },
-        { label: 'Dictation model', name: 'earModel', value: conn.speaker?.ear ?? '', list: conn.speaker?.ears, none: 'No dictation' },
-      ]} />}
-
-      {online && (
-        <ul className="checks">
-          <Row ok={c.image} name="Image model" value={c.imageModel} help="In koboldcpp's launcher, open Image Gen and choose an image model, then launch again." />
-          <Row ok={c.text} name="Text model" value={c.textModel} help={conn.thinker?.error ? 'Needs your API key again.' : horde ? 'No volunteer offers one right now.' : 'Needed to improve prompts and plan sets. Choose a GGUF text model on koboldcpp’s first page.'} />
-          <Row ok={c.vision} name="Vision" value={c.vision ? (c.eyeModel ? `${c.eyeModel} looks at pictures` : 'Can look at pictures') : ''} help={conn.thinker?.error ? 'Needs your API key again.' : conn.thinker || conn.service ? 'Needed to check pictures. Choose a picture model above.' : horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
-        </ul>
-      )}
-      {online && !horde && !conn.service && !draw && (c.admin ? <Switch onDone={onClose} />
-        : <small>To change models from here, turn on admin mode in koboldcpp and choose a folder with your saved settings files (.kcpps).</small>)}
-      {online && horde && (!draw || draw === 'horde') && c.models && (
-        <label className="field">
-          <span>Image model on AI Horde</span>
-          <select value={c.imageModel} disabled={busy} onChange={(e) => go({ hordeModel: e.target.value }, conn.url)}>{c.models.filter((m) => prefs.showAdult || m === c.imageModel || !c.adult?.includes(m)).map((m) => <option key={m}>{m}</option>)}</select>
-          <small>The models most volunteers offer come first.</small>
-        </label>
-      )}
-      {online && horde && (!draw || draw === 'horde') && !conn.thinker && c.textModels && (
-        <Choice pick={{ label: 'Text model on AI Horde', name: 'hordeText', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult }} busy={busy} onPick={(m) => go({ hordeText: m }, conn.url)} />
-      )}
-      <div className="field">
-        <label className="switch"><input type="checkbox" checked={prefs.showAdult} onChange={(e) => attempt(() => post('options', { showAdult: e.target.checked }))} />Show uncensored and NSFW models</label>
-        <small>Adds them to the lists of models. They may write or draw things for adults, even unasked. Some well-known models are marked by their service too, because they allow it.</small>
+      <div className="tabs" role="tablist" aria-label="Settings">
+        {tabs.map(([id, name]) => <button key={id} id={'tab-' + id} role="tab" aria-selected={tab === id} aria-controls={'for-' + id} onClick={() => setTab(id)}>{name}</button>)}
       </div>
-      <label className="field">
-        <span>Colours</span>
-        <select value={prefs.theme} onChange={(e) => setTheme(e.target.value as Theme)}>
-          <option value="">Like the system</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </label>
-      <label className="field">
-        <span>Open Genwell in</span>
-        <select value={prefs.openTab ? 'tab' : 'window'} onChange={(e) => attempt(() => post('options', { openTab: e.target.value === 'tab' }))}>
-          <option value="window">Its own window</option>
-          <option value="tab">A browser tab</option>
-        </select>
-      </label>
-      <small>From the next start. Its address is {location.origin}, which works while it is running, in any browser Genwell has opened before.</small>
-      {s.tray && (
-        <label className="switch"><input type="checkbox" checked={!prefs.quitOnClose} onChange={(e) => attempt(() => post('options', { quitOnClose: !e.target.checked }))} />Keep running in the tray when the window is closed</label>
-      )}
-      <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
+      {/* All of them stay, so that a key typed in one is still there after a look at another. */}
+      <section {...panel('drawing')}>
+        <label className="field">
+          <span>Draw with</span>
+          <select value={draw} onChange={(e) => { setDraw(e.target.value); setPassword(''); setConsent(false); setError('') }}>
+            <option value="">koboldcpp</option>
+            <option value="horde">lite.koboldai.net (AI Horde)</option>
+            <optgroup label="Services that need a key">{choices}</optgroup>
+            <option value={own.id}>Nothing, only write with my own server</option>
+          </select>
+        </label>
+        {draw === own.id && <Own service={own} path="cloud" uses={conn.service === own.id && online ? { model: c.textModel, models: c.textModels, blind: c.blind, unsure: c.unsure } : null} />}
+        {service(draw) && draw !== own.id && <Paid key={'draw' + draw} service={service(draw)!} path="cloud" active={conn.service === draw && conn.status !== 'password'} checks={!conn.thinker} part="key" picks={[
+          { label: 'Image model', name: 'imageModel', value: c.imageModel, list: c.models, adult: c.adult, all: prefs.showAdult, help: conn.thinker ? '' : 'The text model is under Writing.' },
+        ]} />}
+        {(!draw || draw === 'horde') && <form onSubmit={(e) => { e.preventDefault(); go() }}>
+          {!draw && <label className="field">
+            <span>Address</span>
+            <input value={url} list="recent" autoFocus spellCheck={false} onChange={(e) => { setUrl(e.target.value); setConsent(false) }} placeholder="http://127.0.0.1:5001" />
+            <datalist id="recent">{['http://127.0.0.1:5001', ...prefs.recent].filter((u, i, l) => u !== hordeURL && l.indexOf(u) === i).map((u) => <option key={u} value={u} />)}</datalist>
+            <small>Your own koboldcpp, one elsewhere on your network, or a tunnel address.</small>
+          </label>}
+          <label className="field">
+            <span>{draw ? 'AI Horde API key' : 'Password'}</span>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off"
+              placeholder={prefs.hasPassword && (draw ? hordeURL : url) === home ? 'Leave empty to keep the current one' : draw ? 'Optional. Without one you wait longer' : 'Only if the server has one'} />
+          </label>
+          <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />{draw ? 'Remember the key' : 'Remember the password'}</label>
+          {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it.</small>}
+          {error && <p className="error" role="alert">{error}</p>}
+          {consent ? (
+            <div className="consent">
+              <h3>This uses other people's computers</h3>
+              <p>lite.koboldai.net has no server of its own. It runs on AI Horde, a network of volunteers' PCs. Your prompts, chats, characters and comic scripts, and any pictures you check, fix or change, including your own photos, are sent to strangers and are <b>not private</b>. Queues can be long.</p>
+              <div className="row"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>Use AI Horde</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
+            </div>
+          ) : <div className="row"><button className="primary" disabled={busy || (!draw && !url.trim())}>{busy ? 'Connecting…' : 'Connect'}</button></div>}
+        </form>}
+        {online && horde && (!draw || draw === 'horde') && c.models && (
+          <label className="field">
+            <span>Image model on AI Horde</span>
+            <select value={c.imageModel} disabled={busy} onChange={(e) => go({ hordeModel: e.target.value }, conn.url)}>{c.models.filter((m) => prefs.showAdult || m === c.imageModel || !c.adult?.includes(m)).map((m) => <option key={m}>{m}</option>)}</select>
+            <small>The models most volunteers offer come first.</small>
+          </label>
+        )}
+        {online && !conn.service && !(horde && c.models) && (
+          <ul className="checks">
+            <Row ok={c.image} name="Image model" value={c.imageModel} help="In koboldcpp's launcher, open Image Gen and choose an image model, then launch again." />
+          </ul>
+        )}
+        {online && !horde && !conn.service && !draw && (c.admin ? <Switch onDone={onClose} />
+          : <small>To change models from here, turn on admin mode in koboldcpp and choose a folder with your saved settings files (.kcpps).</small>)}
+      </section>
+
+      <section {...panel('writing')}>
+        <label className="field">
+          <span>Improve and check with</span>
+          <select value={think} onChange={(e) => {
+            setThink(e.target.value)
+            if (!e.target.value && conn.thinker) attempt(() => post('think', {}))
+          }}>
+            <option value="">The same as drawing</option>
+            <option value={own.id}>{own.name} ({own.known})</option>
+            <optgroup label="Services that need a key">{choices}</optgroup>
+          </select>
+          <small>Writes prompts, plans sets, chats and looks for mistakes.{!think && conn.service === own.id && ' Your own server does this now. Its model is under Drawing.'}</small>
+        </label>
+        {think === own.id && <Own service={own} path="think" uses={conn.thinker?.service === own.id && !conn.thinker.error ? conn.thinker : null} />}
+        {service(think) && think !== own.id && <Paid key={'think' + think} service={service(think)!} path="think" active={conn.thinker?.service === think && !conn.thinker.error} subscribed={conn.thinker?.subscribed} picks={
+          writers({ text: conn.thinker?.model ?? '', talk: conn.thinker?.talk, eye: conn.thinker?.eye, list: conn.thinker?.models, blind: conn.thinker?.blind, adult: conn.thinker?.adult, all: prefs.showAdult })
+        } />}
+        {!think && !conn.thinker && conn.service && conn.service !== own.id && conn.status !== 'password' && <Paid key={'write' + conn.service} service={service(conn.service)!} path="cloud" active checks part="writing" subscribed={c.subscribed} picks={
+          writers({ text: c.textModel, talk: c.talkModel, eye: c.eyeModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult })
+        } />}
+        {online && horde && !think && !conn.thinker && c.textModels && <>
+          <Choice pick={{ label: 'Text model on AI Horde', name: 'hordeText', value: c.textModel, list: c.textModels, blind: c.blind, adult: c.adult, all: prefs.showAdult }} busy={busy} onPick={(m) => go({ hordeText: m }, conn.url)} />
+          {error && <p className="error" role="alert">{error}</p>}
+        </>}
+        {online && (
+          <ul className="checks">
+            <Row ok={c.text} name="Text model" value={c.textModel} help={conn.thinker?.error ? 'Needs your API key again.' : horde ? 'No volunteer offers one right now.' : 'Needed to improve prompts and plan sets. Choose a GGUF text model on koboldcpp’s first page.'} />
+            <Row ok={c.vision} name="Vision" value={c.vision ? (c.eyeModel ? `${c.eyeModel} looks at pictures` : 'Can look at pictures') : ''} help={conn.thinker?.error ? 'Needs your API key again.' : (conn.thinker?.service ?? conn.service) === own.id ? 'Needed to check pictures. Choose another text model.' : conn.thinker || conn.service ? 'Needed to check pictures. Choose a picture model above.' : horde ? 'No volunteer offers it right now.' : 'Needed to check pictures. Use a text model that supports vision, and choose its matching mmproj file in koboldcpp under Loaded Files.'} />
+          </ul>
+        )}
+      </section>
+
+      <section {...panel('speech')}>
+        <label className="field">
+          <span>Speech with</span>
+          <select value={speak} onChange={(e) => {
+            setSpeak(e.target.value)
+            if (!e.target.value && conn.speaker) attempt(() => post('speech', {}))
+          }}>
+            <option value="">koboldcpp</option>
+            <optgroup label="Services that need a key">{prefs.services.filter((x) => x.speech).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+          </select>
+          <small>Reads replies aloud, and writes down what you say.{!speak && ' In koboldcpp, this needs a text-to-speech model and a speech-to-text model.'}</small>
+        </label>
+        {service(speak) && <Paid key={'speak' + speak} service={service(speak)!} path="speech" active={conn.speaker?.service === speak && !conn.speaker.error} picks={[
+          { label: 'Voice model', name: 'voiceModel', value: conn.speaker?.voice ?? '', list: conn.speaker?.voices },
+          { label: 'Dictation model', name: 'earModel', value: conn.speaker?.ear ?? '', list: conn.speaker?.ears, none: 'No dictation' },
+        ]} />}
+      </section>
+
+      <section {...panel('general')}>
+        <Spending s={s} />
+        <Backup />
+        <div className="field">
+          <label className="switch"><input type="checkbox" checked={prefs.showAdult} onChange={(e) => attempt(() => post('options', { showAdult: e.target.checked }))} />Show uncensored and NSFW models</label>
+          <small>Adds them to the lists of models. They may write or draw things for adults, even unasked. Some well-known models are marked by their service too, because they allow it.</small>
+        </div>
+        <label className="field">
+          <span>Colours</span>
+          <select value={prefs.theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+            <option value="">Like the system</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>Open Genwell in</span>
+          <select value={prefs.openTab ? 'tab' : 'window'} onChange={(e) => attempt(() => post('options', { openTab: e.target.value === 'tab' }))}>
+            <option value="window">Its own window</option>
+            <option value="tab">A browser tab</option>
+          </select>
+        </label>
+        <small>From the next start. Its address is {location.origin}, which works while it is running, in any browser Genwell has opened before.</small>
+        {s.tray && (
+          <label className="switch"><input type="checkbox" checked={!prefs.quitOnClose} onChange={(e) => attempt(() => post('options', { quitOnClose: !e.target.checked }))} />Keep running in the tray when the window is closed</label>
+        )}
+        <small>Genwell {s.version}. {c.version && `koboldcpp ${c.version}. `}Pictures are kept in {s.dataDir}.</small>
+      </section>
     </Dialog>
   )
 }
@@ -197,8 +230,9 @@ const uses = {
   speech: { now: 'reads aloud and takes dictation now', every: 'message read aloud and every dictation' },
 }
 
-/** Chooses a service, for drawing ("cloud"), for writing and checking ("think") or for speech. */
-function Paid({ service, path, active, picks, checks, subscribed }: { service: Service; path: keyof typeof uses; active: boolean; picks: Pick[]; checks?: boolean; subscribed?: boolean }) {
+/** Chooses a service, for drawing ("cloud"), for writing and checking ("think") or for speech.
+ *  One that draws and writes is in two places: its key under Drawing (part "key"), and how it writes under Writing (part "writing"). */
+function Paid({ service, path, active, picks, checks, subscribed, part }: { service: Service; path: keyof typeof uses; active: boolean; picks: Pick[]; checks?: boolean; subscribed?: boolean; part?: 'key' | 'writing' }) {
   const { id, name, regions, plan, passes } = service
   const [key, setKey] = useState('')
   const [region, setRegion] = useState(service.region || regions?.[0].id || '')
@@ -212,7 +246,7 @@ function Paid({ service, path, active, picks, checks, subscribed }: { service: S
   const writes = path === 'think' || !!checks
   const canFree = !!service.free && (speech || writes)
   useEffect(() => setFree(kept), [kept])
-  const canInclude = !!service.offer && writes && active && (!!subscribed || service.included)
+  const canInclude = !!service.offer && writes && part !== 'key' && active && (!!subscribed || service.included)
 
   async function go(extra: object = {}) {
     setBusy(true)
@@ -236,6 +270,7 @@ function Paid({ service, path, active, picks, checks, subscribed }: { service: S
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); go() }}>
+      {part !== 'writing' && <>
       <label className="field">
         <span>{name} API key</span>
         <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off"
@@ -251,7 +286,8 @@ function Paid({ service, path, active, picks, checks, subscribed }: { service: S
       )}
       <label className="switch"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Remember the key</label>
       {remember && <small className="indent">It is stored unencrypted in Genwell's folder, so anyone with the USB disk could read it and {plan ? 'use up your plan' : 'spend your money'}.</small>}
-      {canFree && <>
+      </>}
+      {canFree && !(part === 'key' && active) && <>
         <label className="switch"><input type="checkbox" checked={free} disabled={busy} onChange={(e) => {
           setFree(e.target.checked)
           if (active) go({ [speech ? 'freeSpeech' : 'free']: e.target.checked, remember: service.kept })
@@ -271,7 +307,7 @@ function Paid({ service, path, active, picks, checks, subscribed }: { service: S
           {writes && <p>Automatic checks will be switched off, so pictures are only checked when you ask. You can switch them back on at the top of the window.</p>}
           <div className="row wrap"><button type="button" className="primary" disabled={busy} onClick={() => go({ consent: true })}>{busy ? 'Connecting…' : `Agree and use ${name}`}</button><button type="button" onClick={() => setConsent(false)}>Cancel</button></div>
         </div>
-      ) : (!active || changed) && <div className="row"><button className="primary" disabled={busy || (!key.trim() && !service.hasKey)}>{busy ? 'Connecting…' : active ? 'Save' : `Use ${name}`}</button></div>}
+      ) : part !== 'writing' && (!active || changed) && <div className="row"><button className="primary" disabled={busy || (!key.trim() && !service.hasKey)}>{busy ? 'Connecting…' : active ? 'Save' : `Use ${name}`}</button></div>}
     </form>
   )
 }
@@ -291,7 +327,7 @@ function Choice({ pick, busy, onPick }: { pick: Pick; busy: boolean; onPick: (v:
   const note = (m: string) => (blind?.includes(m) ? 'cannot look at pictures' : '')
   const choose = (v: string) => {
     const got = v.trim()
-    if (got && hidden(got) && pick.list?.includes(got)) return say(`${got} is uncensored. Turn on “Show uncensored and NSFW models” first`, true)
+    if (got && hidden(got) && pick.list?.includes(got)) return say(`${got} is uncensored. Turn on “Show uncensored and NSFW models” under General first`, true)
     if (got && got !== value && !list.includes(got) && got !== none) return say(`There is no model called ${got}`, true)
     setTyped(null)
     if (got && got !== (value || none)) onPick(got === none ? 'none' : got)
@@ -315,7 +351,7 @@ function Choice({ pick, busy, onPick }: { pick: Pick; busy: boolean; onPick: (v:
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); choose(typed ?? '') } }} />
         <datalist id={'list-' + name}>{none && <option value={none} />}{list.map((m) => <option key={m} value={m}>{note(m)}</option>)}</datalist>
       </>}
-      <small>{list.length > LONG && `${list.length} to choose from. Type a part of the name, then choose one or press Enter. `}{pick.name === 'hordeText' && note(value) && 'This one cannot look at pictures, so it cannot check them. '}{help}{kept > 0 && !brief && ` ${kept === 1 ? '1 uncensored model is' : `${kept} uncensored models are`} hidden.`}</small>
+      <small>{list.length > LONG && `${list.length} to choose from. Type a part of the name, then choose one or press Enter. `}{name === 'hordeText' && note(value) && 'This one cannot look at pictures, so it cannot check them. '}{help}{kept > 0 && !brief && ` ${kept === 1 ? '1 uncensored model is' : `${kept} uncensored models are`} hidden.`}</small>
     </label>
   )
 }

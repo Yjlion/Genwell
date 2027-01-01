@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/yjlion/genwell/internal/ai"
 	"github.com/yjlion/genwell/internal/cards"
@@ -16,60 +18,43 @@ const (
 	loreMost  = 200  // entries in a chat before Genwell stops adding to them
 )
 
-// LoreChange is one change to the lorebook of a chat. At is the place of the
-// entry, one past the last for a new one, and Was its name until now, because
-// Genwell may have changed the list meanwhile. Without Entry it is deleted.
-type LoreChange struct {
-	At    int         `json:"at"`
-	Was   string      `json:"was"`
-	Entry *cards.Lore `json:"entry"`
+// BookChange is a lorebook as a person has edited it. Was is how it looked when
+// they began, because Genwell may have added to it meanwhile.
+type BookChange struct {
+	Book json.RawMessage `json:"book"`
+	Was  json.RawMessage `json:"was"`
 }
 
-func (r LoreChange) apply(c *Chat) error {
-	c.Lore = slices.Clone(c.Lore)
-	if r.Was == "" && r.Entry != nil && r.At >= len(c.Lore) {
-		e := *r.Entry
-		e.Auto = false
-		c.Lore = append(c.Lore, e)
-		return nil
+func (r BookChange) apply(c *Chat) error {
+	now, ok := cards.CheckBook(r.Book)
+	if !ok {
+		return errors.New("the lorebook could not be read, or is too large")
 	}
-	if r.At < 0 || r.At >= len(c.Lore) || c.Lore[r.At].Name != r.Was {
-		return errors.New("the lorebook has changed meanwhile. Look at it and try again")
-	}
-	if trim(r.Was) != "" && (r.Entry == nil || !r.Entry.Same(r.Was)) { // or it would be written again
-		c.LoreGone = append(slices.Clone(c.LoreGone), r.Was)
-	}
-	if r.Entry == nil {
-		c.Lore = slices.Delete(c.Lore, r.At, r.At+1)
-		return nil
-	}
-	c.Lore[r.At] = *r.Entry
-	c.Lore[r.At].Auto = false // from now on it is the person's
+	book, gone := cards.Edited(c.Book, r.Was, now)
+	c.Book, c.LoreGone = book, append(slices.Clone(c.LoreGone), gone...) // or they would be written again
 	return nil
 }
 
-// lore is every entry that counts in a chat: its own, and those of everyone in
-// it. It must be called with a.mu held.
-func (a *App) lore(c Chat) []cards.Lore {
-	me := a.prefs.Me.actor().Name
-	out := slices.Clone(c.Lore)
-	for _, id := range c.Members {
-		p, ok := a.people.Get(id)
-		if !ok {
-			continue
-		}
-		fill := func(s string) string { return ai.Names(s, named(p.Name), me) }
-		all := func(list []string) (out []string) {
-			for _, s := range list {
-				out = append(out, fill(s))
+// decided are the names of entries that Genwell must leave alone. It must be
+// called with a.mu held.
+func (a *App) decided(c Chat) []string {
+	out, me := slices.Clone(c.LoreGone), a.me(c).actor().Name
+	for _, i := range cards.Items(c.Book) {
+		if !i.Open {
+			out = append(out, i.Name)
+			if i.First != "" && i.First != i.Name {
+				out = append(out, i.First)
 			}
-			return
-		}
-		for _, e := range p.Lore {
-			out = append(out, cards.Lore{Name: fill(e.Name), Keys: all(e.Keys), Also: all(e.Also), Text: fill(e.Text), Always: e.Always, Off: e.Off})
 		}
 	}
-	return out
+	for _, id := range c.Members {
+		if p, ok := a.people.Get(id); ok {
+			for _, i := range cards.Items(p.Extra["character_book"]) {
+				out = append(out, ai.Names(i.Name, named(p.Name), me))
+			}
+		}
+	}
+	return slices.DeleteFunc(out, func(s string) bool { return trim(s) == "" })
 }
 
 // news are the messages that were not looked through for the lorebook yet. It
@@ -82,7 +67,7 @@ func (a *App) news(c Chat) ([]ai.Line, []string) {
 // learning adds to the lorebook, and is nil if there is too little to look
 // through. It must be called with a.mu held.
 func (a *App) learning(c Chat) func(context.Context, ai.Chatter) {
-	if lines, _ := a.news(c); c.NoLore || len(lines) < loreEvery || len(c.Lore) >= loreMost {
+	if lines, _ := a.news(c); !c.AutoLore || len(lines) < loreEvery {
 		return nil
 	}
 	return func(ctx context.Context, model ai.Chatter) { _, _, _ = a.learn1(ctx, model, c.ID) }
@@ -98,15 +83,13 @@ func (a *App) learn1(ctx context.Context, model ai.Chatter, id string) (changed,
 	if size := a.conn.Caps.Context; size > 0 {
 		room = min(loreRead, size/2)
 	}
-	var open []cards.Lore // those Genwell may change
-	fixed := slices.Clone(c.LoreGone)
-	for _, e := range a.lore(c) {
-		if e.Auto {
-			open = append(open, e)
-		} else if trim(e.Name) != "" {
-			fixed = append(fixed, e.Name)
+	var open []cards.Note // those Genwell may change
+	for _, i := range cards.Items(c.Book) {
+		if i.Open {
+			open = append(open, cards.Note{Name: i.First, Text: i.Text})
 		}
 	}
+	fixed := a.decided(c)
 	a.mu.Unlock()
 	if !ok {
 		return 0, 0, errNoChat
@@ -130,36 +113,17 @@ func (a *App) learn1(ctx context.Context, model ai.Chatter, id string) (changed,
 		return 0, 0, err
 	}
 	err = a.changeChat(id, func(c *Chat) error {
-		changed = a.merge(c, found)
+		fixed := a.decided(*c) // the person may have been busy meanwhile
+		found = slices.DeleteFunc(found, func(n cards.Note) bool {
+			return slices.ContainsFunc(fixed, func(name string) bool { return strings.EqualFold(trim(name), n.Name) })
+		})
+		c.Book, changed = cards.AddNotes(c.Book, found, loreMost)
 		if c.find(ids[n-1]) >= 0 {
 			c.LoreUpto = ids[n-1]
 		}
 		return nil
 	})
 	return changed, len(lines) - n, err
-}
-
-// merge takes over what was found, except where the person has decided
-// otherwise. It must be called with a.mu held.
-func (a *App) merge(c *Chat, found []cards.Lore) (changed int) {
-	c.Lore = slices.Clone(c.Lore)
-	theirs := a.lore(Chat{ChatInfo: ChatInfo{Members: c.Members}})
-	for _, e := range found {
-		e.Auto = true
-		same := func(x cards.Lore) bool { return x.Same(e.Name) }
-		if slices.ContainsFunc(theirs, same) || slices.ContainsFunc(c.LoreGone, e.Same) {
-			continue
-		}
-		switch i := slices.IndexFunc(c.Lore, same); {
-		case i < 0 && len(c.Lore) < loreMost:
-			c.Lore = append(c.Lore, e)
-			changed++
-		case i >= 0 && c.Lore[i].Auto && c.Lore[i].Text != e.Text:
-			c.Lore[i] = e
-			changed++
-		}
-	}
-	return
 }
 
 // UpdateLore looks through everything new in a chat at once, and says how many

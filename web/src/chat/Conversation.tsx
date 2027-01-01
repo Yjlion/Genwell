@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState, type UIEvent } from 'react'
 import { Failed, Progress, type Stack } from '../Gallery'
 import { fileName } from '../Viewer'
-import type { Message, State } from '../types'
+import { attempt, post, say } from '../api'
+import { go } from '../nav'
+import type { Chat, Message, State } from '../types'
 
 // What Chat and Roleplay have in common.
 
@@ -23,6 +25,14 @@ export function Edit({ text, onSave, onCancel, label = 'Save', empty }: { text: 
       <div className="row"><button className="primary" disabled={!t.trim() && !empty} onClick={() => onSave(t)}>{label}</button><button onClick={onCancel}>Cancel</button></div>
     </div>
   )
+}
+
+/** Goes on from a message in a copy of the chat. */
+export function Branch({ chat, m, app }: { chat: Chat; m: Message; app: 'chat' | 'roleplay' }) {
+  return <button className="quiet small" title="Copies the chat up to here, so that it can go on in another way" onClick={() => attempt(async () => {
+    go(app, (await post<{ id: string }>(`chats/${chat.id}/branch`, { message: m.id })).id)
+    say('This is a copy. The other chat is as it was')
+  })}>Branch</button>
 }
 
 export function Versions({ m, onPick }: { m: Message; onPick: (at: number) => void }) {

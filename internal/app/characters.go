@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"time"
@@ -57,25 +58,18 @@ func (a *App) SaveCharacter(c cards.Character) (string, error) {
 			c.Matched = nil // someone else may need another voice
 		}
 	}
+	if c.Book != nil {
+		if !c.SetLore(c.Book) {
+			return "", errors.New("the lorebook could not be read, or is too large")
+		}
+		c.Book = nil
+	}
 	c.Updated = now
 	if err := a.people.Put(c.ID, c); err != nil {
 		return "", errors.New("the character could not be saved")
 	}
 	a.emit("character", c)
 	return c.ID, nil
-}
-
-// DeleteCharacter removes a character and their pictures. Chats keep what was
-// said.
-func (a *App) DeleteCharacter(id string) error {
-	err := a.deleteOwned(inCharacters, id, "")
-	if e := a.people.Delete(id); e != nil {
-		err = e
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.emit("character-gone", id)
-	return err
 }
 
 // ImportCharacter reads a character card.
@@ -92,8 +86,8 @@ func (a *App) ImportCharacter(file []byte) (id, note string, err error) {
 			note = "The character was added, but not the picture: " + err.Error() + "."
 		}
 	}
-	if len(c.Lore) > 0 {
-		note = trim(note + " This card came with a lorebook, which is used in chats. You find it below the description.")
+	if c.HasLore() {
+		note = trim(note + " This card has a lorebook. What it says is used in Roleplay when it comes up, and you can change it at the end of the page.")
 	}
 	return id, note, nil
 }
@@ -145,11 +139,14 @@ func (a *App) FillCharacter(ctx context.Context, idea string, have map[string]st
 	return
 }
 
-// WriteLore writes entries about the world of a character.
-func (a *App) WriteLore(ctx context.Context, idea string, have map[string]string, names []string) (out []cards.Lore, err error) {
-	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) (err error) {
-		out, err = ai.Lorebook(ctx, t, idea, have, names)
-		return
+// WriteLore writes entries about the world of a character, for their lorebook.
+func (a *App) WriteLore(ctx context.Context, idea string, have map[string]string, names []string) (out []json.RawMessage, err error) {
+	err = a.chat(ctx, func(ctx context.Context, t ai.Chatter, _ models.Profile) error {
+		notes, err := ai.Lorebook(ctx, t, idea, have, names)
+		for i, n := range notes {
+			out = append(out, n.Entry(len(names)+i+1))
+		}
+		return err
 	})
 	return
 }

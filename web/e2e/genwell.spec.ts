@@ -158,11 +158,9 @@ test('search, favourites and deleting several', async ({ rig }) => {
   await page.getByRole('button', { name: 'Add to favourites' }).click()
   await expect(page.getByRole('img', { name: 'Favourite' })).toHaveCount(2)
   await shot('select')
-  let asked = ''
-  page.once('dialog', (d) => { asked = d.message(); d.accept() })
   await page.getByRole('button', { name: 'Delete selected' }).click()
   await expect(tiles).toHaveCount(1)
-  expect(asked).toContain('Delete 2 pictures?')
+  await expect(page.getByRole('status')).toContainText('2 pictures are in the trash')
   const day = readdirSync(join(data, 'images'))[0]
   expect(readdirSync(join(data, 'images', day))).toHaveLength(2)
 })
@@ -410,6 +408,7 @@ test('missing text model and changed settings', async ({ rig }) => {
   await rig.options({ NoText: true })
   await expect(page.getByText('Improving and planning need a text model')).toBeVisible({ timeout: 15_000 })
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await expect(page.getByText('matching mmproj file')).toBeVisible()
   await shot('extra/connect')
   await page.getByRole('button', { name: 'Close' }).click()
@@ -525,6 +524,7 @@ test('a paid service only improves and checks', async ({ rig }) => {
   await rig.options({ NoText: true })
   await expect(page.getByText('Improving and planning need a text model')).toBeVisible({ timeout: 15_000 })
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('Qwen')
   await page.getByLabel('Region').selectOption('United States')
   await page.getByLabel('Qwen API key').fill('test-key')
@@ -542,6 +542,7 @@ test('a paid service only improves and checks', async ({ rig }) => {
   const seen = await rig.requests()
   expect([seen.images.length, seen.chats?.length ?? 0, seen.cloud!.length]).toEqual([1, 0, 1])
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('The same as drawing')
   await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByText('Improving and planning need a text model')).toBeVisible()
@@ -550,6 +551,7 @@ test('a paid service only improves and checks', async ({ rig }) => {
 test('only free models write, and the drawing service writes with the one that is chosen', async ({ rig }) => {
   const { page, shot } = rig
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('OpenRouter')
   await page.getByLabel('OpenRouter API key').fill('test-key')
   await page.getByLabel('Only free text models').check()
@@ -572,10 +574,13 @@ test('only free models write, and the drawing service writes with the one that i
   expect((await rig.requests()).cloud!.map((r) => r.body.model)).toEqual(['z-ai/glm-5.3:free'])
 
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('The same as drawing')
+  await page.getByRole('tab', { name: 'Drawing' }).click()
   await page.getByLabel('Draw with').selectOption('OpenRouter')
   await page.getByRole('button', { name: 'Use OpenRouter' }).click()
   await expect(page.getByLabel('Image model')).toHaveValue('google/gemini-nano-banana-3')
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await expect(model).toHaveValue('z-ai/glm-5.3:free')
   await page.getByLabel('Only free text models').uncheck()
   await expect(model.locator('option', { hasText: 'google/gemini-3.8-flash' })).toHaveCount(1)
@@ -588,6 +593,7 @@ test('only free models write, and the drawing service writes with the one that i
 test('a long list of models can be searched', async ({ rig }) => {
   const { page, shot } = rig
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('NanoGPT')
   await page.getByLabel('NanoGPT API key').fill('test-key')
   await page.getByRole('button', { name: 'Use NanoGPT' }).click()
@@ -603,7 +609,7 @@ test('a long list of models can be searched', async ({ rig }) => {
   await model.fill('maker/text-17')
   await model.press('Enter')
   await expect(page.getByText('This one cannot look at pictures')).toBeVisible()
-  await expect(page.locator('.checks')).toContainText('maker/text-17')
+  await expect(page.locator('.checks:visible')).toContainText('maker/text-17')
   await page.getByLabel('NanoGPT API key').click() // leaving it untouched changes nothing
   await expect(model).toHaveValue('maker/text-17')
 })
@@ -620,6 +626,7 @@ test('uncensored models are hidden until they are switched on', async ({ rig }) 
   await expect(image.locator('option', { hasText: 'maker/pixels' })).toHaveCount(1)
   await expect(image.locator('option', { hasText: 'maker/stars' })).toHaveCount(0)
   await expect(page.getByText('1 uncensored model is hidden.')).toBeVisible()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await expect(page.getByText('2 uncensored models are hidden.')).toBeVisible()
   await expect(page.getByLabel('Only text models in my subscription')).toHaveCount(0) // there is none
   const model = page.getByRole('combobox', { name: /^Text model/ })
@@ -627,13 +634,16 @@ test('uncensored models are hidden until they are switched on', async ({ rig }) 
   await model.press('Enter')
   await expect(page.getByText('maker/honest-7b is uncensored.')).toBeVisible()
   await shot('extra/uncensored-hidden')
+  await page.getByRole('tab', { name: 'General' }).click()
   const all = page.getByLabel('Show uncensored and NSFW models')
   await all.click()
   await expect(all).toBeChecked()
   await expect(page.getByText(/uncensored models? (is|are) hidden/)).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Drawing' }).click()
   await image.selectOption('maker/stars')
   await expect(page.getByTitle('Connection')).toContainText('maker/stars')
   await shot('extra/uncensored-shown')
+  await page.getByRole('tab', { name: 'General' }).click()
   await all.click()
   await expect(all).not.toBeChecked()
   await expect(image).toHaveValue('maker/stars') // what is in use stays
@@ -650,6 +660,7 @@ test('light, dark, or like the system', async ({ rig }) => {
   await expect(page.getByTitle('Connection')).toBeVisible()
   expect(await dark()).toBe(true)
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'General' }).click()
   await expect(page.getByLabel('Colours')).toHaveValue('dark')
   await page.getByLabel('Colours').selectOption('Light')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -674,6 +685,7 @@ test.describe('unknown model', () => {
 test('another model for chats, and one for pictures', async ({ rig }) => {
   const { page, shot } = rig
   await page.getByTitle('Connection').click()
+  await page.getByRole('tab', { name: 'Writing' }).click()
   await page.getByLabel('Improve and check with').selectOption('OpenRouter')
   await page.getByLabel('OpenRouter API key').fill('test-key')
   await page.getByLabel('Only free text models').uncheck()
@@ -685,7 +697,7 @@ test('another model for chats, and one for pictures', async ({ rig }) => {
   await expect(page.getByText('This one cannot look at pictures')).toBeVisible()
   await expect(pick('Picture model').locator('option', { hasText: 'z-ai/glm-5.3:free' })).toHaveCount(0) // it is blind
   await pick('Picture model').selectOption('google/gemini-3.8-flash')
-  await expect(page.locator('.checks')).toContainText('google/gemini-3.8-flash looks at pictures')
+  await expect(page.locator('.checks').last()).toContainText('google/gemini-3.8-flash looks at pictures')
   await expect(page.getByText('This one cannot look at pictures')).toHaveCount(0)
   await pick('Chat model').selectOption('qwen/qwen3-vl-8b-instruct')
   await expect(pick('Chat model')).toHaveValue('qwen/qwen3-vl-8b-instruct')
@@ -694,4 +706,22 @@ test('another model for chats, and one for pictures', async ({ rig }) => {
   await pick('Picture model').selectOption('Same as the text model')
   await expect(page.getByText('This one cannot look at pictures')).toBeVisible()
   await expect(pick('Chat model')).toHaveValue('qwen/qwen3-vl-8b-instruct')
+})
+
+test('the tabs of Connection keep what was typed', async ({ rig }) => {
+  const { page, shot } = rig
+  const tab = (name: string) => page.getByRole('tab', { name })
+  await page.getByTitle('Connection').click()
+  await expect(tab('Drawing')).toHaveAttribute('aria-selected', 'true')
+  await page.getByLabel('Draw with').selectOption('OpenAI')
+  await page.getByLabel('OpenAI API key').fill('half a key')
+  const top = (await tab('Drawing').boundingBox())!.y
+  for (const name of ['Writing', 'Speech', 'General']) {
+    await tab(name).click()
+    await expect(page.getByLabel('Draw with')).toBeHidden()
+    expect((await tab('Drawing').boundingBox())!.y).toBe(top)
+    await shot('extra/connection-' + name.toLowerCase())
+  }
+  await tab('Drawing').click()
+  await expect(page.getByLabel('OpenAI API key')).toHaveValue('half a key')
 })

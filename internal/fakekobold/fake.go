@@ -362,6 +362,9 @@ func (s *Server) chat(w http.ResponseWriter, body map[string]any, o Options) {
 				{map[string]any{"kind": "speech", "who": "Mira", "text": "The tide won't wait for us, old friend."}},
 				{map[string]any{"kind": "thought", "who": "Mira", "text": "He doesn't know yet."}, map[string]any{"kind": "speech", "who": "Tom", "text": "Then why are you whispering?"}},
 				{map[string]any{"kind": "shout", "who": "Tom", "text": "Look out!"}}, {}}[i%5]
+			if !strings.Contains(format, `"speech"`) { // a magazine
+				words = []any{map[string]any{"kind": "caption", "who": "", "text": fmt.Sprintf("Hour %d. The tide has turned, and neither of them has slept.", i+1)}}
+			}
 			panels = append(panels, map[string]any{"shot": []string{"wide shot", "medium shot", "close-up"}[i%3],
 				"scene": fmt.Sprintf("Mira and Tom on the pier, moment %d, morning mist", i+1), "cast": []string{"Mira", "Tom"}[:1+i%2], "words": words})
 		}
@@ -431,12 +434,18 @@ func Picture(w, h int, seed int64, noise float64) string {
 	rnd := uint32(seed)*2654435761 + 1
 	sx, sy, sr := 0.25+float64(seed%50)/100, 0.22+float64(seed%13)/100, 0.09
 	asp := float64(h) / float64(w)
+	ridges := make([][3]float64, w) // the same all the way down, and sines are slow
+	for x := range ridges {
+		u := float64(x) / float64(w)
+		for k := range ridges[x] {
+			ridges[x][k] = 0.45 + 0.17*float64(k) + 0.06*math.Sin(u*(5+3*float64(k))+hue*float64(k+1)) + 0.02*math.Sin(u*23+float64(k))
+		}
+	}
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			u, v := float64(x)/float64(w), float64(y)/float64(h)
 			t := v * 0.8
-			for k := 0; k < 3; k++ {
-				ridge := 0.45 + 0.17*float64(k) + 0.06*math.Sin(u*(5+3*float64(k))+hue*float64(k+1)) + 0.02*math.Sin(u*23+float64(k))
+			for k, ridge := range ridges[x] {
 				if v > ridge {
 					t = 1.2 + 0.55*float64(k) + (v-ridge)*0.3
 				}

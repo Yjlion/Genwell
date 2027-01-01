@@ -220,7 +220,7 @@ test.describe('slow answers', () => {
     await button(page, 'Stop').click()
     await idle(page)
     await expect(answer(page)).not.toContainText('tide tables')
-    await answer(page).getByRole('button', { name: 'Delete' }).evaluate((b) => { window.confirm = () => true; (b as HTMLElement).click() })
+    await answer(page).getByRole('button', { name: 'Delete' }).click()
     await button(page, 'Try again').click()
     await expect(answer(page)).toContainText('tide tables', { timeout: 20_000 })
     await idle(page)

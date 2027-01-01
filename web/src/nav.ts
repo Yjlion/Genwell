@@ -12,11 +12,11 @@ export type AppID = (typeof apps)[number]['id']
 /** The app that pictures belong to. Roleplay was called Chat at first, and files still say so. */
 export const appOf = (stored?: string): AppID => (stored === 'chat' ? 'roleplay' : stored === 'assistant' ? 'chat' : (stored as AppID) || 'images')
 
-/** The address after #: which app, and what is open in it. */
+/** The address after #: which app, and what is open in it, perhaps with a place there. */
 export const go = (app: AppID | 'home', id = '') => { location.hash = app + (id ? '/' + id : '') }
 
 const subscribe = (f: () => void) => { addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }
-export function useRoute(): [string, string] {
-  const [app, id = ''] = useSyncExternalStore(subscribe, () => location.hash.slice(1)).split('/')
-  return [app, id]
+export function useRoute(): [string, string, string] {
+  const [app, id = '', part = ''] = useSyncExternalStore(subscribe, () => location.hash.slice(1)).split('/')
+  return [app, id, part]
 }

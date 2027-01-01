@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 
@@ -24,6 +25,8 @@ type Saved struct {
 	Free       bool   `json:"free,omitempty"` // only text models that cost nothing
 	FreeSpeech bool   `json:"freeSpeech,omitempty"`
 	Included   bool   `json:"included,omitempty"` // only text models that a subscription includes
+	Address    string `json:"address,omitempty"`  // of the person's own server
+	Sees       bool   `json:"sees,omitempty"`     // its model can look at pictures
 }
 
 // Thinker is the service that writes prompts and checks pictures, if that is
@@ -40,11 +43,13 @@ type Thinker struct {
 	Error   string   `json:"error,omitempty"` // why it cannot be used
 	// Subscribed: a subscription covers some of them.
 	Subscribed bool `json:"subscribed,omitempty"`
+	Unsure     bool `json:"unsure,omitempty"` // whether the model can look at pictures
+	context    int  // tokens it can take in
 }
 
 // know takes over what a service said about its models.
 func (t *Thinker) know(c backend.Caps) {
-	t.Models, t.Blind, t.Adult, t.Subscribed = c.TextModels, c.Blind, c.Adult, c.Subscribed
+	t.Models, t.Blind, t.Adult, t.Subscribed, t.Unsure, t.context = c.TextModels, c.Blind, c.Adult, c.Subscribed, c.Unsure, c.Context
 }
 
 // ErrCloudConsent asks the window to show the notice about cost and privacy.
@@ -64,6 +69,8 @@ type CloudRequest struct {
 	Free       *bool  `json:"free"`
 	FreeSpeech *bool  `json:"freeSpeech"`
 	Included   *bool  `json:"included"`
+	Address    string `json:"address"`
+	Sees       *bool  `json:"sees"`
 	Remember   bool   `json:"remember"`
 	Consent    bool   `json:"consent"`
 }
@@ -89,6 +96,24 @@ func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client)
 	a.mu.Lock()
 	saved, key := a.prefs.Services[s.ID], a.keys[s.ID]
 	a.mu.Unlock()
+	if s.Own {
+		base := saved.Address
+		if trim(r.Address) != "" {
+			if base, err = cloud.ParseOwn(r.Address); err != nil {
+				return nil, nil, err
+			}
+		}
+		if base == "" {
+			return nil, nil, errors.New("enter the address of your server")
+		}
+		if base != saved.Address { // the key and the rest belong to the other one
+			key, saved = "", Saved{Address: base}
+		}
+		if (key != "" || trim(r.Key) != "") && !cloud.KeySafe(base) {
+			return nil, nil, errors.New("your key could be read on the way to this address. Use one that begins with https")
+		}
+		saved.OK = saved.OK || backend.IsLoopback(base) // nothing leaves this PC
+	}
 	if !saved.OK && !r.Consent {
 		return nil, nil, ErrCloudConsent
 	}
@@ -116,10 +141,13 @@ func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client)
 	if r.Included != nil {
 		saved.Included = *r.Included && s.Offer
 	}
-	if key == "" {
+	if r.Sees != nil {
+		saved.Sees = *r.Sees && s.Own
+	}
+	if key == "" && !s.Own {
 		return nil, nil, errors.New("enter your API key for " + s.Name)
 	}
-	c = a.NewCloud(s, saved.config(key))
+	c = a.newCloud(s, saved.config(key))
 	if err = probe(c); err != nil {
 		if errors.Is(err, backend.ErrOffline) {
 			err = unreachable(s.Name)
@@ -142,10 +170,14 @@ func (a *App) try(ctx context.Context, r CloudRequest, probe func(*cloud.Client)
 
 func (s Saved) config(key string) cloud.Config {
 	return cloud.Config{Key: key, Region: s.Region, ImageModel: s.ImageModel, ChatModel: s.ChatModel, TalkModel: s.TalkModel, EyeModel: s.EyeModel,
-		VoiceModel: s.VoiceModel, EarModel: s.EarModel, Free: s.Free, FreeSpeech: s.FreeSpeech, Included: s.Included}
+		VoiceModel: s.VoiceModel, EarModel: s.EarModel, Free: s.Free, FreeSpeech: s.FreeSpeech, Included: s.Included,
+		Address: s.Address, Sees: s.Sees}
 }
 
 func unreachable(name string) error {
+	if s, _ := cloud.Find(cloud.OwnID); name == s.Name {
+		return backend.FinalError(name + " could not be reached. Check that it is running")
+	}
 	return backend.FinalError(name + " could not be reached. Check your internet connection")
 }
 
@@ -153,9 +185,16 @@ func unreachable(name string) error {
 func (a *App) client(id string) *cloud.Client {
 	s, ok := cloud.Find(id)
 	if saved := a.prefs.Services[id]; ok && saved.OK {
-		return a.NewCloud(s, saved.config(a.keys[id]))
+		return a.newCloud(s, saved.config(a.keys[id]))
 	}
 	return nil
+}
+
+// newCloud must be called with a.mu held, or before anyone else knows c.
+func (a *App) newCloud(s cloud.Service, c cloud.Config) *cloud.Client {
+	cl := a.NewCloud(s, c)
+	cl.Spent = func(dollars float64, known bool) { a.spent(s.ID, dollars, known) }
+	return cl
 }
 
 // ConnectCloud lets a service draw the pictures.
@@ -169,7 +208,7 @@ func (a *App) ConnectCloud(ctx context.Context, r CloudRequest) error {
 	keep()
 	if a.conn.Service != r.Service {
 		a.adminPassword, a.prefs.AdminPassword = "", ""
-		a.cancelLocked(func(*job) bool { return true })
+		a.cancelLocked(func(j *job) bool { return j.Status != "paused" })
 	}
 	before := a.checker()
 	a.b, a.prefs.Draw = c, r.Service
@@ -216,10 +255,14 @@ func (a *App) SetThinker(ctx context.Context, r CloudRequest) error {
 // checker is the paid service that checks pictures, if any. It must be called
 // with a.mu held.
 func (a *App) checker() string {
+	id := a.prefs.Draw
 	if a.prefs.Think != "" {
-		return a.prefs.Think
+		id = a.prefs.Think
 	}
-	return a.prefs.Draw
+	if id == cloud.OwnID { // costs nothing
+		return ""
+	}
+	return id
 }
 
 // checkerChanged turns automatic checks off when they would begin to cost
@@ -241,7 +284,7 @@ func (a *App) useThinker(c *cloud.Client, caps backend.Caps) {
 		t := &Thinker{Service: s.ID, Name: s.Name}
 		t.know(caps)
 		a.conn.Thinker = t
-		if c == nil || a.keys[s.ID] == "" {
+		if c == nil || (a.keys[s.ID] == "" && !s.Own) {
 			t.Error = "enter your API key for " + s.Name + " again, under Connection"
 		} else {
 			t.Model, t.Talk, t.Eye = c.ChatModel(), c.TalkModel(), c.EyeModel()
@@ -272,11 +315,14 @@ func (a *App) lookAtThinker(t thinker) {
 	default: // it may be back by the time it is needed
 		return
 	}
+	before, _ := json.Marshal(a.conn)
 	a.conn.Thinker = &now
 	if a.conn.Caps.Kind != "" {
 		a.conn.Caps = a.overlay(a.caps)
 	}
-	a.emit("conn", a.conn)
+	if after, _ := json.Marshal(a.conn); string(after) != string(before) {
+		a.emit("conn", a.conn)
+	}
 }
 
 // overlay replaces what the drawing server can say and see with what the
@@ -284,8 +330,14 @@ func (a *App) lookAtThinker(t thinker) {
 func (a *App) overlay(c backend.Caps) backend.Caps {
 	if t := a.conn.Thinker; t != nil {
 		ok := t.Error == ""
-		c.Text, c.Vision, c.TextModel, c.Context = ok, ok && (t.Eye != "" || !slices.Contains(t.Blind, t.Model)), t.Model, 32768
+		c.Text, c.Vision, c.TextModel, c.Context = ok, ok && (t.Eye != "" || !slices.Contains(t.Blind, t.Model)), t.Model, t.context
 		c.TalkModel, c.EyeModel = t.Talk, t.Eye
+		if c.Context == 0 { // not asked yet
+			c.Context = 32768
+			if t.Service == cloud.OwnID {
+				c.Context = 3072
+			}
+		}
 		// Speech and search stay with koboldcpp, but this model hears nothing.
 		c.Hear = false
 	}
@@ -369,13 +421,15 @@ type publicService struct {
 	OnlyFree   bool   `json:"onlyFree"`
 	FreeSpeech bool   `json:"freeSpeech"`
 	Included   bool   `json:"included"`
+	Address    string `json:"address,omitempty"`
+	Sees       bool   `json:"sees,omitempty"`
 }
 
 func (a *App) publicServices() []publicService {
 	var out []publicService
 	for _, s := range cloud.All() {
 		v := a.prefs.Services[s.ID]
-		out = append(out, publicService{s, v.OK, a.keys[s.ID] != "", v.Key != "", v.Region, v.ImageModel, v.ChatModel, v.Free, v.FreeSpeech, v.Included})
+		out = append(out, publicService{s, v.OK, a.keys[s.ID] != "", v.Key != "", v.Region, v.ImageModel, v.ChatModel, v.Free, v.FreeSpeech, v.Included, v.Address, v.Sees})
 	}
 	return out
 }

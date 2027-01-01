@@ -1,6 +1,6 @@
 # Chat
 
-The **Chat** app answers questions, like other AI chats. It uses the text model you have connected: koboldcpp, AI Horde or a [paid service](getting-started.md#paid-services). To talk with your characters, use [Roleplay](roleplay.md).
+The **Chat** app answers questions, like other AI chats. It uses the text model you have connected: koboldcpp, [your own server](getting-started.md#your-own-text-server), AI Horde or a [paid service](getting-started.md#paid-services). To talk with your characters, use [Roleplay](roleplay.md).
 
 The pictures and answers in these screenshots come from a stand-in, not from real models.
 
@@ -12,7 +12,7 @@ Type a message and press Enter. Shift+Enter starts a new line.
 
 - **Stop** ends an answer and keeps what was written so far.
 - **Regenerate** writes the last answer again. The arrows go back to earlier ones.
-- **Edit** changes your message. **Save and ask again** then deletes everything after it and writes a new answer.
+- **Edit** changes your message. **Save and ask again** then moves everything after it to the trash and writes a new answer.
 
 **Chat settings** has the title and the **Instructions**, such as "Answer briefly, in plain words". They count for that chat only.
 
@@ -50,9 +50,13 @@ Switch on **Search the web** before sending. The model writes a search from your
 
 The search goes from koboldcpp to DuckDuckGo, and koboldcpp then opens the pages it found. Those sites see the internet address of the PC koboldcpp runs on. Answers can still be wrong, so check the sources.
 
+## Search
+
+**Search in chats**, above the list, looks through all chats in Chat and Roleplay. It finds messages that have every word you type, and chats with those words in their title. Choose a result to go to that message. If a message has several versions, only the one shown counts.
+
 ## Download
 
 - **Download chat** saves the conversation as a Markdown file. It mentions pictures and files, but does not contain them.
 - Pictures, attached documents, blocks of code and answers read aloud have their own download button or link.
 
-Deleting a chat also deletes its pictures and files.
+Deleting a chat moves it to the [trash](using-genwell.md#undo-and-trash), with its pictures and files.

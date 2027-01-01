@@ -203,10 +203,14 @@ func (a *App) extras(ctx context.Context, can func(backend.Caps) bool, missing e
 	if _, service := v.(*speaker); service {
 		return f(v)
 	}
-	if err := a.gate.acquire(ctx, prioPerson); err != nil {
+	a.mu.Lock()
+	g := a.gates().draw
+	a.mu.Unlock()
+	l := lease{prio: prioPerson}
+	defer l.off()
+	if err := l.on(ctx, g); err != nil {
 		return err
 	}
-	defer a.gate.release()
 	return f(v)
 }
 

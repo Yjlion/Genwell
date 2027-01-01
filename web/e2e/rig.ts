@@ -13,7 +13,7 @@ const bin = resolve('..', 'dist', 'genwell-test' + exe)
 const fakeBin = resolve('..', 'dist', 'fakekobold' + exe)
 const shots = process.env.SHOTS
 
-export type Rig = { page: Page; data: string; fake: string; options: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null; extras: any[] }>; shot: (name: string) => Promise<void> }
+export type Rig = { page: Page; data: string; fake: string; restart: () => Promise<void>; options: (o: object) => Promise<void>; cloud: (o: object) => Promise<void>; requests: () => Promise<{ images: any[]; chats: any[]; cloud: { path: string; body: any }[] | null; extras: any[] }>; shot: (name: string) => Promise<void> }
 
 const freePort = () => new Promise<number>((ok) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)) })
@@ -34,20 +34,29 @@ export const test = base.extend<{ model: string; step: string; app: string; rig:
     const kobold = spawn(fakeBin, ['-addr', `127.0.0.1:${port}`, '-model', model, '-step', step])
     const data = mkdtempSync(join(tmpdir(), 'genwell-'))
     writeFileSync(join(data, 'settings.json'), JSON.stringify({ url: fake, autoCheck: true, app: opened }))
-    const app = spawn(bin, ['-no-window', '-data', data], { env: { ...process.env, GENWELL_TEST_CLOUD: fake + '/cloud' } })
+    const begin = () => spawn(bin, ['-no-window', '-data', data], { env: { ...process.env, GENWELL_TEST_CLOUD: fake + '/cloud' } })
+    const stop = (p: ChildProcess) => new Promise((ok) => { p.once('exit', ok); p.kill() })
+    let app = begin()
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
-    page.on('console', (m) => m.type() === 'error' && !/status of 422/.test(m.text()) && errors.push(m.text()))
+    page.on('console', (m) => m.type() === 'error' && !/status of 422/.test(m.text()) && errors.push(m.text() + ' ' + m.location().url))
     await page.goto(await firstLine(app))
     await expect(page.getByRole('button', { name: 'Connection' }).or(page.getByTitle('Connection'))).toContainText(model, { timeout: 15_000 })
     await use({
       page, data, fake,
+      restart: async () => {
+        await page.goto('about:blank')
+        await stop(app)
+        app = begin()
+        await page.goto(await firstLine(app))
+      },
       options: async (o) => { await fetch(fake + '/_test/options', { method: 'POST', body: JSON.stringify(o) }) },
-      requests: async () => (await fetch(fake + '/_test/requests')).json(),
+      cloud: async (o) => { await fetch(fake + '/_test/cloud', { method: 'POST', body: JSON.stringify(o) }) },
+      requests: async () => { const r = await (await fetch(fake + '/_test/requests')).json(); return { ...r, images: r.images ?? [], chats: r.chats ?? [] } },
       shot: async (name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) },
     })
     const seen = [...errors] // stopping the program below causes network errors
-    await Promise.all([app, kobold].map((p) => new Promise((ok) => { p.once('exit', ok); p.kill() })))
+    await Promise.all([app, kobold].map(stop))
     rmSync(data, { recursive: true, force: true })
     expect(seen).toEqual([])
   },

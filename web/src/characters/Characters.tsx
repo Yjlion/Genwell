@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { attempt, post, say } from '../api'
+import { attempt, post, say, toTrash } from '../api'
 import { speechModel, Voice } from '../chat/Sound'
-import { chargedBy } from '../costs'
+import { chargedBy, payee } from '../costs'
 import { Failed, Progress, stacks } from '../Gallery'
 import { toPNG } from '../Import'
-import { LoreList } from '../Lore'
 import { go } from '../nav'
+import { Lorebook, nameOf, tidy, type Entry } from './Lorebook'
 import { avatarOf, Chips, Empty, Face, Notes, useAutosave } from '../Shared'
 import { Viewer } from '../Viewer'
-import type { Character, Lore, State } from '../types'
+import type { Character, State } from '../types'
 
 type Props = { s: State; id: string; onConnect: () => void }
 
@@ -87,7 +87,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   const abort = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const gone = useRef(false)
-  const flush = useAutosave(c, async (v) => { if (!gone.current) await post('characters/save', v) })
+  const flush = useAutosave(c, async (v) => { if (!gone.current) await post('characters/save', { ...v, extra: undefined, book: v.book && tidy(v.book) }) })
   const latest = useRef(c)
   latest.current = c
   const set = (change: Partial<Character>) => setC((x) => ({ ...x, ...change }))
@@ -95,7 +95,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   useEffect(() => () => {
     abort.current?.abort()
     const v = latest.current // opened and left untouched
-    if (!gone.current && !v.idea && all.every((k) => !v[k].trim())) {
+    if (!gone.current && !v.idea && !v.book?.entries.length && all.every((k) => !v[k].trim())) {
       setTimeout(() => { if (!location.hash.endsWith(v.id) && !pics.current.length) post('characters/' + v.id + '/delete').catch(() => {}) }, 300)
     }
   }, [])
@@ -109,7 +109,7 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
   const online = s.conn.status === 'online'
   const canThink = online && s.conn.caps.text
   const canDraw = online && s.conn.caps.image
-  const paid = s.prefs.services.find((x) => x.id === s.conn.service)
+  const paid = payee(s, s.conn.service)
   useEffect(() => { if (open && !s.images.some((i) => i.id === open)) setOpen(null) }, [s.images, open])
 
   async function write(what: string, f: (signal: AbortSignal) => Promise<Partial<Record<Key, string>>>) {
@@ -130,14 +130,15 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
     if (what === 'everything') for (const k of Object.keys(got) as Key[]) if (latest.current[k].trim()) delete got[k]
     return got
   })
-  const lore = c.lore ?? []
+  const bookOf = (x: Character) => (x.book !== undefined ? x.book : x.extra?.character_book ?? null)
+  const entriesOf = (x: Character) => { const e = bookOf(x)?.entries; return Array.isArray(e) ? e : [] }
   async function writeLore() {
     abort.current = new AbortController()
     setBusy('lorebook')
     const now = latest.current
-    const got = await attempt(() => post<{ entries: Lore[] }>('characters/lore', { idea: now.idea ?? '', have: Object.fromEntries(all.map((k) => [k, now[k]])), names: lore.map((e) => e.name) }, abort.current!.signal))
+    const got = await attempt(() => post<{ entries: Entry[] }>('characters/lore', { idea: now.idea ?? '', have: Object.fromEntries(all.map((k) => [k, now[k]])), names: entriesOf(now).map(nameOf) }, abort.current!.signal))
     setBusy('')
-    if (got) set({ lore: [...(latest.current.lore ?? []), ...got.entries] })
+    if (got) set({ book: { extensions: {}, ...bookOf(latest.current), entries: [...entriesOf(latest.current), ...got.entries] } })
   }
   const missing = all.filter((k) => !c[k].trim())
   const known = !!(c.idea ?? '').trim() || missing.length < all.length
@@ -154,17 +155,17 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
     const r = await post<{ id: string }>(`characters/${c.id}/portrait`, { picture: await toPNG(f) })
     set({ avatar: r.id })
   })
-  const discard = (n: number, ids: string[]) => confirm(`Delete picture ${n} of ${c.name || 'this character'}${ids.length > 1 ? ', with all its versions' : ''}? This cannot be undone.`) && attempt(async () => {
-    await post('delete', { ids })
+  const discard = (n: number, ids: string[]) => attempt(async () => {
+    await toTrash('delete', { ids }, `Picture ${n}${ids.length > 1 ? ', with all its versions,' : ''} is in the trash`)
     if (ids.includes(latest.current.avatar ?? '')) set({ avatar: '' }) // the newest of the others takes its place
   })
   const chat = () => attempt(async () => {
     await flush()
     go('roleplay', (await post<{ id: string }>('chats/new', { members: [c.id] })).id)
   })
-  const remove = () => confirm(`Delete ${c.name || 'this character'} and all pictures of them? This cannot be undone.`) && attempt(async () => {
+  const remove = () => confirm(`Delete ${c.name || 'this character'} and all pictures of them? They go to the trash.`) && attempt(async () => {
     gone.current = true
-    await post(`characters/${c.id}/delete`)
+    await toTrash(`characters/${c.id}/delete`, {}, `${c.name || 'The character'} is in the trash`)
     go('characters')
   })
   // The program must know the latest changes before it writes the card.
@@ -253,16 +254,10 @@ function Editor({ s, start, onConnect }: { s: State; start: Character; onConnect
             <small id={k + '-help'}>{help}</small>
           </div>
         ))}
-        <section className="field" aria-labelledby="lorebook">
-          <div className="row">
-            <h3 id="lorebook" className="grow">Lorebook</h3>
-            {busy === 'lorebook' ? <button className="quiet small" onClick={() => abort.current?.abort()}><i className="spin" />Cancel</button>
-              : <button className="quiet small" disabled={!canThink || !!busy || !known} onClick={writeLore}>{lore.length ? 'Write more entries' : 'Write lorebook'}</button>}
-          </div>
-          <small>Places, people and things in their world. The text model is told about each one only when it comes up in a chat.</small>
-          <LoreList list={lore} onChange={async (at, _, now) => { set({ lore: now ? [...lore.slice(0, at), now, ...lore.slice(at + 1)] : lore.filter((_, i) => i !== at) }); return true }} />
-        </section>
         <Voice s={s} label="Voice" usual={`Match automatically${matched ? ` (${matched})` : ''}`} help="Reads their messages aloud in Roleplay. If you choose none, the text model picks one that suits them the first time they speak." value={c.voice ?? ''} onChange={(voice) => set({ voice })} />
+        <Lorebook book={bookOf(c)} onChange={(book) => set({ book })} action={busy === 'lorebook'
+          ? <button className="quiet" onClick={() => abort.current?.abort()}><i className="spin" />Writing… Cancel</button>
+          : <button className="quiet" title="The text model makes up about 8, from the description above" disabled={!canThink || !!busy || !known} onClick={writeLore}>Write some entries</button>} />
       </main>
       {open && <Viewer s={s} all={made} shown={made} id={open} onOpen={setOpen} use={{ label: 'Use as avatar', chosen: avatar?.id, onUse: (p) => set({ avatar: p.id }) }} />}
     </div>

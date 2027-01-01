@@ -43,3 +43,7 @@ cd web && SHOTS=../docs/screenshots npx playwright test
 ## This website
 
 GitHub Pages builds it from the `docs` folder on `main`. The pages are ordinary Markdown files.
+
+## Release notes
+
+Each version has its own file in `docs/releases`, named after the tag, such as `v0.9.0.md`. A tag without one is not released.
